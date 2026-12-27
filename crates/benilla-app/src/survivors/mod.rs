@@ -18,8 +18,10 @@ mod i18n;
 mod menu;
 mod minimap;
 mod mobility;
+mod panel;
 mod profile;
 mod settings;
+mod talents;
 mod units;
 
 use benilla_world::schedule::WorldStage;
@@ -52,6 +54,7 @@ impl Plugin for SurvivorsPlugin {
             .init_resource::<units::GearCatalog>()
             .init_resource::<settings::UiFocus>()
             .add_plugins(menu::plugin)
+            .add_plugins(talents::plugin)
             .configure_sets(
                 OnEnter(Phase::Playing),
                 RunSetup.run_if(|run: Res<Run>| run.fresh),
@@ -93,6 +96,8 @@ impl Plugin for SurvivorsPlugin {
                     enemies::spawn_enemies,
                     enemies::move_enemies,
                     abilities::cast_abilities,
+                    talents::pulse,
+                    talents::summon_tick,
                     abilities::tick_areas,
                     abilities::apply_hits,
                     enemies::tick_marks,
@@ -160,7 +165,7 @@ impl Plugin for SurvivorsPlugin {
             app.insert_resource(auto)
                 .add_systems(
                     PreUpdate,
-                    auto::locale_smoke
+                    (auto::locale_smoke, auto::tour)
                         .after(bevy::ui::UiSystems::Focus)
                         .before(crate::glue::glue_clicks),
                 )
@@ -297,12 +302,14 @@ pub(super) enum Notice {
     Slain(&'static str),
     Learn(&'static str),
     Opened,
+    Talent(u32),
 }
 
 /// Persistent systems contribute to this once per new run in RunSetup, **not** on each resume.
 /// Percent bonuses are fractions (0.1 = 10%). Regeneration and armor are flat.
 #[derive(Default, Clone, Debug)]
 pub(super) struct RunBonuses {
+    talents: talents::Build,
     pub might: f32,
     pub max_hp: f32,
     pub speed: f32,
@@ -486,6 +493,7 @@ impl Run {
             }
         }
         self.bonuses.apply(&mut s);
+        self.bonuses.talents.stats(&mut s, self.elapsed, self.hp);
         s.might *= 1.0 + self.blessing_damage;
         s.max_hp *= 1.0 + self.blessing_health;
         s

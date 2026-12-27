@@ -25,6 +25,7 @@ pub(super) struct Auto {
     chest: bool,
     locale: bool,
     fitting: bool,
+    tabs: bool,
     chest_wait: f32,
     opened: bool,
     /// `<class>:all`: the class's whole ability pool from the first second.
@@ -101,6 +102,7 @@ pub(super) fn from_env() -> Option<Auto> {
         chest,
         locale: mode.eq_ignore_ascii_case("locale"),
         fitting: mode.eq_ignore_ascii_case("fitting"),
+        tabs: mode.eq_ignore_ascii_case("tabs"),
         chest_wait: 0.0,
         opened: false,
         all,
@@ -224,6 +226,7 @@ pub(super) fn drive(
             } else if auto.wait > 2.0 && auto.wait < 3.0 {
                 auto.capture_once(&mut commands, "menu".into());
             } else if !auto.fitting
+                && !auto.tabs
                 && auto.wait > (if auto.locale { 5.0 } else { 3.0 })
                 && hud::start_run(&mut run, &mut selection)
             {
@@ -493,5 +496,51 @@ pub(super) fn fitting_smoke(
         "survivors auto: fitting {} entity={entity:?} {equipment:?}",
         *step
     );
+    *step += 1;
+}
+
+/// `:tabs` captures the live extension pages through release-to-click without editing a save.
+pub(super) fn tour(
+    mut cmds: Commands,
+    mut auto: ResMut<Auto>,
+    mut actions: Query<(&super::menu::MenuAction, &mut Interaction)>,
+    mut step: Local<usize>,
+    mut next: Local<f32>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use super::menu::{ArmoryTab::*, MenuAction};
+    if !auto.tabs || auto.wait < 3. || auto.wait < *next {
+        return;
+    }
+    let targets = [
+        Talents,
+        Collection,
+        Drops,
+        Codex,
+        Achievements,
+        Rewards,
+        Character,
+    ];
+    let Some(tab) = targets.get(*step / 3).copied() else {
+        exit.write(AppExit::Success);
+        return;
+    };
+    if *step % 3 == 2 {
+        auto.capture_once(&mut cmds, format!("page-{tab:?}"));
+        *next = auto.wait + 0.25;
+    } else {
+        let Some((_, mut i)) = actions
+            .iter_mut()
+            .find(|(a, _)| **a == MenuAction::Tab(tab))
+        else {
+            return;
+        };
+        *i = if (*step).is_multiple_of(3) {
+            Interaction::Pressed
+        } else {
+            Interaction::Hovered
+        };
+        *next = auto.wait + if (*step).is_multiple_of(3) { 0. } else { 0.8 };
+    }
     *step += 1;
 }

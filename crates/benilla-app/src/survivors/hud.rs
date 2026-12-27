@@ -979,13 +979,19 @@ fn choices_for(run: &Run, rng: &mut Rng) -> Vec<Choice> {
     let mut pool: Vec<(Choice, f32)> = Vec::new();
     for (i, o) in run.abilities.iter().enumerate() {
         if o.level < data::MAX_ABILITY_LEVEL {
-            pool.push((Choice::Upgrade(i, o.level + 1), 1.2));
+            pool.push((
+                Choice::Upgrade(i, o.level + 1),
+                1.2 * super::talents::weight(&run.bonuses, o.def.key),
+            ));
         }
     }
     if run.abilities.len() < data::MAX_ABILITIES {
         for key in run.class.pool {
             if !run.abilities.iter().any(|o| o.def.key == *key) {
-                pool.push((Choice::NewAbility(data::ability(key)), 1.0));
+                pool.push((
+                    Choice::NewAbility(data::ability(key)),
+                    super::talents::weight(&run.bonuses, key),
+                ));
             }
         }
     }

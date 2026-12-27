@@ -408,13 +408,16 @@ pub(super) fn hurt_hero(run: &mut Run, raw: f32) -> f32 {
     if run.immune_t > 0.0 || run.dead_t.is_some() {
         return 0.0;
     }
+    let raw = super::talents::modify_damage_taken(run, raw);
     let mut dmg = (raw - run.stats().armor).max(1.0);
+    let ward = run.shield_t > 0. && run.shield > 0.;
     if run.shield_t > 0.0 && run.shield > 0.0 {
         let absorbed = dmg.min(run.shield);
         run.shield -= absorbed;
         dmg -= absorbed;
     }
     run.hp -= dmg;
+    super::talents::on_wound(run, dmg, ward && run.shield <= 0.);
     dmg
 }
 
@@ -473,6 +476,7 @@ pub(super) fn hero_vitals(
     if run.passives.iter().any(|(p, _)| p.key == "renew") {
         shown.push(139);
     }
+    run.bonuses.talents.auras(&mut shown);
     if !fx.auras() {
         shown.clear();
     }

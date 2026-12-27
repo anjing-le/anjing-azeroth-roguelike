@@ -133,6 +133,13 @@ impl Locale {
                     format!("You learned {m}! Press {key}.")
                 }
             }
+            Notice::Talent(n) => {
+                if self.zh() {
+                    format!("获得 {n} 点账号天赋点！")
+                } else {
+                    format!("Account talent points +{n}!")
+                }
+            }
             Notice::Opened => self.text("Boss chest opened!", "已开启领主宝箱！").into(),
         }
     }

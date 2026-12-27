@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 
-use super::data::{AbilityDef, Effect, Kind};
+use super::data::{self, AbilityDef, Effect, Kind};
 use super::enemies::{self, Enemy, Loot};
 use super::hero::{self, Hero};
 use super::units::{self, flat, Fx, Marks, UnitSpec, COLOR_HEAL, COLOR_MELEE, COLOR_SPELL};
@@ -13,6 +13,8 @@ use crate::net::{FieldChanged, Guid, ObjectStore};
 /// One blow landing on one enemy.
 #[derive(Message, Clone)]
 pub(super) struct Hit {
+    /// Echoes deal real damage without triggering the next generation of echoes.
+    pub secondary: bool,
     pub spell: u32,
     pub target: Entity,
     pub damage: f32,
@@ -30,6 +32,7 @@ pub(super) struct Hit {
 impl Hit {
     pub fn direct(spell: u32, target: Entity, damage: f32, crit: bool) -> Self {
         Self {
+            secondary: false,
             spell,
             target,
             damage,
@@ -66,6 +69,42 @@ pub(super) struct GroundArea {
     impact: u32,
 }
 
+/// A triggered ground spell uses the same ticking and cleanup path as a learned one.
+pub(super) fn trigger_area(
+    commands: &mut Commands,
+    run: &mut Run,
+    fx: &mut Fx,
+    caster: Entity,
+    key: &str,
+    center: Vec3,
+    seconds: f32,
+) {
+    let d = data::ability(key);
+    let stats = run.stats();
+    let radius = d.radius * stats.area;
+    fx.cast(caster, d.spell, &[], Some(center));
+    let entity = if d.overhead || !fx.enabled() {
+        commands
+            .spawn((Transform::from_translation(center), RunEntity))
+            .id()
+    } else {
+        units::spawn_area_object(commands, run.guid(), d.spell, radius, center)
+    };
+    commands.entity(entity).insert(GroundArea {
+        spell: d.spell,
+        damage: d.damage * stats.might * 2.,
+        dot: 0.,
+        dot_dur: 0.,
+        radius,
+        left: seconds,
+        every: 1.,
+        next_tick: 0.1,
+        effect: d.effect,
+        mark: d.mark,
+        impact: if d.overhead { d.spell } else { 0 },
+    });
+}
+
 #[derive(Component)]
 pub(super) struct Totem {
     spell: u32,
@@ -88,13 +127,13 @@ struct Foe {
 }
 
 /// The numbers one cast uses, from the ability's level and the hero's stats.
-struct Params {
-    dmg: f32,
-    dot: f32,
-    count: usize,
-    radius: f32,
-    duration: f32,
-    cooldown: f32,
+pub(super) struct Params {
+    pub dmg: f32,
+    pub dot: f32,
+    pub count: usize,
+    pub radius: f32,
+    pub duration: f32,
+    pub cooldown: f32,
 }
 
 fn mark_secs(def: &AbilityDef, duration: f32) -> f32 {
@@ -108,6 +147,7 @@ fn mark_secs(def: &AbilityDef, duration: f32) -> f32 {
 
 fn hit_for(def: &AbilityDef, p: &Params, target: Entity, damage: f32, crit: bool) -> Hit {
     Hit {
+        secondary: false,
         spell: def.spell,
         target,
         damage,
@@ -245,7 +285,7 @@ pub(super) fn cast_abilities(
         let o = &run.abilities[i];
         let def = o.def;
         let mult = o.damage_mult() * stats.might;
-        let p = Params {
+        let mut p = Params {
             dmg: def.damage * mult,
             dot: def.dot * mult,
             count: o.count() as usize,
@@ -253,6 +293,7 @@ pub(super) fn cast_abilities(
             duration: o.duration(),
             cooldown: o.cooldown(&stats),
         };
+        super::talents::modify_cast(&run.bonuses, def, &mut p);
         let speed = speed_of(def.spell);
         let fired = match def.kind {
             Kind::Bolt | Kind::Strike | Kind::Melee => {
@@ -536,6 +577,9 @@ pub(super) fn cast_abilities(
             }
         };
         run.abilities[i].cd = if fired { p.cooldown } else { 0.2 };
+        if fired {
+            super::talents::after_cast(&mut run, def);
+        }
     }
 }
 
@@ -586,6 +630,7 @@ pub(super) fn tick_areas(
                 }
                 let (dmg, crit) = roll(&mut rng, stats.crit, area.damage);
                 hits.write(Hit {
+                    secondary: false,
                     spell: area.spell,
                     target: f.e,
                     damage: dmg,
@@ -621,7 +666,7 @@ pub(super) fn tick_areas(
         let pos = tf.translation;
         if totem.pulse {
             let targets = around(&live, pos, totem.radius);
-            totem.tick = 2.0;
+            totem.tick = run.bonuses.talents.totem_period(2.0);
             if targets.is_empty() {
                 continue;
             }
@@ -634,7 +679,7 @@ pub(super) fn tick_areas(
                 });
             }
         } else {
-            totem.tick = 1.0;
+            totem.tick = run.bonuses.talents.totem_period(1.0);
             let target = live
                 .iter()
                 .map(|f| (flat(f.pos - pos).length(), f))
@@ -670,6 +715,8 @@ pub(super) fn apply_hits(
     mut run: ResMut<Run>,
     mut pending: ResMut<PendingHits>,
     mut incoming: MessageReader<Hit>,
+    hero_pos: Query<&Transform, With<Hero>>,
+    mut rng: ResMut<Rng>,
     mut enemies: Query<(
         Entity,
         &Guid,
@@ -696,13 +743,15 @@ pub(super) fn apply_hits(
 
     // Splash reaches the target's neighbours at seventy percent.
     let mut all = Vec::with_capacity(due.len());
-    for h in due {
+    for mut h in due {
+        run.bonuses.talents.splash(&mut h);
         if h.splash > 0.0 {
             if let Ok((_, _, center, ..)) = enemies.get(h.target) {
                 let c = center.translation;
                 for (e, _, tf, en, ..) in enemies.iter() {
                     if e != h.target && !en.dead && flat(tf.translation - c).length() <= h.splash {
                         all.push(Hit {
+                            secondary: true,
                             target: e,
                             damage: h.damage * 0.7,
                             splash: 0.0,
@@ -720,6 +769,17 @@ pub(super) fn apply_hits(
         |commands: &mut Commands, run: &mut Run, e: Entity, pos: Vec3, en: &mut Enemy| {
             en.dead = true;
             en.hp = 0.0;
+            if !en.dots.is_empty() && run.bonuses.talents.seed() {
+                let mut burst = Hit::direct(
+                    data::ability("corruption").spell,
+                    e,
+                    30. * run.stats().might,
+                    false,
+                );
+                burst.secondary = true;
+                burst.splash = 5.;
+                pending.0.push((run.elapsed, burst));
+            }
             en.dots.clear();
             enemies::mark_dying(commands, e);
             loot.write(Loot {
@@ -731,13 +791,21 @@ pub(super) fn apply_hits(
             run.kills += 1;
         };
 
-    for h in all {
+    let player = hero_pos.single().map_or(Vec3::ZERO, |t| t.translation);
+    for mut h in all {
         let Ok((e, guid, tf, mut en, mut store, mut marks)) = enemies.get_mut(h.target) else {
             continue;
         };
         if en.dead {
             continue;
         }
+        super::talents::impact(
+            &mut run,
+            &mut h,
+            &mut en,
+            hero::reach(player, tf.translation),
+            &mut rng,
+        );
         let mut dmg = h.damage;
         if let Effect::Execute(threshold) = h.effect {
             if !en.boss && en.hp / en.max_hp <= threshold {

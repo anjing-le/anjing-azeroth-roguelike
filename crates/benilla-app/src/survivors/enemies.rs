@@ -34,6 +34,7 @@ pub(super) struct Enemy {
     pub weaken: f32,
     pub weaken_t: f32,
     pub dots: Vec<Dot>,
+    pub exposed_until: f32,
     pub dead: bool,
 }
 
@@ -140,6 +141,7 @@ fn spawn_enemy(
             weaken: 1.0,
             weaken_t: 0.0,
             dots: Vec::new(),
+            exposed_until: 0.,
             dead: false,
         },
         Marks::debuffs(),
