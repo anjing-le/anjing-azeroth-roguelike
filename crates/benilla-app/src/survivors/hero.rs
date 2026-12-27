@@ -452,6 +452,11 @@ pub(super) fn hero_vitals(
         heal += run.heal_rate * dt.min(run.heal_t);
         run.heal_t = (run.heal_t - dt).max(0.0);
     }
+    run.heals.retain_mut(|(_, rate, left)| {
+        heal += *rate * dt.min(*left);
+        *left -= dt;
+        *left > 0.
+    });
     run.hp = (run.hp + heal).min(stats.max_hp);
 
     // The buffs show as their own state kits: the shield bubble, the immunity glow, the orbs.
@@ -468,8 +473,13 @@ pub(super) fn hero_vitals(
     if run.heal_t > 0.0 {
         shown.push(774);
     }
+    for &(spell, _, _) in &run.heals {
+        if !shown.contains(&spell) {
+            shown.push(spell);
+        }
+    }
     for owned in &run.abilities {
-        if owned.def.key == "lightning_shield" {
+        if owned.def.key == "lightning_shield" || owned.def.kind == data::Kind::Aura {
             shown.push(owned.def.spell);
         }
     }

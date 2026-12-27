@@ -439,7 +439,14 @@ impl GearCatalog {
         ]
         .into_iter()
         .flatten()
-        .find_map(|key| self.0.get(key).copied())
+        .find_map(|key| {
+            if matches!(profile.race, 2 | 5 | 6 | 8) && key.starts_with("set.") {
+                if let Some(v) = self.0.get(&format!("{key}.h")) {
+                    return Some(*v);
+                }
+            }
+            self.0.get(key).copied()
+        })
     }
 }
 
@@ -531,6 +538,13 @@ impl GearDisplays {
                     wear(slot, item);
                 }
             }
+        }
+        // Two-handed skins cannot share the off hand with a starter shield.
+        if gear
+            .visual(profile, 9)
+            .is_some_and(|v| v.inventory_type == 17)
+        {
+            entries[16] = 0;
         }
         Some(Self {
             class,

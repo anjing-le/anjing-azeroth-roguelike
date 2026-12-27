@@ -136,6 +136,28 @@ pub(super) struct Params {
     pub cooldown: f32,
 }
 
+impl Params {
+    pub(super) fn for_owned(
+        o: &super::Owned,
+        stats: &super::Stats,
+        bonuses: &super::RunBonuses,
+    ) -> Self {
+        let def = o.def;
+        let mult = o.damage_mult() * stats.might;
+        let mut p = Params {
+            dmg: def.damage * mult,
+            dot: def.dot * mult,
+            count: o.count() as usize,
+            radius: o.radius(stats),
+            duration: o.duration(),
+            cooldown: o.cooldown(stats),
+        };
+        super::talents::modify_cast(bonuses, def, &mut p);
+        bonuses.gear.modify(def, &mut p);
+        p
+    }
+}
+
 fn mark_secs(def: &AbilityDef, duration: f32) -> f32 {
     match def.effect {
         Effect::Slow(_, t) | Effect::Weaken(_, t) => t,
@@ -284,16 +306,7 @@ pub(super) fn cast_abilities(
         }
         let o = &run.abilities[i];
         let def = o.def;
-        let mult = o.damage_mult() * stats.might;
-        let mut p = Params {
-            dmg: def.damage * mult,
-            dot: def.dot * mult,
-            count: o.count() as usize,
-            radius: o.radius(&stats),
-            duration: o.duration(),
-            cooldown: o.cooldown(&stats),
-        };
-        super::talents::modify_cast(&run.bonuses, def, &mut p);
+        let p = Params::for_owned(o, &stats, &run.bonuses);
         let speed = speed_of(def.spell);
         let fired = match def.kind {
             Kind::Bolt | Kind::Strike | Kind::Melee => {
@@ -527,8 +540,8 @@ pub(super) fn cast_abilities(
             }
             Kind::Heal => {
                 if run.hp < stats.max_hp * 0.85 {
-                    run.heal_rate = p.dmg / p.duration.max(1.0);
-                    run.heal_t = p.duration;
+                    run.heals
+                        .push((def.spell, p.dmg / p.duration.max(1.), p.duration));
                     fx.cast(me, def.spell, &[me], None);
                     fx.number(me, p.dmg, false, COLOR_HEAL);
                     true
@@ -568,7 +581,7 @@ pub(super) fn cast_abilities(
                         radius: p.radius,
                         left: p.duration,
                         tick: 0.3,
-                        pulse: def.key == "magma_totem",
+                        pulse: matches!(def.key, "magma_totem" | "fire_nova_totem"),
                     });
                     true
                 } else {
@@ -579,6 +592,16 @@ pub(super) fn cast_abilities(
         run.abilities[i].cd = if fired { p.cooldown } else { 0.2 };
         if fired {
             super::talents::after_cast(&mut run, def);
+            super::gear::after_cast(
+                &mut run,
+                def,
+                me,
+                hpos,
+                foes.iter().map(|f| (f.e, f.pos, f.dist)),
+                &mut commands,
+                &mut fx,
+                &mut hits,
+            );
         }
     }
 }
@@ -745,6 +768,7 @@ pub(super) fn apply_hits(
     let mut all = Vec::with_capacity(due.len());
     for mut h in due {
         run.bonuses.talents.splash(&mut h);
+        run.bonuses.gear.spread(&mut h, &mut pending, now);
         if h.splash > 0.0 {
             if let Ok((_, _, center, ..)) = enemies.get(h.target) {
                 let c = center.translation;
@@ -786,6 +810,7 @@ pub(super) fn apply_hits(
                 pos,
                 xp: en.xp,
                 boss: en.boss,
+                elite: en.elite,
                 name: en.def.name,
             });
             run.kills += 1;
@@ -805,6 +830,12 @@ pub(super) fn apply_hits(
             &mut en,
             hero::reach(player, tf.translation),
             &mut rng,
+        );
+        super::gear::impact(
+            &mut run,
+            &mut h,
+            &mut en,
+            hero::reach(player, tf.translation),
         );
         let mut dmg = h.damage;
         if let Effect::Execute(threshold) = h.effect {

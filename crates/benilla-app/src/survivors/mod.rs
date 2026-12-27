@@ -11,6 +11,7 @@ mod chest;
 mod data;
 mod enemies;
 mod fill;
+mod gear;
 mod grade;
 mod hero;
 mod hud;
@@ -51,7 +52,7 @@ impl Plugin for SurvivorsPlugin {
             .insert_resource(i18n::Locale::load())
             .init_resource::<Selection>()
             .insert_resource(profile::AccountSave::load())
-            .init_resource::<units::GearCatalog>()
+            .add_plugins(gear::plugin)
             .init_resource::<settings::UiFocus>()
             .add_plugins(menu::plugin)
             .add_plugins(talents::plugin)
@@ -165,7 +166,7 @@ impl Plugin for SurvivorsPlugin {
             app.insert_resource(auto)
                 .add_systems(
                     PreUpdate,
-                    (auto::locale_smoke, auto::tour)
+                    (auto::locale_smoke, auto::tour, auto::gear_smoke)
                         .after(bevy::ui::UiSystems::Focus)
                         .before(crate::glue::glue_clicks),
                 )
@@ -303,6 +304,8 @@ pub(super) enum Notice {
     Learn(&'static str),
     Opened,
     Talent(u32),
+    Gear(gear::Piece, u8),
+    Relic(gear::Relic),
 }
 
 /// Persistent systems contribute to this once per new run in RunSetup, **not** on each resume.
@@ -310,6 +313,7 @@ pub(super) enum Notice {
 #[derive(Default, Clone, Debug)]
 pub(super) struct RunBonuses {
     talents: talents::Build,
+    gear: gear::Loadout,
     pub might: f32,
     pub max_hp: f32,
     pub speed: f32,
@@ -388,6 +392,8 @@ pub(super) struct Run {
     pub thorns_spell: u32,
     pub heal_rate: f32,
     pub heal_t: f32,
+    /// Spell, health per second, time left. Different heal-over-time casts coexist.
+    pub heals: Vec<(u32, f32, f32)>,
     /// The class mobility's cooldown and running effect.
     mobile: mobility::MobilityState,
     pub pending_levels: u32,
@@ -433,6 +439,7 @@ impl Default for Run {
             thorns_spell: 0,
             heal_rate: 0.0,
             heal_t: 0.0,
+            heals: Vec::new(),
             mobile: mobility::MobilityState::default(),
             pending_levels: 0,
             pending_chests: 0,

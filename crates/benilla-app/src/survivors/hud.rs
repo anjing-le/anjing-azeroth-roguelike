@@ -1051,6 +1051,7 @@ impl Offer {
 }
 
 pub(super) fn offer_title(
+    spells: Option<Res<crate::ui_action::Spells>>,
     lang: Res<Locale>,
     offer: Res<Offer>,
     run: Res<Run>,
@@ -1093,7 +1094,7 @@ pub(super) fn offer_title(
         ),
         OfferKind::BossChest => (
             lang.text("BOSS CHEST", "领主宝箱"),
-            lang.text("Choose a reward", "选择一件战利品").to_owned(),
+            run.bonuses.gear.receipt(*lang, run.race, spells.as_deref()),
         ),
     };
     if let Ok(mut text) = title.single_mut() {
@@ -1132,7 +1133,10 @@ pub(super) fn pick(
             run.pending_levels = run.pending_levels.saturating_sub(1);
             run.picks += 1;
         }
-        OfferKind::BossChest => run.pending_chests = run.pending_chests.saturating_sub(1),
+        OfferKind::BossChest => {
+            run.pending_chests = run.pending_chests.saturating_sub(1);
+            run.bonuses.gear.claim();
+        }
     }
     offer.roll(run, rng);
     if offer.choices.is_empty() {
@@ -1273,11 +1277,7 @@ pub(super) fn describe_card(
         },
         Choice::Upgrade(k, next) => {
             let o = &run.abilities[k];
-            let stats = run.stats();
-            let (a, b) = (
-                cast_at(o.def, o.level, &stats),
-                cast_at(o.def, next, &stats),
-            );
+            let (a, b) = (cast_at(o.def, o.level, run), cast_at(o.def, next, run));
             // What actually changes, as before → after.
             let mut lines = Vec::new();
             let (da, db) = if a.dmg > 0.0 {
@@ -1440,7 +1440,7 @@ pub(super) fn refresh_hud(
         Query<&mut Text, With<LevelText>>,
         Query<&mut Text, With<TimerText>>,
         Query<&mut Text, With<KillText>>,
-        Query<&mut Text, With<BannerText>>,
+        Query<(&mut Text, &mut TextColor), With<BannerText>>,
         Query<&mut Text, With<OverTitle>>,
         Query<&mut Text, With<OverStats>>,
         Query<&mut Text, With<XpText>>,
@@ -1481,8 +1481,16 @@ pub(super) fn refresh_hud(
         **t = format!("{} {kills}", lang.text("Kills", "击杀"));
     }
     let mut banner = String::new();
+    let mut color = GOLD;
     if *phase.get() == Phase::Playing {
         if let Some((notice, t)) = run.banners.front_mut() {
+            color = match *notice {
+                super::Notice::Gear(p, _) => super::gear::quality(p.tier),
+                super::Notice::Relic(r) => {
+                    super::gear::quality(if r.skill().is_some() { 6 } else { 3 })
+                }
+                _ => GOLD,
+            };
             banner = lang.notice(*notice, settings.key_mobility, settings.click_to_open_chest);
             *t -= time.delta_secs();
             if *t <= 0.0 {
@@ -1490,7 +1498,8 @@ pub(super) fn refresh_hud(
             }
         }
     }
-    if let Ok(mut t) = texts.p3().single_mut() {
+    if let Ok((mut t, mut c)) = texts.p3().single_mut() {
+        c.0 = color;
         if **t != banner {
             **t = banner;
         }
@@ -1681,7 +1690,7 @@ pub(super) fn update_cooldown_sweeps(
         let Some(o) = run.abilities.get(s.index) else {
             continue;
         };
-        let total = o.cooldown(&stats).max(0.01);
+        let total = Cast::for_owned(o, &stats, &run.bonuses).cooldown.max(0.01);
         let f = (o.cd / total).clamp(0.0, 1.0);
         if let Some(m) = mats.get_mut(&s.handle) {
             m.sweep = f;
@@ -1873,8 +1882,6 @@ impl TipLine {
     }
 }
 
-/// A number as the tooltips print it: whole when near enough, else to one decimal.
-
 /// The results screen's tiles and its line under the title.
 #[allow(clippy::type_complexity)]
 pub(super) fn refresh_results(
@@ -1931,6 +1938,7 @@ fn compact(v: f64) -> String {
     }
 }
 
+/// The tooltip displays a whole number when possible and one decimal otherwise.
 fn num(v: f32) -> String {
     if (v - v.round()).abs() < 0.05 {
         format!("{}", v.round() as i64)
@@ -1943,32 +1951,11 @@ fn pct(v: f32) -> String {
     format!("{}%", num(v * 100.0))
 }
 
-/// The numbers an ability casts with at a level, as [`super::abilities::cast_abilities`] takes
-/// them from [`Owned`].
-struct Cast {
-    dmg: f32,
-    dot: f32,
-    count: u32,
-    radius: f32,
-    duration: f32,
-    cooldown: f32,
-}
+// Tooltips, cards and cooldown sweeps share combat's talent and relic modifiers.
+type Cast = super::abilities::Params;
 
-fn cast_at(def: &'static AbilityDef, level: u8, stats: &Stats) -> Cast {
-    let o = Owned {
-        def,
-        level,
-        cd: 0.0,
-    };
-    let mult = o.damage_mult() * stats.might;
-    Cast {
-        dmg: def.damage * mult,
-        dot: def.dot * mult,
-        count: o.count(),
-        radius: o.radius(stats),
-        duration: o.duration(),
-        cooldown: o.cooldown(stats),
-    }
+fn cast_at(def: &'static AbilityDef, level: u8, run: &Run) -> Cast {
+    Cast::for_owned(&Owned { def, level, cd: 0. }, &run.stats(), &run.bonuses)
 }
 
 fn effect_text(effect: Effect) -> Option<String> {
@@ -2010,7 +1997,7 @@ fn body(def: &AbilityDef, c: &Cast, lang: Locale) -> String {
 }
 
 pub(super) fn starting_desc(def: &'static AbilityDef, run: &Run, lang: Locale) -> String {
-    body(def, &cast_at(def, 1, &run.stats()), lang)
+    body(def, &cast_at(def, 1, run), lang)
 }
 
 fn ability_body(def: &AbilityDef, c: &Cast) -> String {
@@ -2080,7 +2067,7 @@ fn ability_body(def: &AbilityDef, c: &Cast) -> String {
             num(c.duration)
         ),
         Kind::Heal => format!("Below 85% health, heals you for {d} over {} sec", num(c.duration)),
-        Kind::Totem if def.key == "magma_totem" => format!(
+        Kind::Totem if matches!(def.key,"magma_totem"|"fire_nova_totem") => format!(
             "Drops a totem for {} sec that burns every enemy within {} yd for {d} damage every 2 sec",
             num(c.duration),
             num(c.radius)
@@ -2146,12 +2133,13 @@ fn next_rank(def: &AbilityDef, now: &Cast, next: &Cast) -> String {
 
 fn ability_tip(
     o: &Owned,
-    stats: &Stats,
+    run: &Run,
     spells: Option<&crate::ui_action::Spells>,
     lang: Locale,
 ) -> Vec<TipLine> {
     let def = o.def;
-    let now = cast_at(def, o.level, stats);
+    let now = cast_at(def, o.level, run);
+    let stats = run.stats();
     let mut lines = vec![TipLine::new(ability_name(def, spells, lang), Color::WHITE)
         .header()
         .right(
@@ -2198,7 +2186,7 @@ fn ability_tip(
         ));
     }
     if o.level < data::MAX_ABILITY_LEVEL {
-        let next = cast_at(def, o.level + 1, stats);
+        let next = cast_at(def, o.level + 1, run);
         lines.push(TipLine::new(
             lang.text("Next rank:", "下一级"),
             Color::WHITE,
@@ -2429,10 +2417,13 @@ pub(super) fn icon_tooltip(
     }
     let stats = run.stats();
     let lines = match tip {
-        TipFor::Ability(i) => run
-            .abilities
-            .get(i)
-            .map(|o| ability_tip(o, &stats, spells.as_deref(), *lang)),
+        TipFor::Ability(i) => run.abilities.get(i).map(|o| {
+            let mut tip = ability_tip(o, &run, spells.as_deref(), *lang);
+            if let Some(label) = run.bonuses.gear.tooltip(o.def, *lang) {
+                tip.push(TipLine::new(label, Color::srgb(1., 0.55, 0.12)));
+            }
+            tip
+        }),
         TipFor::Passive(i) => run
             .passives
             .get(i)
@@ -2597,7 +2588,7 @@ fn zh_body(def: &AbilityDef, c: &Cast) -> String {
         Kind::Immune => format!("敌人靠近时，免疫所有伤害，持续 {t} 秒"),
         Kind::Thorns => format!("敌人靠近时，反弹 {d} 点伤害给每个攻击者，持续 {t} 秒"),
         Kind::Heal => format!("生命低于 85% 时，在 {t} 秒内恢复 {d} 点生命值"),
-        Kind::Totem if def.key == "magma_totem" => {
+        Kind::Totem if matches!(def.key, "magma_totem" | "fire_nova_totem") => {
             format!("召唤图腾，持续 {t} 秒，每 2 秒对周围 {r} 码内的敌人造成 {d} 点伤害")
         }
         Kind::Totem => format!(

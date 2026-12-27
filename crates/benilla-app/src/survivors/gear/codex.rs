@@ -1,0 +1,398 @@
+//! Permanent discovery, temporary powers. A necklace binds to exactly one learned spell.
+use super::*;
+use crate::survivors::data::Stat::{self, *};
+use Mutation::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mutation {
+    Fork,
+    Echo,
+    Storm,
+    Ice,
+    Rapid,
+    Hex,
+    Reap,
+    Brand,
+    Guard,
+    Wave,
+    Leech,
+    Fire,
+    Grace,
+    Radiance,
+    Blizzard,
+}
+
+struct Sigil(&'static str, Name, Mutation);
+#[rustfmt::skip]
+static SIGILS:[Sigil;102]=[
+    Sigil("cleave", ("Twin Edges", "双刃"), Fork),
+    Sigil("heroic_strike", ("Lion's Heart", "狮心"), Echo),
+    Sigil("whirlwind", ("Eye of the Storm", "风暴之眼"), Storm),
+    Sigil("thunder_clap", ("Earthshaker", "裂地"), Ice),
+    Sigil("sweeping_strikes", ("Endless Assault", "无休攻势"), Rapid),
+    Sigil("demoralizing_shout", ("Broken Will", "意志崩解"), Hex),
+    Sigil("execute", ("Headsman", "刽子手"), Reap),
+    Sigil("mortal_strike", ("Blood Oath", "血誓"), Brand),
+    Sigil("retaliation", ("Iron Reckoning", "钢铁清算"), Guard),
+    Sigil("shield_slam", ("Siegebreaker", "破城者"), Wave),
+    Sigil("bloodthirst", ("Scarlet Hunger", "猩红饥渴"), Leech),
+    Sigil("hammer_of_wrath", ("Falling Stars", "坠星"), Fork),
+    Sigil("consecration", ("Sanctuary", "圣域"), Leech),
+    Sigil("holy_shock", ("Forked Light", "圣光分流"), Echo),
+    Sigil("exorcism", ("Last Rites", "临终祷言"), Reap),
+    Sigil("holy_wrath", ("Radiant Sky", "炽烈天穹"), Fire),
+    Sigil("hammer_of_justice", ("Judicial Seal", "裁决之印"), Wave),
+    Sigil("divine_shield", ("Uther's Vow", "乌瑟尔之誓"), Guard),
+    Sigil("judgement", ("Final Verdict", "终末审判"), Brand),
+    Sigil("holy_light", ("Daybreak", "破晓"), Grace),
+    Sigil("holy_shield", ("Bulwark of Dawn", "晨曦壁垒"), Radiance),
+    Sigil("retribution_aura", ("Martyr's Fire", "殉道之火"), Rapid),
+    Sigil("arcane_shot", ("Moonlit Arrows", "月光箭矢"), Echo),
+    Sigil("multi_shot", ("Arrow Storm", "箭雨"), Fork),
+    Sigil("serpent_sting", ("Viper's Kiss", "蝮蛇之吻"), Brand),
+    Sigil("volley", ("Sky Hunter", "天穹猎手"), Storm),
+    Sigil("explosive_trap", ("Wildfire", "燎原"), Fire),
+    Sigil("concussive_shot", ("Permafrost", "永冻"), Ice),
+    Sigil("aimed_shot", ("Deadeye", "致命瞄准"), Reap),
+    Sigil("raptor_strike", ("Raptor Talon", "猛禽利爪"), Leech),
+    Sigil("frost_trap", ("Whiteout", "白霜"), Blizzard),
+    Sigil("immolation_trap", ("Infernal Snare", "炼狱陷阱"), Wave),
+    Sigil("wyvern_sting", ("Night Stalker", "暗夜追猎"), Hex),
+    Sigil("sinister_strike", ("Shadow Twin", "暗影双生"), Echo),
+    Sigil("eviscerate", ("Merciless", "冷酷无情"), Reap),
+    Sigil("blade_flurry", ("Dance of Knives", "飞刀之舞"), Rapid),
+    Sigil("rupture", ("Open Veins", "伤口撕裂"), Brand),
+    Sigil("gouge", ("Blackout", "暗幕降临"), Ice),
+    Sigil("kidney_shot", ("Silent Bell", "无声丧钟"), Wave),
+    Sigil("backstab", ("Hidden Daggers", "藏锋"), Fork),
+    Sigil("garrote", ("Silken Noose", "丝绸绞索"), Leech),
+    Sigil("ambush", ("Night Terror", "夜魇"), Hex),
+    Sigil("hemorrhage", ("Crimson Tide", "血潮"), Fire),
+    Sigil("kick", ("Cut Short", "断流"), Storm),
+    Sigil("smite", ("Dawn Chorus", "晨祷"), Echo),
+    Sigil("shadow_word_pain", ("Agony's End", "痛苦终结"), Brand),
+    Sigil("holy_fire", ("Cleansing Flame", "净化烈焰"), Fire),
+    Sigil("mind_blast", ("Fracture", "心智破碎"), Fork),
+    Sigil("holy_nova", ("Dawnstar", "晨星"), Leech),
+    Sigil("psychic_scream", ("Nightmare", "噩梦"), Hex),
+    Sigil("power_word_shield", ("Spirit Shell", "灵魂之壳"), Guard),
+    Sigil("mind_flay", ("Chilling Thought", "寒意侵心"), Ice),
+    Sigil("renew", ("Benediction", "福佑"), Grace),
+    Sigil("flash_heal", ("Divine Response", "神圣回应"), Radiance),
+    Sigil("devouring_plague", ("Black Death", "黑死病"), Reap),
+    Sigil("lightning_bolt", ("Stormcaller", "唤雷者"), Echo),
+    Sigil("chain_lightning", ("Living Current", "奔流"), Fork),
+    Sigil("earth_shock", ("Seismic Core", "地震之核"), Wave),
+    Sigil("flame_shock", ("Molten Heart", "熔岩之心"), Fire),
+    Sigil("frost_shock", ("Northern Wind", "北风"), Blizzard),
+    Sigil("searing_totem", ("Smoldering Ember", "余烬"), Brand),
+    Sigil("magma_totem", ("Volcanic Heart", "火山之心"), Rapid),
+    Sigil("lightning_shield", ("Ball Lightning", "球状闪电"), Storm),
+    Sigil("stormstrike", ("Thunder Lord", "雷霆领主"), Ice),
+    Sigil("chain_heal", ("Ancestral Tide", "先祖潮汐"), Grace),
+    Sigil("fire_nova_totem", ("Phoenix Heart", "凤凰之心"), Leech),
+    Sigil("frostbolt", ("Splintered Ice", "碎冰"), Fork),
+    Sigil("fireball", ("Living Flame", "活焰"), Brand),
+    Sigil("arcane_missiles", ("Mirrored Prism", "镜面棱镜"), Echo),
+    Sigil("frost_nova", ("Frozen Crown", "冰封王冠"), Blizzard),
+    Sigil("arcane_explosion", ("Mana Cyclone", "法力旋风"), Storm),
+    Sigil("blizzard", ("Frozen Sky", "冰封天际"), Ice),
+    Sigil("flamestrike", ("Cataclysm", "大灾变"), Fire),
+    Sigil("fire_blast", ("Flashpoint", "燃点"), Wave),
+    Sigil("cone_of_cold", ("Polar Night", "极夜"), Rapid),
+    Sigil("blast_wave", ("Searing Wave", "灼热波涛"), Leech),
+    Sigil("pyroblast", ("Falling Sun", "落日"), Reap),
+    Sigil("ice_barrier", ("Glacial Ward", "冰川守护"), Guard),
+    Sigil("shadow_bolt", ("Dark Reflection", "暗影倒映"), Echo),
+    Sigil("corruption", ("Spreading Rot", "蔓延腐蚀"), Brand),
+    Sigil("curse_of_agony", ("Endless Torment", "无尽折磨"), Hex),
+    Sigil("immolate", ("Cinderstorm", "灰烬风暴"), Fire),
+    Sigil("rain_of_fire", ("Inverted Sky", "天火倒悬"), Storm),
+    Sigil("hellfire", ("Fel Furnace", "邪能熔炉"), Rapid),
+    Sigil("death_coil", ("Soul Thief", "窃魂者"), Leech),
+    Sigil("searing_pain", ("Twin Torches", "双炬"), Fork),
+    Sigil("shadowburn", ("Soul Reaper", "收割灵魂"), Reap),
+    Sigil("drain_life", ("Life Tap", "生命汲取"), Wave),
+    Sigil("fear", ("Frozen Dread", "恐惧寒霜"), Ice),
+    Sigil("conflagrate", ("Hellstorm", "地狱风暴"), Fire),
+    Sigil("wrath", ("Emerald Echo", "翡翠回声"), Echo),
+    Sigil("moonfire", ("Lunar Eclipse", "月蚀"), Fork),
+    Sigil("starfire", ("Heaven's Fall", "星陨"), Wave),
+    Sigil("hurricane", ("Storm's Fury", "风暴之怒"), Storm),
+    Sigil("insect_swarm", ("Hive Queen", "虫群女王"), Brand),
+    Sigil("entangling_roots", ("Winter Vines", "冬藤"), Ice),
+    Sigil("thorns", ("Briarheart", "荆棘之心"), Guard),
+    Sigil("rejuvenation", ("Spring Dew", "春露"), Grace),
+    Sigil("ferocious_bite", ("Apex Predator", "顶级猎食者"), Reap),
+    Sigil("swipe", ("Raging Claws", "怒爪"), Rapid),
+    Sigil("rake", ("Red Moon", "红月"), Leech),
+    Sigil("regrowth", ("Life Bloom", "生命绽放"), Radiance),
+];
+
+struct Charm(u32, Name, (Stat, u8), (Stat, u8));
+#[rustfmt::skip]
+static CHARMS:[Charm;39]=[
+    Charm(33537, ("Granite Band", "花岗岩指环"), (Armor, 2), (MaxHp, 8)),
+    Charm(31908, ("Ruby Coil", "红玉指环"), (Might, 14), (Crit, 3)),
+    Charm(31906, ("Band of Tides", "潮汐指环"), (Regen, 2), (Speed, 5)),
+    Charm(31905, ("Swift Current", "急流指环"), (Haste, 7), (Speed, 6)),
+    Charm(33534, ("Harvest Seal", "收获徽戒"), (Growth, 20), (Magnet, 20)),
+    Charm(32335, ("Sunfire Loop", "日炎之环"), (Might, 12), (Area, 12)),
+    Charm(32657, ("Hunter's Eye", "猎手之眼"), (Crit, 8), (Magnet, 22)),
+    Charm(33728, ("Oakheart", "橡树之心"), (MaxHp, 20), (Regen, 1)),
+    Charm(32323, ("Spellweaver", "织法者之戒"), (Haste, 6), (Area, 16)),
+    Charm(35429, ("Plague Stone", "瘟疫之石"), (Might, 18), (Armor, 1)),
+    Charm(35400, ("Phylactery", "巫妖护符"), (MaxHp, 15), (Haste, 6)),
+    Charm(35442, ("Crypt Seal", "地穴封印"), (Area, 22), (Crit, 4)),
+    Charm(35361, ("Spider Idol", "蜘蛛神像"), (Speed, 12), (Armor, 2)),
+    Charm(35439, ("Frozen Tear", "冰冻之泪"), (Growth, 20), (Haste, 6)),
+    Charm(35445, ("Soul Cage", "灵魂牢笼"), (Magnet, 40), (Might, 10)),
+    Charm(32745, ("Blood God Charm", "血神护符"), (Crit, 10), (Regen, 1)),
+    Charm(19658, ("Gnomish Watch", "侏儒怀表"), (Haste, 10), (Speed, 5)),
+    Charm(22911, ("Timekeeper", "时光守望者"), (Growth, 26), (Speed, 6)),
+    Charm(33018, ("Azure Globe", "碧蓝宝珠"), (Area, 20), (MaxHp, 10)),
+    Charm(28493, ("Orb of Plenty", "丰饶宝珠"), (Regen, 3), (Magnet, 18)),
+    Charm(31953, ("Orb of Foresight", "预见宝珠"), (Crit, 6), (Growth, 18)),
+    Charm(33547, ("Stone Idol", "岩石神像"), (Armor, 4), (Regen, 1)),
+    Charm(36471, ("Sun Idol", "太阳神像"), (Might, 16), (Haste, 5)),
+    Charm(31604, ("Lion's Pride", "狮王之傲"), (Might, 19), (MaxHp, 10)),
+    Charm(33207, ("Sea Breeze", "海风"), (Speed, 14), (Area, 16)),
+    Charm(31899, ("Starry Night", "星夜"), (Crit, 9), (Haste, 5)),
+    Charm(32173, ("Dawn Pendant", "黎明坠饰"), (Regen, 2), (Growth, 20)),
+    Charm(32333, ("Sunken Treasure", "沉没的宝藏"), (Magnet, 45), (Area, 14)),
+    Charm(34318, ("Winter's Grace", "寒冬恩典"), (Armor, 3), (Speed, 8)),
+    Charm(34510, ("Cinder Chain", "烬火之链"), (Might, 21), (Crit, 4)),
+    Charm(34034, ("Giant's Heart", "巨人之心"), (MaxHp, 24), (Armor, 2)),
+    Charm(32713, ("Jade Charm", "翡翠护符"), (Haste, 8), (Magnet, 28)),
+    Charm(32714, ("Storm Choker", "风暴颈环"), (Haste, 7), (Might, 14)),
+    Charm(32715, ("Redemption", "救赎坠饰"), (MaxHp, 20), (Growth, 14)),
+    Charm(32716, ("Wild Wisdom", "荒野智慧"), (Growth, 15), (Area, 24)),
+    Charm(34869, ("Mist Walker", "踏雾者"), (Speed, 16), (Magnet, 24)),
+    Charm(34871, ("Black Pearl", "黑珍珠"), (Crit, 8), (Armor, 2)),
+    Charm(34870, ("Ember Spirit", "火灵"), (Might, 14), (Regen, 2)),
+    Charm(34868, ("Dragon's Scale", "龙鳞"), (Armor, 3), (Area, 18)),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Relic(pub(super) usize);
+
+pub(super) const TOTAL: usize = SIGILS.len() + CHARMS.len();
+pub(super) const CATEGORIES: [Name; 4] = [
+    ("Class necks", "职业项链"),
+    ("Rings", "戒指"),
+    ("Trinkets", "饰品"),
+    ("Necks", "通用项链"),
+];
+
+pub(super) fn category(group: usize, class: usize) -> Vec<Relic> {
+    match group {
+        0 => data::CLASSES[class]
+            .pool
+            .iter()
+            .filter_map(|k| sigil(k))
+            .collect(),
+        1 => (102..111).map(Relic).collect(),
+        2 => (111..125).map(Relic).collect(),
+        _ => (125..TOTAL).map(Relic).collect(),
+    }
+}
+
+fn sigil(key: &str) -> Option<Relic> {
+    SIGILS.iter().position(|s| s.0 == key).map(Relic)
+}
+
+fn add(b: &mut RunBonuses, (stat, v): (Stat, u8)) {
+    let pct = f32::from(v) / 100.;
+    match stat {
+        Might => b.might += pct,
+        MaxHp => b.max_hp += pct,
+        Speed => b.speed += pct,
+        Regen => b.regen += f32::from(v),
+        Haste => b.haste += pct,
+        Area => b.area += pct,
+        Magnet => b.magnet += pct,
+        Growth => b.growth += pct,
+        Armor => b.armor += f32::from(v),
+        Crit => b.crit += pct,
+    }
+}
+
+fn label(lang: Locale, (s, v): (Stat, u8)) -> String {
+    let name = match s {
+        Might => ("Damage", "伤害"),
+        MaxHp => ("Max HP", "生命上限"),
+        Speed => ("Speed", "移速"),
+        Regen => ("HP/s", "每秒回血"),
+        Haste => ("Haste", "急速"),
+        Area => ("Radius", "范围半径"),
+        Magnet => ("Pickup range", "拾取范围"),
+        Growth => ("Experience", "经验"),
+        Armor => ("Armor", "护甲"),
+        Crit => ("Critical chance", "暴击率"),
+    };
+    format!(
+        "{} +{}{}",
+        text(lang, name),
+        v,
+        if matches!(s, Regen | Armor) { "" } else { "%" }
+    )
+}
+
+impl Relic {
+    fn charm(self) -> Option<&'static Charm> {
+        CHARMS.get(self.0.checked_sub(SIGILS.len())?)
+    }
+    pub(super) fn display(self) -> Option<u32> {
+        self.charm().map(|c| c.0)
+    }
+    pub(in crate::survivors) fn skill(self) -> Option<&'static AbilityDef> {
+        SIGILS.get(self.0).map(|s| data::ability(s.0))
+    }
+    pub(super) fn key(self) -> String {
+        if let Some(s) = self.skill() {
+            format!("sigil.{}", s.key)
+        } else {
+            format!("charm.{}", self.display().unwrap_or_default())
+        }
+    }
+    pub(in crate::survivors) fn name(self, lang: Locale) -> &'static str {
+        let name = self.charm().map_or_else(|| SIGILS[self.0].1, |c| c.1);
+        text(lang, name)
+    }
+    pub(super) fn effect(self, lang: Locale) -> String {
+        if let Some(c) = self.charm() {
+            return format!("{}\n{}", label(lang, c.2), label(lang, c.3));
+        }
+        let desc = match SIGILS[self.0].2 {
+            Fork => (
+                "Forks to 2 extra targets and splashes within 3 yd.",
+                "额外命中 2 个目标，并在 3 码内溅射。",
+            ),
+            Echo => (
+                "Hits again after 0.32s for 80% damage.",
+                "0.32 秒后以 80% 伤害再次命中。",
+            ),
+            Storm => (
+                "Creates a second hurricane around the caster for 3s.",
+                "同时在脚下引发持续 3 秒的飓风。",
+            ),
+            Ice => (
+                "Roots victims for 1.5s and spreads the hit to nearby targets.",
+                "定身 1.5 秒并将攻击扩散至周围目标。",
+            ),
+            Rapid => (
+                "Pulses twice as fast and covers 40% more radius.",
+                "施法间隔减半，范围半径扩大 40%。",
+            ),
+            Hex => (
+                "Opens a rift that terrifies and exposes nearby foes for 3s.",
+                "撕开裂隙，恐惧周围敌人并使其易伤 3 秒。",
+            ),
+            Reap => (
+                "Double damage below half HP. Executes lesser enemies below 40%.",
+                "对半血以下目标造成双倍伤害，斩杀生命不足 40% 的非首领。",
+            ),
+            Brand => (
+                "Hits burn for 4s and spread to enemies within 4 yd.",
+                "伤害点燃目标 4 秒，扩散到 4 码内敌人。",
+            ),
+            Guard => (
+                "Releases a stunning wave and adds a shield for 15% max HP.",
+                "释放眩晕冲击波并获得生命上限 15% 的护盾。",
+            ),
+            Wave => (
+                "Sends out a second 9 yd shockwave, hitting every foe around you.",
+                "同时震击自身 9 码内所有敌人。",
+            ),
+            Leech => (
+                "Area and target count grow. Hits heal for 12% of damage.",
+                "范围和目标数增加，命中回复伤害量 12% 的生命。",
+            ),
+            Fire => (
+                "Also calls down a 3s rain of fire at the nearest enemy.",
+                "同时在最近敌人脚下召唤持续 3 秒的火焰之雨。",
+            ),
+            Grace => (
+                "Purifies all nearby enemies with a holy nova and grants 1s immunity.",
+                "治疗时释放神圣新星净化周围敌人，并免疫伤害 1 秒。",
+            ),
+            Radiance => (
+                "Also grants a ward for 20% max HP and resets your first skill.",
+                "额外获得生命上限 20% 的护盾，重置初始技能冷却。",
+            ),
+            Blizzard => (
+                "Also summons a blizzard on top of the nearest enemy for 4s.",
+                "同时在最近敌人脚下召唤持续 4 秒的暴风雪。",
+            ),
+        };
+        text(lang, desc).into()
+    }
+
+    pub(super) fn gain(self, run: &mut Run, account: &mut AccountSave) {
+        if !run.bonuses.gear.relics.insert(self) {
+            return;
+        }
+        let max = run.stats().max_hp;
+        if let Some(c) = self.charm() {
+            add(&mut run.bonuses, c.2);
+            add(&mut run.bonuses, c.3);
+        } else if let Some(d) = self.skill() {
+            run.bonuses.gear.mutations.insert(d.spell, SIGILS[self.0].2);
+        }
+        run.hp += run.stats().max_hp - max;
+        run.version += 1;
+        let key = self.key();
+        if !account.codex_discovered.contains(&key) {
+            account.codex_discovered.insert(key);
+        }
+        run.announce(Notice::Relic(self), 2.0);
+    }
+}
+
+/// Prefer learned spells. With every learned spell empowered a future skill can
+/// still be found. A codex entry gives no passive advantage on subsequent runs.
+pub(in crate::survivors) fn draw(
+    run: &mut Run,
+    a: &mut AccountSave,
+    rng: &mut Rng,
+    necklace: bool,
+) -> Option<Relic> {
+    let free = |r: &Relic| !run.bonuses.gear.relics.contains(r);
+    let mut pool = Vec::new();
+    if necklace {
+        pool = run
+            .abilities
+            .iter()
+            .filter_map(|o| sigil(o.def.key))
+            .filter(free)
+            .collect();
+        if pool.is_empty() {
+            pool = run
+                .class
+                .pool
+                .iter()
+                .filter_map(|k| sigil(k))
+                .filter(free)
+                .collect();
+        }
+    }
+    if pool.is_empty() {
+        pool = (SIGILS.len()..TOTAL).map(Relic).filter(free).collect();
+    }
+    if pool.is_empty() {
+        return None;
+    }
+    if rng.f32() < 0.60 {
+        let unseen: Vec<_> = pool
+            .iter()
+            .copied()
+            .filter(|r| !a.codex_discovered.contains(&r.key()))
+            .collect();
+        if !unseen.is_empty() {
+            pool = unseen;
+        }
+    }
+    let relic = pool[rng.index(pool.len())];
+    relic.gain(run, a);
+    Some(relic)
+}

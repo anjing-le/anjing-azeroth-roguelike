@@ -70,10 +70,12 @@ pub(super) struct HeroProfile {
 impl HeroProfile {
     fn for_class(index: usize) -> Self {
         // Classic race defaults in CLASSES order. The live catalog validates imports again.
-        Self {
+        let mut profile = Self {
             race: [1, 1, 3, 1, 1, 2, 1, 1, 4].get(index).copied().unwrap_or(1),
             ..default()
-        }
+        };
+        super::gear::normalize(index, &mut profile);
+        profile
     }
     pub fn clamp_appearance(&mut self, catalog: &benilla_formats::CharCreateCatalog) -> [u8; 5] {
         let counts = catalog
@@ -104,6 +106,7 @@ pub(super) struct AccountSave {
     pub perks: HashMap<String, u8>,
     pub companions: CompanionSave,
     pub unlocked_cosmetics: HashSet<String>,
+    pub gear_misses: HashMap<String, u32>,
     pub codex_discovered: HashSet<String>,
     pub active_class: usize,
     pub heroes: Vec<HeroProfile>,
@@ -124,6 +127,7 @@ impl Default for AccountSave {
             perks: default(),
             companions: default(),
             unlocked_cosmetics: default(),
+            gear_misses: default(),
             codex_discovered: default(),
             active_class: 0,
             heroes: (0..data::CLASSES.len())
@@ -177,6 +181,7 @@ impl AccountSave {
             }
             h.sex = h.sex.min(1);
             h.active_loadout = h.active_loadout.min(2);
+            super::gear::normalize(i, h);
             h.name = h
                 .name
                 .chars()

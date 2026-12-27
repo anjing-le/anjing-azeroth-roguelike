@@ -140,6 +140,12 @@ impl Locale {
                     format!("Account talent points +{n}!")
                 }
             }
+            Notice::Gear(p, race) => format!(
+                "{} · {}",
+                self.text("Collected", "新增收藏"),
+                p.label(self, race)
+            ),
+            Notice::Relic(r) => format!("{} · {}", self.text("Relic", "获得遗物"), r.name(self)),
             Notice::Opened => self.text("Boss chest opened!", "已开启领主宝箱！").into(),
         }
     }
@@ -262,6 +268,35 @@ pub(super) fn mobility(name: &str) -> (&'static str, &'static str) {
 
 pub(super) fn ability(key: &str) -> &'static str {
     match key {
+        "shield_slam" => "盾牌猛击",
+        "bloodthirst" => "嗜血",
+        "holy_light" => "圣光术",
+        "holy_shield" => "神圣之盾",
+        "retribution_aura" => "惩罚光环",
+        "raptor_strike" => "猛禽一击",
+        "frost_trap" => "冰霜陷阱",
+        "immolation_trap" => "献祭陷阱",
+        "wyvern_sting" => "翼龙钉刺",
+        "backstab" => "背刺",
+        "garrote" => "绞喉",
+        "ambush" => "伏击",
+        "hemorrhage" => "出血",
+        "kick" => "脚踢",
+        "mind_flay" => "精神鞭笞",
+        "renew" => "恢复",
+        "flash_heal" => "快速治疗",
+        "devouring_plague" => "噬灵瘟疫",
+        "stormstrike" => "风暴打击",
+        "chain_heal" => "治疗链",
+        "fire_nova_totem" => "火焰新星图腾",
+        "ice_barrier" => "寒冰护体",
+        "drain_life" => "吸取生命",
+        "fear" => "恐惧术",
+        "conflagrate" => "燃烧",
+        "ferocious_bite" => "凶猛撕咬",
+        "swipe" => "挥击",
+        "rake" => "扫击",
+        "regrowth" => "愈合",
         "frostbolt" => "寒冰箭",
         "fireball" => "火球术",
         "arcane_missiles" => "奥术飞弹",
@@ -385,6 +420,9 @@ pub(super) fn location(key: &str) -> &'static str {
 }
 
 pub(super) fn boss(key: &str) -> &'static str {
+    if let Some(n) = super::gear::loot_table::translation(key) {
+        return n;
+    }
     match key {
         "Echeyakee" => "埃其亚基",
         "Takk the Leaper" => "跳跃者塔克",

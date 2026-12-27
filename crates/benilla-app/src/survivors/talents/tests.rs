@@ -197,6 +197,7 @@ fn dummy() -> Enemy {
         radius: 0.6,
         xp: 1,
         boss: false,
+        elite: false,
         attack_cd: 0.,
         slow: 1.,
         slow_t: 0.,

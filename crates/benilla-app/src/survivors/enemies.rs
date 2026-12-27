@@ -25,6 +25,7 @@ pub(super) struct Enemy {
     pub radius: f32,
     pub xp: u32,
     pub boss: bool,
+    pub elite: bool,
     pub attack_cd: f32,
     pub slow: f32,
     pub slow_t: f32,
@@ -60,6 +61,7 @@ pub(super) struct Loot {
     pub pos: Vec3,
     pub xp: u32,
     pub boss: bool,
+    pub elite: bool,
     pub name: &'static str,
 }
 
@@ -67,6 +69,7 @@ pub(super) struct Loot {
 pub(super) enum GemKind {
     Xp(u32),
     Heal(f32),
+    Relic(bool),
 }
 
 #[derive(Component)]
@@ -82,6 +85,7 @@ fn look_for(kind: GemKind) -> (u32, f32) {
     match kind {
         // `TurkeyLeg.mdx`.
         GemKind::Heal(_) => (114, 2.5),
+        GemKind::Relic(_) => (1307, 1.8),
         // `BFD_WispSmallPurple.mdx`.
         GemKind::Xp(xp) if xp >= 20 => (1307, 1.0),
         // `BFD_WispSmallGreen.mdx`.
@@ -132,6 +136,7 @@ fn spawn_enemy(
             radius: radius_for(def),
             xp: def.xp,
             boss,
+            elite: def.big && !boss,
             attack_cd: 0.5,
             slow: 1.0,
             slow_t: 0.0,
@@ -437,6 +442,8 @@ pub(super) fn drop_loot(
     for d in drops.read() {
         if d.boss {
             run.boss_kills += 1;
+            run.banners
+                .retain(|(n, _)| *n != Notice::Approaching(d.name));
             run.announce(Notice::Slain(d.name), 3.0);
             run.level_up();
             chest::spawn(
@@ -448,6 +455,14 @@ pub(super) fn drop_loot(
         } else if rng.f32() < 0.015 {
             let heal = GemKind::Heal(30.0);
             spawn_gem(&mut commands, run.guid(), d.pos + Vec3::X * 0.8, heal);
+        }
+        if d.elite && !d.boss && rng.f32() < 0.035 {
+            spawn_gem(
+                &mut commands,
+                run.guid(),
+                d.pos + Vec3::Y,
+                GemKind::Relic(rng.f32() < 0.30),
+            );
         }
         if count >= MAX_GEMS && !d.boss {
             if let Some(mut g) = gems.iter_mut().find(|g| matches!(g.kind, GemKind::Xp(_))) {
@@ -477,6 +492,8 @@ pub(super) fn collect_gems(
     mut commands: Commands,
     time: Res<Time>,
     mut run: ResMut<Run>,
+    mut account: ResMut<super::profile::AccountSave>,
+    mut rng: ResMut<Rng>,
     hero: Query<&Transform, (With<Hero>, Without<Gem>)>,
     mut gems: Query<(Entity, &mut Transform, &mut Gem)>,
 ) {
@@ -500,6 +517,9 @@ pub(super) fn collect_gems(
             match g.kind {
                 GemKind::Xp(xp) => run.xp += xp as f32 * data::XP_RATE * stats.growth,
                 GemKind::Heal(hp) => run.hp = (run.hp + hp).min(stats.max_hp),
+                GemKind::Relic(necklace) => {
+                    super::gear::draw(&mut run, &mut account, &mut rng, necklace);
+                }
             }
             commands.entity(e).despawn();
             continue;

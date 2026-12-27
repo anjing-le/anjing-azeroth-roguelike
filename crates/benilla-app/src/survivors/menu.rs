@@ -187,7 +187,7 @@ struct HoverSpell(&'static data::AbilityDef);
 #[derive(Component)]
 struct PoolTip;
 #[derive(Component)]
-struct DragPreview;
+pub(super) struct DragPreview;
 #[derive(Component)]
 struct EditLabel;
 #[derive(Component)]
@@ -885,7 +885,7 @@ fn class_panel(
             justify_content: JustifyContent::FlexEnd,
             ..rect(138., 294., 139., 28.)
         },
-        format!("{}  {:.0}", t.t("Health", "生命值"), stats.max_hp),
+        format!("{}  {:.0}", t.t("Base HP", "基础生命"), stats.max_hp),
         15.,
         GREEN,
     );

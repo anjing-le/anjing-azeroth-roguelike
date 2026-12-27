@@ -26,6 +26,7 @@ pub(super) struct Auto {
     locale: bool,
     fitting: bool,
     tabs: bool,
+    gear: bool,
     chest_wait: f32,
     opened: bool,
     /// `<class>:all`: the class's whole ability pool from the first second.
@@ -103,6 +104,7 @@ pub(super) fn from_env() -> Option<Auto> {
         locale: mode.eq_ignore_ascii_case("locale"),
         fitting: mode.eq_ignore_ascii_case("fitting"),
         tabs: mode.eq_ignore_ascii_case("tabs"),
+        gear: mode.eq_ignore_ascii_case("gear"),
         chest_wait: 0.0,
         opened: false,
         all,
@@ -227,6 +229,7 @@ pub(super) fn drive(
                 auto.capture_once(&mut commands, "menu".into());
             } else if !auto.fitting
                 && !auto.tabs
+                && !auto.gear
                 && auto.wait > (if auto.locale { 5.0 } else { 3.0 })
                 && hud::start_run(&mut run, &mut selection)
             {
@@ -541,6 +544,82 @@ pub(super) fn tour(
             Interaction::Hovered
         };
         *next = auto.wait + if (*step).is_multiple_of(3) { 0. } else { 0.8 };
+    }
+    *step += 1;
+}
+
+/// Exercise actual release-to-click dressing and the three extension tabs in an isolated save.
+#[allow(clippy::type_complexity)]
+pub(super) fn gear_smoke(
+    mut commands: Commands,
+    mut auto: ResMut<Auto>,
+    mut buttons: Query<
+        (
+            Option<&super::menu::MenuAction>,
+            Option<&super::gear::GearAction>,
+            &mut Interaction,
+        ),
+        With<Button>,
+    >,
+    mut step: Local<usize>,
+    mut next: Local<f32>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use super::gear::GearAction::*;
+    use super::menu::{ArmoryTab::*, MenuAction::Tab};
+    if !auto.gear || auto.wait < 3. || auto.wait < *next {
+        return;
+    }
+    enum Action {
+        Go(super::menu::MenuAction),
+        Press(super::gear::GearAction),
+    }
+    use Action::{Go, Press};
+    let steps = [
+        (Go(Tab(Collection)), "collection"),
+        (Press(Piece(6, 9)), "weapon"),
+        (Press(Outfit(false)), "tier3"),
+        (Press(Preview), "equipped"),
+        (Press(Piece(2, 9)), "tier1"),
+        (Press(Outfit(true)), "pinned"),
+        (Press(Look), "weapon-clear"),
+        (Press(Clear), "restored"),
+        (Go(Tab(Drops)), "drops"),
+        (Press(Zone(10)), "scholomance"),
+        (Press(Zone(12)), "naxxramas"),
+        (Go(Tab(Codex)), "necks"),
+        (Press(Group(1)), "rings"),
+        (Press(Group(2)), "trinkets"),
+        (Press(Group(3)), "common"),
+    ];
+    let Some((button, label)) = steps.get(*step / 3) else {
+        exit.write(AppExit::Success);
+        return;
+    };
+    if *step % 3 == 2 {
+        auto.capture_once(&mut commands, (*label).into());
+        *next = auto.wait + 0.2;
+    } else {
+        let Some((_, _, mut interaction)) = buttons.iter_mut().find(|(m, g, _)| match button {
+            Go(a) => *m == Some(a),
+            Press(a) => *g == Some(a),
+        }) else {
+            return;
+        };
+        let press = (*step).is_multiple_of(3);
+        *interaction = if press {
+            Interaction::Pressed
+        } else {
+            Interaction::Hovered
+        };
+        *next = auto.wait
+            + if press {
+                0.
+            } else if matches!(*label, "equipped" | "pinned" | "restored") {
+                1.6
+            } else {
+                0.45
+            };
     }
     *step += 1;
 }

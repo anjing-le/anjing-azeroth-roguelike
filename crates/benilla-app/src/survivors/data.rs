@@ -874,6 +874,312 @@ pub(crate) static ABILITIES: &[AbilityDef] = &[
             duration: 10.0
         }
     ),
+    // Additional class techniques. Every skill has a corresponding run-only necklace.
+    ability!(
+        "shield_slam",
+        23922,
+        Melee {
+            damage: 48.,
+            cooldown: 3.5,
+            range: 4.,
+            effect: Effect::Stun(1.8)
+        }
+    ),
+    ability!(
+        "bloodthirst",
+        23881,
+        Melee {
+            damage: 32.,
+            cooldown: 3.,
+            range: 4.,
+            count: 2,
+            effect: Effect::Drain(0.075)
+        }
+    ),
+    ability!(
+        "holy_light",
+        635,
+        Heal {
+            damage: 44.,
+            cooldown: 13.,
+            duration: 3.
+        }
+    ),
+    ability!(
+        "holy_shield",
+        20925,
+        Thorns {
+            damage: 28.,
+            cooldown: 13.,
+            duration: 6.
+        }
+    ),
+    ability!(
+        "retribution_aura",
+        7294,
+        Aura {
+            damage: 9.,
+            cooldown: 1.6,
+            radius: 5.5
+        }
+    ),
+    ability!(
+        "raptor_strike",
+        2973,
+        Melee {
+            damage: 39.,
+            cooldown: 2.2,
+            range: 4.,
+            count: 2
+        }
+    ),
+    ability!(
+        "frost_trap",
+        13809,
+        GroundSelf {
+            damage: 10.,
+            cooldown: 9.,
+            duration: 5.,
+            radius: 7.,
+            effect: Effect::Slow(0.45, 2.),
+            mark: 13809
+        }
+    ),
+    ability!(
+        "immolation_trap",
+        13795,
+        GroundSelf {
+            damage: 33.,
+            dot: 8.,
+            cooldown: 6.,
+            radius: 6.,
+            mark: 13795
+        }
+    ),
+    ability!(
+        "wyvern_sting",
+        19386,
+        Strike {
+            damage: 19.,
+            dot: 9.,
+            cooldown: 5.,
+            duration: 5.,
+            count: 2,
+            effect: Effect::Stun(2.),
+            mark: 19386
+        }
+    ),
+    ability!(
+        "backstab",
+        53,
+        Melee {
+            damage: 40.,
+            cooldown: 1.7,
+            range: 4.
+        }
+    ),
+    ability!(
+        "garrote",
+        703,
+        Melee {
+            damage: 14.,
+            dot: 10.,
+            cooldown: 3.8,
+            range: 4.,
+            duration: 5.,
+            count: 2,
+            mark: 703
+        }
+    ),
+    ability!(
+        "ambush",
+        8676,
+        Melee {
+            damage: 68.,
+            cooldown: 3.6,
+            range: 5.,
+            effect: Effect::Stun(1.2)
+        }
+    ),
+    ability!(
+        "hemorrhage",
+        16511,
+        Melee {
+            damage: 18.,
+            dot: 7.,
+            cooldown: 3.,
+            range: 4.5,
+            count: 3,
+            duration: 3.,
+            mark: 16511
+        }
+    ),
+    ability!(
+        "kick",
+        1766,
+        Melee {
+            damage: 31.,
+            cooldown: 2.8,
+            range: 4.,
+            count: 2,
+            effect: Effect::Weaken(0.5, 3.)
+        }
+    ),
+    ability!(
+        "mind_flay",
+        15407,
+        Strike {
+            damage: 25.,
+            dot: 10.,
+            duration: 3.,
+            cooldown: 2.6,
+            count: 2,
+            effect: Effect::Slow(0.5, 3.),
+            mark: 15407
+        }
+    ),
+    ability!(
+        "renew",
+        139,
+        Heal {
+            damage: 42.,
+            cooldown: 12.,
+            duration: 9.
+        }
+    ),
+    ability!(
+        "flash_heal",
+        2061,
+        Heal {
+            damage: 26.,
+            cooldown: 9.,
+            duration: 1.
+        }
+    ),
+    ability!(
+        "devouring_plague",
+        2944,
+        Strike {
+            damage: 30.,
+            dot: 8.,
+            duration: 6.,
+            cooldown: 6.,
+            count: 2,
+            effect: Effect::Drain(0.12),
+            mark: 2944
+        }
+    ),
+    ability!(
+        "stormstrike",
+        17364,
+        Melee {
+            damage: 37.,
+            cooldown: 2.6,
+            count: 2,
+            range: 4.,
+            effect: Effect::Stun(0.6)
+        }
+    ),
+    ability!(
+        "chain_heal",
+        1064,
+        Heal {
+            damage: 38.,
+            cooldown: 11.,
+            duration: 4.
+        }
+    ),
+    ability!(
+        "fire_nova_totem",
+        1535,
+        Totem {
+            damage: 32.,
+            cooldown: 7.,
+            radius: 7.,
+            range: 3.,
+            duration: 2.6,
+            totem: (4683, 8349)
+        }
+    ),
+    ability!(
+        "ice_barrier",
+        11426,
+        Shield {
+            damage: 42.,
+            duration: 10.,
+            cooldown: 16.
+        }
+    ),
+    ability!(
+        "drain_life",
+        689,
+        Strike {
+            damage: 27.,
+            cooldown: 3.,
+            count: 2,
+            effect: Effect::Drain(0.12)
+        }
+    ),
+    ability!(
+        "fear",
+        5782,
+        Strike {
+            damage: 22.,
+            count: 3,
+            cooldown: 5.5,
+            effect: Effect::Fear(3.),
+            mark: 5782
+        }
+    ),
+    ability!(
+        "conflagrate",
+        17962,
+        Strike {
+            damage: 42.,
+            cooldown: 4.,
+            radius: 3.5
+        }
+    ),
+    ability!(
+        "ferocious_bite",
+        22568,
+        Melee {
+            damage: 56.,
+            cooldown: 3.,
+            range: 4.,
+            effect: Effect::Execute(0.3)
+        }
+    ),
+    ability!(
+        "swipe",
+        779,
+        Cone {
+            damage: 26.,
+            cooldown: 2.2,
+            radius: 6.
+        }
+    ),
+    ability!(
+        "rake",
+        1822,
+        Melee {
+            damage: 17.,
+            dot: 8.,
+            duration: 4.,
+            count: 3,
+            cooldown: 3.,
+            range: 4.
+        }
+    ),
+    ability!(
+        "regrowth",
+        8936,
+        Heal {
+            damage: 34.,
+            duration: 4.,
+            cooldown: 12.
+        }
+    ),
 ];
 
 pub(crate) fn ability(key: &str) -> &'static AbilityDef {
@@ -1001,6 +1307,8 @@ pub(crate) static CLASSES: &[ClassDef] = &[
             "execute",
             "mortal_strike",
             "retaliation",
+            "shield_slam",
+            "bloodthirst",
         ],
         weapons: &[(0, 7483, 2, 7, 1, 13, 3), (1, 1706, 4, 6, 1, 14, 4)],
         sheath: 1,
@@ -1020,6 +1328,9 @@ pub(crate) static CLASSES: &[ClassDef] = &[
             "hammer_of_justice",
             "divine_shield",
             "judgement",
+            "holy_light",
+            "holy_shield",
+            "retribution_aura",
         ],
         weapons: &[(0, 8011, 2, 4, 2, 13, 3), (1, 1705, 4, 6, 1, 14, 4)],
         sheath: 1,
@@ -1038,6 +1349,10 @@ pub(crate) static CLASSES: &[ClassDef] = &[
             "explosive_trap",
             "concussive_shot",
             "aimed_shot",
+            "raptor_strike",
+            "frost_trap",
+            "immolation_trap",
+            "wyvern_sting",
         ],
         weapons: &[(0, 7480, 2, 6, 1, 17, 2), (2, 6235, 2, 2, 2, 15, 0)],
         sheath: 2,
@@ -1055,6 +1370,11 @@ pub(crate) static CLASSES: &[ClassDef] = &[
             "rupture",
             "gouge",
             "kidney_shot",
+            "backstab",
+            "garrote",
+            "ambush",
+            "hemorrhage",
+            "kick",
         ],
         weapons: &[(0, 7492, 2, 7, 1, 13, 3), (1, 6443, 2, 15, 1, 13, 3)],
         sheath: 1,
@@ -1073,6 +1393,10 @@ pub(crate) static CLASSES: &[ClassDef] = &[
             "holy_nova",
             "psychic_scream",
             "power_word_shield",
+            "mind_flay",
+            "renew",
+            "flash_heal",
+            "devouring_plague",
         ],
         weapons: &[(0, 1926, 2, 10, 2, 17, 2)],
         sheath: 1,
@@ -1092,6 +1416,9 @@ pub(crate) static CLASSES: &[ClassDef] = &[
             "searing_totem",
             "magma_totem",
             "lightning_shield",
+            "stormstrike",
+            "chain_heal",
+            "fire_nova_totem",
         ],
         weapons: &[(0, 7477, 2, 4, 2, 13, 3), (1, 1705, 4, 6, 1, 14, 4)],
         sheath: 1,
@@ -1114,6 +1441,7 @@ pub(crate) static CLASSES: &[ClassDef] = &[
             "cone_of_cold",
             "blast_wave",
             "pyroblast",
+            "ice_barrier",
         ],
         weapons: &[(0, 1927, 2, 10, 2, 17, 2)],
         sheath: 1,
@@ -1134,6 +1462,9 @@ pub(crate) static CLASSES: &[ClassDef] = &[
             "death_coil",
             "searing_pain",
             "shadowburn",
+            "drain_life",
+            "fear",
+            "conflagrate",
         ],
         weapons: &[(0, 5542, 2, 10, 2, 17, 2)],
         sheath: 1,
@@ -1153,6 +1484,10 @@ pub(crate) static CLASSES: &[ClassDef] = &[
             "entangling_roots",
             "thorns",
             "rejuvenation",
+            "ferocious_bite",
+            "swipe",
+            "rake",
+            "regrowth",
         ],
         weapons: &[(0, 22391, 2, 10, 2, 17, 2)],
         sheath: 1,

@@ -292,7 +292,10 @@ fn preview(
     }
     actor.rotation = Quat::from_rotation_y(room.yaw);
     // Frame the soles above the nameplate on all aspect ratios. The short races need a closer lens.
-    let fitting = lobby.tab == Some(ArmoryTab::Character);
+    let fitting = matches!(
+        lobby.tab,
+        Some(ArmoryTab::Character | ArmoryTab::Collection)
+    );
     let scale = match account.hero().race {
         3 => 0.78,
         6 => 1.32,
