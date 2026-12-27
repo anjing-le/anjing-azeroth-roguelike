@@ -5,8 +5,8 @@ use benilla_world::world_point::WorldPoint;
 use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
-use super::data::{self, ClassDef};
-use super::units::{self, flat, wow_to_bevy, yaw_toward, Fx, Marks, UnitSpec};
+use super::data;
+use super::units::{self, flat, wow_to_bevy, yaw_toward, Fx, Marks};
 use super::{Phase, Run, Selection};
 use crate::creature_anim::{move_flags, MovementState};
 use crate::net::{FieldChanged, Guid, ObjectStore};
@@ -38,22 +38,14 @@ const PITCH_MAX: f32 = 1.45;
 const FIXED_PITCH: f32 = 61.0 * std::f32::consts::PI / 180.0;
 /// Wheel zoom range, yards from the hero's shoulders.
 const ZOOM_MIN: f32 = 1.5;
-const ZOOM_MAX: f32 = 70.0;
 
-/// Whether the camera is locked; `C` toggles it.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum CamMode {
-    /// Locked top-down (58°), laptop-friendly — the original feel.
-    #[default]
-    Fixed,
-    /// Unlocked: a mouse drag swings and tilts it around the hero.
-    Orbit,
-}
+use super::settings::{CameraMode as CamMode, SurvivorsSettings};
 
 #[derive(Resource)]
 pub(super) struct CamRig {
     pub dist: f32,
     pub orbit: f32,
+    pub preview_yaw: Option<f32>,
     /// Orbit azimuth (radians) around the hero; right-drag swings it during play.
     pub yaw: f32,
     /// Elevation above the horizon (radians), clamped so the camera never dives underground.
@@ -66,6 +58,7 @@ impl Default for CamRig {
         Self {
             dist: 30.0,
             orbit: 0.6,
+            preview_yaw: None,
             yaw: 0.0,
             pitch: FIXED_PITCH,
             mode: CamMode::Fixed,
@@ -91,41 +84,6 @@ pub(super) fn follow_map(
     if current.0 != want {
         current.0 = want;
     }
-}
-
-/// The hero in the class trainer's look, weapons drawn.
-pub(super) fn spawn_hero(
-    commands: &mut Commands,
-    class: &'static ClassDef,
-    display: u32,
-    race: u8,
-    sex: u8,
-    serial: u64,
-    pos: Vec3,
-) -> Entity {
-    let bytes0 = u32::from(race)
-        | u32::from(class.id) << 8
-        | u32::from(sex) << 16
-        | u32::from(class.power) << 24;
-    let e = units::spawn_unit(
-        commands,
-        &UnitSpec {
-            serial,
-            display,
-            scale: 1.0,
-            level: 60,
-            faction: units::FACTION_FRIENDLY,
-            bytes0,
-            weapons: class.weapons,
-            sheath: class.sheath,
-        },
-        pos,
-        0.0,
-    );
-    commands
-        .entity(e)
-        .insert((Hero { vy: 0.0, air: 0.0 }, Marks::buffs()));
-    e
 }
 
 /// Midday over the battleground, whatever the clock says.
@@ -193,6 +151,9 @@ pub(super) fn drive_hero(
     selection: Res<Selection>,
     rig: Res<CamRig>,
     aim: Res<AimPoint>,
+    prefs: Res<SurvivorsSettings>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut destination: Local<Option<Vec3>>,
     world: WorldPoint,
     auto: Option<Res<super::auto::Auto>>,
     mut player: ResMut<crate::player::Player>,
@@ -224,6 +185,26 @@ pub(super) fn drive_hero(
                 if rig.mode == CamMode::Orbit {
                     let (sy, cy) = rig.yaw.sin_cos();
                     dir = Vec3::new(dir.x * cy + dir.z * sy, 0.0, dir.z * cy - dir.x * sy);
+                }
+            }
+            if *phase.get() != Phase::Playing
+                || !prefs.click_to_move
+                || dir != Vec3::ZERO
+                || auto.is_some()
+                || run.dead_t.is_some()
+            {
+                *destination = None;
+            } else {
+                if mouse.just_pressed(MouseButton::Left) {
+                    *destination = aim.0;
+                }
+                if let Some(target) = *destination {
+                    let delta = flat(target - tf.translation);
+                    if delta.length() <= 0.4f32.max(run.stats().speed * run.haste_mult() * dt) {
+                        *destination = None;
+                    } else {
+                        dir = delta;
+                    }
                 }
             }
             let mut pos = tf.translation;
@@ -335,6 +316,7 @@ pub(super) fn place_camera(
     time: Res<Time<Real>>,
     phase: Res<State<Phase>>,
     mut rig: ResMut<CamRig>,
+    mut prefs: ResMut<SurvivorsSettings>,
     mut wheel: MessageReader<MouseWheel>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
@@ -346,8 +328,9 @@ pub(super) fn place_camera(
 ) {
     // `C` unlocks the camera to swing and tilt; locking it again snaps back to the top-down view,
     // so world-relative WASD lines up with the screen again.
-    if keys.just_pressed(KeyCode::KeyC) {
-        rig.mode = match rig.mode {
+    let playing = *phase.get() == Phase::Playing;
+    if playing && keys.just_pressed(KeyCode::KeyC) {
+        prefs.camera_follow_mode = match prefs.camera_follow_mode {
             CamMode::Fixed => CamMode::Orbit,
             CamMode::Orbit => {
                 rig.yaw = 0.0;
@@ -356,19 +339,35 @@ pub(super) fn place_camera(
             }
         };
     }
+    if rig.mode != prefs.camera_follow_mode {
+        rig.mode = prefs.camera_follow_mode;
+        if rig.mode == CamMode::Fixed {
+            rig.yaw = 0.;
+            rig.pitch = FIXED_PITCH;
+        }
+    }
+    rig.dist = rig.dist.min(prefs.max_camera_dist);
     // With no hero yet, the focus `drive_hero` grounded.
     let focus = hero.single().map_or(player.pos, |t| t.translation);
     // Multiplicative, so a notch moves as far by eye close in as far out; all the way down to an
     // over-the-shoulder view.
     for w in wheel.read() {
+        if !playing {
+            continue;
+        }
         let notches = match w.unit {
             MouseScrollUnit::Line => w.y,
             MouseScrollUnit::Pixel => w.y * 0.02,
         };
-        rig.dist = (rig.dist * (1.0 - 0.12 * notches).clamp(0.5, 1.5)).clamp(ZOOM_MIN, ZOOM_MAX);
+        rig.dist = (rig.dist * (1.0 - 0.12 * notches).clamp(0.5, 1.5))
+            .clamp(ZOOM_MIN, prefs.max_camera_dist);
     }
     let (eye, look) = if *phase.get() == Phase::Menu {
-        rig.orbit += time.delta_secs() * 0.2;
+        if let Some(yaw) = rig.preview_yaw {
+            rig.orbit = yaw;
+        } else {
+            rig.orbit += time.delta_secs() * 0.2;
+        }
         let d = 7.0;
         (
             focus + Vec3::new(rig.orbit.sin() * d, 2.4, rig.orbit.cos() * d),
@@ -376,10 +375,16 @@ pub(super) fn place_camera(
         )
     } else {
         // Unlocked, either mouse button drags the camera around the hero, as in WoW.
-        if rig.mode == CamMode::Orbit && mouse.any_pressed([MouseButton::Left, MouseButton::Right])
+        if playing
+            && rig.mode == CamMode::Orbit
+            && (mouse.pressed(MouseButton::Right)
+                || (!prefs.click_to_move && mouse.pressed(MouseButton::Left)))
         {
-            rig.yaw -= motion.delta.x * ORBIT_RATE;
-            rig.pitch = (rig.pitch + motion.delta.y * ORBIT_RATE).clamp(PITCH_MIN, PITCH_MAX);
+            let rate = ORBIT_RATE * prefs.mouse_sensitivity;
+            rig.yaw -= motion.delta.x * rate;
+            rig.pitch = (rig.pitch
+                + motion.delta.y * rate * (if prefs.invert_mouse { -1. } else { 1. }))
+            .clamp(PITCH_MIN, PITCH_MAX);
         }
         let (sy, cy) = rig.yaw.sin_cos();
         let (sp, cp) = rig.pitch.sin_cos();
@@ -468,6 +473,9 @@ pub(super) fn hero_vitals(
     if run.passives.iter().any(|(p, _)| p.key == "renew") {
         shown.push(139);
     }
+    if !fx.auras() {
+        shown.clear();
+    }
     marks.set(&shown);
     marks.flush(entity, guid.0, &mut store, &mut fields);
 
@@ -477,7 +485,10 @@ pub(super) fn hero_vitals(
         units::kill_unit(&mut store);
         marks.clear();
         marks.flush(entity, guid.0, &mut store, &mut fields);
-    } else if run.elapsed >= data::VICTORY_SECS {
+    } else if run.elapsed >= data::VICTORY_SECS
+        && run.pending_chests == 0
+        && (run.hold_levels || run.pending_levels == 0)
+    {
         run.won = true;
         // A last flourish before the results.
         fx.cast(entity, 642, &[entity], None);
@@ -525,7 +536,9 @@ mod tests {
     }
 
     fn left_held(world: &World) -> bool {
-        world.resource::<ButtonInput<MouseButton>>().pressed(MouseButton::Left)
+        world
+            .resource::<ButtonInput<MouseButton>>()
+            .pressed(MouseButton::Left)
     }
 
     #[test]
@@ -533,10 +546,16 @@ mod tests {
         let mut world = held_left();
         world.run_system_once(drop_stray_buttons).unwrap();
         assert!(left_held(&world), "nothing happened: the drag goes on");
-        world.write_message(WindowFocused { window: Entity::PLACEHOLDER, focused: true });
+        world.write_message(WindowFocused {
+            window: Entity::PLACEHOLDER,
+            focused: true,
+        });
         world.run_system_once(drop_stray_buttons).unwrap();
         assert!(left_held(&world), "gaining focus is no release");
-        world.write_message(WindowFocused { window: Entity::PLACEHOLDER, focused: false });
+        world.write_message(WindowFocused {
+            window: Entity::PLACEHOLDER,
+            focused: false,
+        });
         world.run_system_once(drop_stray_buttons).unwrap();
         assert!(!left_held(&world));
     }
@@ -544,7 +563,9 @@ mod tests {
     #[test]
     fn a_held_button_is_dropped_when_the_pointer_leaves_the_page() {
         let mut world = held_left();
-        world.write_message(CursorLeft { window: Entity::PLACEHOLDER });
+        world.write_message(CursorLeft {
+            window: Entity::PLACEHOLDER,
+        });
         world.run_system_once(drop_stray_buttons).unwrap();
         assert!(!left_held(&world));
     }

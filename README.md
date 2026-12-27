@@ -25,6 +25,7 @@
 | :--- | :--- | :--- |
 | **1. Boss 击杀正反馈** | 击杀立即升 1 级，保留经验掉落。靠近金色标记的宝箱回血并额外三选一 | 已实现，装备掉落预留接口 |
 | **2. 中英文双语切换** | 选人、战斗、选卡、宝箱与结算支持简体中文和 English，默认中文 | 已实现，选人和暂停时可切换 |
+| **账号与玩家模型（T0）** | 账号共用进度、九职业独立档案、五项外观、十个外观槽和每局加成接口 | 已接入玩家模型与存档，装备内容由后续模块提供 |
 | **3. 职业天赋树 & 套装效果** | **逐个职业耐心共创**：结合游戏实测与历代《魔兽世界》经典设计思路，打磨 9 职业三系天赋树与经典 2/4/6 件套装效果（含武器/套装外观实时换装） | 核心长期匠心模块 |
 | **4. 技能抽卡优化 & 双技能超武** | 升级三选一支持刷新（Reroll）/ 禁用（Banish）；**在严格核验 1.12.1 现有 MPQ 法术特效 ID 可支撑的前提下**设计双技能合成终极形态 | 资产核验后推进 |
 | **5. 远征连战 & 高难度无尽模式** | 串联 16 张经典艾泽拉斯区域（击杀当前区域 Boss 开传送门推进下一张图），通关后可进入**高难度无尽模式**检验终极构筑极限 | 进阶玩法核心 |
@@ -89,6 +90,8 @@ make start     # 启动本地服务 → 浏览器打开 http://127.0.0.1:8090/
 
 ## 操作说明
 
+**存档与选项**。首次启动会从旧版 `survivors-pick.txt` 迁移选人记录。账号保存在 `benilla-config/survivors-save.json`，选项在 `survivors-settings.json`。账号变更后保留最近五个不同版本，`survivors-save.backup-1.json` 是上一版。若主存档损坏，启动时优先读取最新可用备份。原始损坏内容会保留在 `survivors-save.damaged.json`。备份与配置都保存在本地。
+
 **语言与字体**。选人或暂停时切换语言，选择会写入 `benilla-config/survivors-locale.txt`。英文沿用客户端字体。中文优先读取 `WOW_CJK_FONT` 指向的单面中文 TTF，再探测系统字体，找不到可用字体时会记录警告并使用英文。浏览器可在启动前将自己的 TTF 字节作为 `Uint8Array` 放在 `window.WOW_CJK_FONT`。
 
 **领主宝箱**。击杀 Boss 时的升级与经验升级分别计数，全部选完再发宝箱奖励。宝箱不会被磁铁吸走，离开小地图范围后金色菱形会停在边缘。默认走到 2.2 码内开启，恢复最大生命的 50%。奖励包括技能或被动连升两级（不超过上限）、新职业技能与本局赐福。领主赐福提高 10% 伤害和 15% 最大生命并回满血。满级时用偏伤害或偏生命的赐福补足三个不同选项。
@@ -114,7 +117,9 @@ make start     # 启动本地服务 → 浏览器打开 http://127.0.0.1:8090/
 | `crates/benilla-app/src/survivors/cards.rs` | 升级三选一卡牌生成、品质色判定、翻转动画与选中结算 |
 | `crates/benilla-app/src/survivors/hud.rs` | 战斗 HUD、血条/经验条、技能栏与结算界面 |
 | `crates/benilla-app/src/survivors/menu.rs` | 角色创建选人界面、16 区域选择与本地配置持久化 |
-| `crates/benilla-app/src/survivors/hero.rs` | 英雄移动、相机控制、装备外观与基础属性 |
+| `crates/benilla-app/src/survivors/profile.rs`、`settings.rs` | 账号档案、五份轮转备份、选项和按键 |
+| `crates/benilla-app/src/survivors/units.rs`、`hero.rs` | 玩家外观、装备显示、英雄移动与相机 |
+| `crates/benilla-app/src/survivors/mod.rs` | 每局资源、`RunSetup` 初始加成与按技能统计的有效伤害 |
 | `crates/benilla-app/src/survivors/mobility.rs` | F 键各职业专属位移技能 |
 | `crates/benilla-formats/src/talents.rs` | 底层现成的 WoW `Talent.dbc` 天赋树解析模块 |
 | `crates/benilla-app/src/ui_talent.rs` | 底层现成的天赋面板 UI 底座 |

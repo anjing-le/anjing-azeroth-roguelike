@@ -18,6 +18,7 @@ mod i18n;
 mod menu;
 mod minimap;
 mod mobility;
+mod profile;
 mod settings;
 mod units;
 
@@ -47,6 +48,15 @@ impl Plugin for SurvivorsPlugin {
             .init_resource::<Rng>()
             .insert_resource(i18n::Locale::load())
             .init_resource::<Selection>()
+            .insert_resource(profile::AccountSave::load())
+            .init_resource::<units::GearCatalog>()
+            .init_resource::<settings::UiFocus>()
+            .add_plugins(menu::plugin)
+            .configure_sets(
+                OnEnter(Phase::Playing),
+                RunSetup.run_if(|run: Res<Run>| run.fresh),
+            )
+            .add_systems(OnEnter(Phase::Playing), finish_setup.after(RunSetup))
             .init_resource::<Run>()
             .insert_resource(settings::SurvivorsSettings::load())
             .add_message::<chest::BossChestOpened>()
@@ -57,11 +67,13 @@ impl Plugin for SurvivorsPlugin {
             .init_resource::<hud::Offer>()
             .init_resource::<cards::PendingPick>()
             .add_message::<abilities::Hit>()
+            .add_message::<units::SideNumber>()
+            .add_systems(Update, units::side_numbers.after(hero::hero_vitals))
             .add_message::<enemies::Loot>()
             .add_plugins(bevy::ui_render::UiMaterialPlugin::<hud::SweepUiMaterial>::default())
             .add_plugins(bevy::ui_render::UiMaterialPlugin::<fill::FillMaterial>::default())
             .add_systems(Startup, hud::setup_hud)
-            .add_systems(Last, settings::persist)
+            .add_systems(Last, (profile::persist, settings::persist))
             .add_systems(Update, hero::daylight)
             .add_systems(
                 Update,
@@ -104,15 +116,10 @@ impl Plugin for SurvivorsPlugin {
                 Update,
                 (
                     hero::follow_map,
-                    hud::menu_preview,
                     hud::buttons,
                     hud::keys,
                     hud::refresh_menu,
-                    menu::restore_pick,
-                    menu::language_changed,
-                    menu::build_menu,
-                    menu::menu_clicks,
-                    menu::refresh_menu_ui.before(crate::glue::GlueVisuals),
+                    hud::menu_preview,
                     hud::offer_title,
                     cards::deal_cards,
                     cards::choose_card,
@@ -164,6 +171,12 @@ impl Plugin for SurvivorsPlugin {
                 .add_systems(Update, auto::plan.before(WorldStage::Input))
                 .add_systems(
                     Update,
+                    auto::fitting_smoke
+                        .after(auto::drive)
+                        .before(hud::menu_preview),
+                )
+                .add_systems(
+                    Update,
                     auto::chest_smoke
                         .after(enemies::spawn_enemies)
                         .before(enemies::move_enemies)
@@ -192,7 +205,7 @@ pub(super) struct RunEntity;
 #[derive(Resource, Default)]
 pub(super) struct Selection {
     pub class: Option<usize>,
-    /// `(display, race, sex)`, one per race and sex the class's trainers come in.
+    /// `(display, race, sex)`, one for each playable race and sex for this class.
     pub looks: Vec<(u32, u8, u8)>,
     pub look: Option<usize>,
     /// An index into [`data::MAPS`].
@@ -206,6 +219,18 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    fn restore(&mut self, account: &profile::AccountSave, catalog: &crate::entities::CharCreate) {
+        let hero = account.hero();
+        self.class = Some(account.active_class);
+        self.map = account.active_map;
+        self.looks = hud::looks_for(&data::CLASSES[account.active_class], catalog);
+        self.look = self
+            .looks
+            .iter()
+            .position(|&(_, r, s)| (r, s) == (hero.race, hero.sex));
+        self.version += 1;
+    }
+
     pub fn class_def(&self) -> Option<&'static ClassDef> {
         self.class.map(|i| &data::CLASSES[i])
     }
@@ -274,6 +299,68 @@ pub(super) enum Notice {
     Opened,
 }
 
+/// Persistent systems contribute to this once per new run in RunSetup, **not** on each resume.
+/// Percent bonuses are fractions (0.1 = 10%). Regeneration and armor are flat.
+#[derive(Default, Clone, Debug)]
+pub(super) struct RunBonuses {
+    pub might: f32,
+    pub max_hp: f32,
+    pub speed: f32,
+    pub regen: f32,
+    pub haste: f32,
+    pub area: f32,
+    pub magnet: f32,
+    pub growth: f32,
+    pub armor: f32,
+    pub crit: f32,
+    pub rerolls: u32,
+    pub banishes: u32,
+    pub skips: u32,
+    pub first_four: bool,
+    pub flags: std::collections::HashSet<String>,
+    pub nums: std::collections::HashMap<String, f32>,
+}
+
+impl RunBonuses {
+    fn apply(&self, s: &mut Stats) {
+        s.might *= 1. + self.might;
+        s.max_hp *= 1. + self.max_hp;
+        s.speed *= 1. + self.speed;
+        s.regen += self.regen;
+        s.haste += self.haste;
+        s.area += self.area;
+        s.magnet *= 1. + self.magnet;
+        s.growth *= 1. + self.growth;
+        s.armor += self.armor;
+        s.crit += self.crit;
+    }
+}
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct RunSetup;
+
+fn finish_setup(mut run: ResMut<Run>) {
+    if run.fresh {
+        debug!(
+            "survivors: new run with {} rerolls, {} banishes, {} skips, {} flags and {} modifiers",
+            run.bonuses.rerolls,
+            run.bonuses.banishes,
+            run.bonuses.skips,
+            run.bonuses.flags.len(),
+            run.bonuses.nums.len()
+        );
+        run.hp = run.stats().max_hp * run.starting_health;
+        run.fresh = false;
+    }
+}
+
+/// Effective damage against live enemies. Overkill, blocked hits and dead targets are excluded.
+#[derive(Default, Debug, Clone, Copy)]
+pub(super) struct DamageStat {
+    pub total: f64,
+    pub crits: u32,
+}
+
 /// One run's state.
 #[derive(Resource)]
 pub(super) struct Run {
@@ -309,6 +396,11 @@ pub(super) struct Run {
     pub dead_t: Option<f32>,
     pub next_guid: u64,
     pub damage_done: f64,
+    pub by_spell: std::collections::HashMap<u32, DamageStat>,
+    pub bonuses: RunBonuses,
+    fresh: bool,
+    starting_health: f32,
+    pub picks: u32,
     /// Bumped whenever abilities or passives change, so the HUD rebuilds the icon rows once.
     pub version: u32,
     pub banners: std::collections::VecDeque<(Notice, f32)>,
@@ -347,6 +439,11 @@ impl Default for Run {
             dead_t: None,
             next_guid: 1,
             damage_done: 0.0,
+            by_spell: default(),
+            bonuses: default(),
+            fresh: false,
+            starting_health: 1.,
+            picks: 0,
             version: 0,
             banners: default(),
         }
@@ -388,9 +485,20 @@ impl Run {
                 Stat::Crit => s.crit += v,
             }
         }
+        self.bonuses.apply(&mut s);
         s.might *= 1.0 + self.blessing_damage;
         s.max_hp *= 1.0 + self.blessing_health;
         s
+    }
+
+    fn record_damage(&mut self, spell: u32, amount: f32, crit: bool) {
+        if amount <= 0. {
+            return;
+        }
+        let hit = self.by_spell.entry(spell).or_default();
+        hit.total += f64::from(amount);
+        hit.crits += u32::from(crit);
+        self.damage_done += f64::from(amount);
     }
 
     pub fn announce(&mut self, notice: Notice, seconds: f32) {
@@ -478,4 +586,55 @@ fn reset_run(
     *spawner = enemies::Spawner::default();
     // The preview hero is respawned for the look still picked.
     selection.version += 1;
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+    #[test]
+    fn damage_by_spell_and_total_agree() {
+        let mut r = Run::default();
+        r.record_damage(1, 25., true);
+        r.record_damage(1, 4.5, false);
+        r.record_damage(2, 8., true);
+        r.record_damage(2, -1., true);
+        assert_eq!(r.damage_done, 37.5);
+        assert_eq!(r.by_spell[&1].crits, 1);
+        assert_eq!(r.by_spell[&2].crits, 1);
+        assert_eq!(
+            r.by_spell.values().map(|s| s.total).sum::<f64>(),
+            r.damage_done
+        );
+    }
+
+    #[test]
+    fn starting_bonuses_apply_once_and_the_fourth_card_only_on_first_pick() {
+        let mut app = App::new();
+        let run = Run {
+            fresh: true,
+            ..default()
+        };
+        app.insert_resource(run)
+            .configure_sets(Update, RunSetup.run_if(|r: Res<Run>| r.fresh))
+            .add_systems(
+                Update,
+                (|mut r: ResMut<Run>| {
+                    r.bonuses.max_hp += 0.5;
+                    r.bonuses.first_four = true;
+                })
+                .in_set(RunSetup),
+            )
+            .add_systems(Update, finish_setup.after(RunSetup));
+        app.update();
+        app.update();
+        let mut run = app.world_mut().resource_mut::<Run>();
+        assert_eq!(run.hp, 240.);
+        run.pending_levels = 2;
+        let mut offer = hud::Offer::default();
+        let mut rng = Rng(42);
+        offer.roll(&run, &mut rng);
+        assert_eq!(offer.len(), 4);
+        hud::pick(3, &mut run, &mut offer, &mut rng, &mut NextState::default());
+        assert_eq!(offer.len(), 3);
+    }
 }

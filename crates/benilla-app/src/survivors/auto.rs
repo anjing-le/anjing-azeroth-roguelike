@@ -24,6 +24,7 @@ pub(super) struct Auto {
     /// A short local smoke run, using a weakened first boss and the real damage pipeline.
     chest: bool,
     locale: bool,
+    fitting: bool,
     chest_wait: f32,
     opened: bool,
     /// `<class>:all`: the class's whole ability pool from the first second.
@@ -99,6 +100,7 @@ pub(super) fn from_env() -> Option<Auto> {
         idle,
         chest,
         locale: mode.eq_ignore_ascii_case("locale"),
+        fitting: mode.eq_ignore_ascii_case("fitting"),
         chest_wait: 0.0,
         opened: false,
         all,
@@ -221,7 +223,8 @@ pub(super) fn drive(
                 auto.wait = 0.0;
             } else if auto.wait > 2.0 && auto.wait < 3.0 {
                 auto.capture_once(&mut commands, "menu".into());
-            } else if auto.wait > (if auto.locale { 5.0 } else { 3.0 })
+            } else if !auto.fitting
+                && auto.wait > (if auto.locale { 5.0 } else { 3.0 })
                 && hud::start_run(&mut run, &mut selection)
             {
                 info!(
@@ -243,7 +246,7 @@ pub(super) fn drive(
                 if auto.chest {
                     run.elapsed = data::BOSS_EVERY_SECS;
                     run.level = 4;
-                    run.hp = run.stats().max_hp * 0.25;
+                    run.starting_health = 0.25;
                     run.immune_t = 60.0;
                     run.rings = 1;
                 }
@@ -375,6 +378,7 @@ pub(super) fn locale_smoke(
         Option<&super::menu::MenuAction>,
         Option<&hud::UiAction>,
     )>,
+    loading: Res<crate::loading_screen::LoadingScreen>,
     mut step: Local<u8>,
     mut elapsed: Local<f32>,
     mut exit: MessageWriter<AppExit>,
@@ -404,8 +408,9 @@ pub(super) fn locale_smoke(
                 *locale, selection.class, selection.look, selection.map
             );
             *step += 1;
+            *elapsed = 0.;
         }
-        (Phase::Playing, 3) => {
+        (Phase::Playing, 3) if !loading.covering() && *elapsed > 0.75 => {
             next.set(Phase::Paused);
             *elapsed = 0.;
             *step += 1;
@@ -435,4 +440,58 @@ pub(super) fn locale_smoke(
         }
         _ => {}
     }
+}
+
+/// Supply nine comma-separated ItemDisplayInfo ids and "fit-0" … "fit-8" in the corresponding
+/// equipment slots of a throwaway save. Compare the same player before, during and after dressing.
+pub(super) fn fitting_smoke(
+    mut commands: Commands,
+    mut auto: ResMut<Auto>,
+    mut gear: ResMut<super::units::GearCatalog>,
+    mut rig: ResMut<super::hero::CamRig>,
+    player: Query<(Entity, &crate::entities::Equipment), With<Hero>>,
+    mut step: Local<u8>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if !auto.fitting {
+        return;
+    }
+    rig.preview_yaw = Some(2.8);
+    let Ok((entity, equipment)) = player.single() else {
+        return;
+    };
+    match *step {
+        0 if auto.wait > 3. => {
+            let ids = crate::webenv::var("WOW_SURVIVORS_FITTING").unwrap_or_default();
+            for (i, (id, inventory_type)) in ids
+                .split(',')
+                .zip([1, 3, 16, 5, 9, 10, 6, 7, 8])
+                .enumerate()
+            {
+                if let Ok(display) = id.parse::<u32>() {
+                    gear.0.insert(
+                        format!("fit-{i}"),
+                        super::units::GearVisual {
+                            display,
+                            inventory_type,
+                            class: 4,
+                            ..default()
+                        },
+                    );
+                }
+            }
+        }
+        1 if auto.wait > 5. => auto.capture_once(&mut commands, "dressed".into()),
+        2 if auto.wait > 6. => gear.0.retain(|name, _| !name.starts_with("fit-")),
+        3 if auto.wait > 8. => auto.capture_once(&mut commands, "restored".into()),
+        4 if auto.wait > 9. => {
+            exit.write(AppExit::Success);
+        }
+        _ => return,
+    }
+    info!(
+        "survivors auto: fitting {} entity={entity:?} {equipment:?}",
+        *step
+    );
+    *step += 1;
 }

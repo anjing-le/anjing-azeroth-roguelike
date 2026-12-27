@@ -409,7 +409,8 @@ pub(super) fn animate_cards(
         &mut Visibility,
     )>,
     mut shines: Query<(&CardShine, &mut Node)>,
-    mut rays: Query<&mut UiTransform, (With<Rays>, Without<Card>)>,
+    mut rays: Query<(&mut UiTransform, &mut Visibility), (With<Rays>, Without<Card>)>,
+    prefs: Res<super::settings::SurvivorsSettings>,
     mut pending: ResMut<PendingPick>,
     mut run: ResMut<Run>,
     mut offer: ResMut<Offer>,
@@ -422,7 +423,12 @@ pub(super) fn animate_cards(
     }
     let dt = time.delta_secs().min(0.05);
     let now = time.elapsed_secs();
-    for mut r in &mut rays {
+    for (mut r, mut visibility) in &mut rays {
+        *visibility = if prefs.level_up_glow {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
         r.rotation = Rot2::radians(now * 0.12);
         r.scale = Vec2::splat(1.0 + 0.03 * (now * 1.7).sin());
     }
@@ -482,7 +488,11 @@ pub(super) fn animate_cards(
         tf.rotation = Rot2::degrees((1.0 - e) * -14.0 + lean);
         let rc = card.rarity.color();
         if let Some(sh) = shadow.0.first_mut() {
-            sh.color = rc.with_alpha((0.25 + 0.6 * h) * (1.0 - pick_fade));
+            sh.color = rc.with_alpha(if prefs.level_up_glow {
+                (0.25 + 0.6 * h) * (1.0 - pick_fade)
+            } else {
+                0.
+            });
             sh.blur_radius = Val::Px(18.0 + 22.0 * h);
             sh.spread_radius = Val::Px(2.0 + 4.0 * h);
             sh.y_offset = Val::Px(6.0 + 10.0 * h);
@@ -499,7 +509,7 @@ pub(super) fn animate_cards(
             continue;
         };
         let u = ((t - DEAL_SECS * 0.6) / 0.5).clamp(0.0, 1.0);
-        node.display = if u >= 1.0 {
+        node.display = if !prefs.level_up_glow || u >= 1.0 {
             Display::None
         } else {
             Display::Flex
@@ -521,19 +531,35 @@ pub(super) fn choose_card(
     phase: Res<State<Phase>>,
     keys: Res<ButtonInput<KeyCode>>,
     cards: Query<(&Card, &Interaction), Changed<Interaction>>,
-    offer: Res<Offer>,
+    mut offer: ResMut<Offer>,
+    mut rng: ResMut<Rng>,
+    mut run: ResMut<Run>,
+    prefs: Res<super::settings::SurvivorsSettings>,
     mut pending: ResMut<PendingPick>,
 ) {
     if *phase.get() != Phase::LevelUp || pending.0.is_some() {
+        return;
+    }
+    if offer.kind == hud::OfferKind::LevelUp
+        && run.bonuses.rerolls > 0
+        && keys.just_pressed(super::settings::key(prefs.key_reroll))
+    {
+        run.bonuses.rerolls -= 1;
+        offer.roll(&run, &mut rng);
         return;
     }
     let mut pick = cards
         .iter()
         .find(|(c, i)| **i == Interaction::Pressed && c.t >= DEAL_SECS)
         .map(|(c, _)| c.index);
-    for (i, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
-        .into_iter()
-        .enumerate()
+    for (i, key) in [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+    ]
+    .into_iter()
+    .enumerate()
     {
         if keys.just_pressed(key) {
             pick = Some(i);

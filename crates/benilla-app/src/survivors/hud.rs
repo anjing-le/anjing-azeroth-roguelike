@@ -73,6 +73,8 @@ pub(super) struct OfferRow;
 pub(super) struct LevelUpSub;
 #[derive(Component)]
 pub(super) struct OfferTitle;
+#[derive(Component)]
+pub(super) struct OfferHint;
 
 /// A radial cooldown sweep over one ability icon: `sweep` is the remaining fraction
 /// (1.0 = just cast, 0.0 = ready), drawn by `ui_sweep.wgsl`.
@@ -723,13 +725,7 @@ pub(super) fn setup_hud(
                     ..default()
                 },
             ));
-            root.spawn((
-                Words(
-                    "Click a card, or press 1, 2 or 3",
-                    "点击卡牌或按 1、2、3 选择",
-                ),
-                centered(f, "", 14.0, DIM),
-            ));
+            root.spawn((OfferHint, centered(f, "", 14.0, DIM)));
         });
 
     // --- Pause. ---
@@ -878,47 +874,78 @@ pub(super) fn setup_hud(
     commands.insert_resource(font);
 }
 
-/// The menu's hero is the run's hero: respawned whenever the pick changes.
+/// The same player remains on the field through a run. Swapping equipment updates visible
+/// entries in place, without disturbing movement, auras, current health or pending projectiles.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn menu_preview(
     mut commands: Commands,
     phase: Res<State<Phase>>,
     selection: Res<Selection>,
     mut run: ResMut<Run>,
-    heroes: Query<Entity, With<Hero>>,
+    account: Res<super::profile::AccountSave>,
+    catalog: Option<Res<crate::entities::CharCreate>>,
+    displays: Option<Res<crate::entities::ItemDisplays>>,
+    gear: Res<super::units::GearCatalog>,
+    mut items: ResMut<crate::items::Items>,
+    mut heroes: Query<
+        (
+            Entity,
+            &mut super::units::GearDisplays,
+            &mut crate::net::ObjectStore,
+        ),
+        With<Hero>,
+    >,
     world: benilla_world::world_point::WorldPoint,
-    mut shown: Local<Option<(usize, u32, usize)>>,
+    mut shown: Local<Option<(usize, u32, super::profile::Appearance, usize)>>,
 ) {
-    if *phase.get() != Phase::Menu {
+    if !heroes.is_empty() && !selection.is_changed() && !account.is_changed() && !gear.is_changed()
+    {
         return;
     }
-    let want = selection
-        .class
-        .zip(selection.look.and_then(|i| selection.looks.get(i)).copied());
-    let key = want.map(|(c, l)| (c, l.0, selection.stage));
-    if key == *shown && (key.is_none() || !heroes.is_empty()) {
+    let (Some(catalog), Some(displays), Some(class), Some(&(display, race, sex))) = (
+        catalog,
+        displays,
+        selection.class,
+        selection.look.and_then(|i| selection.looks.get(i)),
+    ) else {
         return;
+    };
+    let mut profile = account.heroes[class].clone();
+    profile.race = race;
+    profile.sex = sex;
+    profile.clamp_appearance(&catalog.0);
+    let key = Some((class, display, profile.appearance, selection.stage));
+    let Some(set) = super::units::GearDisplays::resolve(
+        &profile,
+        class,
+        &catalog.0,
+        &gear,
+        &displays.catalog,
+        &mut items,
+    ) else {
+        return;
+    };
+    if *phase.get() != Phase::Menu || key == *shown {
+        if let Ok((_, mut worn, mut store)) = heroes.single_mut() {
+            if *worn != set {
+                set.apply(&mut store);
+                *worn = set;
+            }
+            return;
+        }
+        if *phase.get() != Phase::Menu {
+            return;
+        }
     }
-    for e in &heroes {
+    for (e, ..) in &heroes {
         commands.entity(e).despawn();
     }
     *shown = key;
-    let Some((class, (display, race, sex))) = want else {
-        return;
-    };
     let mut pos = hero::arena(selection.stage_def());
     if let Some(h) = world.terrain_height_under(pos) {
         pos.y = h;
     }
-    let serial = run.guid();
-    hero::spawn_hero(
-        &mut commands,
-        &data::CLASSES[class],
-        display,
-        race,
-        sex,
-        serial,
-        pos,
-    );
+    super::units::spawn_player_hero(&mut commands, run.guid(), &profile, &set, pos, 0.);
 }
 
 pub(super) fn start_run(run: &mut Run, selection: &mut Selection) -> bool {
@@ -934,6 +961,7 @@ pub(super) fn start_run(run: &mut Run, selection: &mut Selection) -> bool {
     *run = Run {
         class,
         race,
+        fresh: true,
         next_guid,
         ..Run::default()
     };
@@ -973,8 +1001,13 @@ fn choices_for(run: &Run, rng: &mut Rng) -> Vec<Choice> {
             }
         }
     }
-    let mut out = Vec::with_capacity(3);
-    while out.len() < 3 && !pool.is_empty() {
+    let count = if run.picks == 0 && run.bonuses.first_four {
+        4
+    } else {
+        3
+    };
+    let mut out = Vec::with_capacity(count);
+    while out.len() < count && !pool.is_empty() {
         let total: f32 = pool.iter().map(|(_, w)| w).sum();
         let mut pick = rng.f32() * total;
         let mut idx = pool.len() - 1;
@@ -1015,11 +1048,30 @@ pub(super) fn offer_title(
     lang: Res<Locale>,
     offer: Res<Offer>,
     run: Res<Run>,
+    prefs: Res<SurvivorsSettings>,
+    mut hint: Query<&mut Text, (With<OfferHint>, Without<OfferTitle>, Without<LevelUpSub>)>,
     mut title: Query<&mut Text, With<OfferTitle>>,
     mut sub: Query<&mut Text, (With<LevelUpSub>, Without<OfferTitle>)>,
 ) {
     if !offer.is_changed() && !lang.is_changed() {
         return;
+    }
+    if let Ok(mut text) = hint.single_mut() {
+        let max = offer.len().max(1);
+        let mut s = if lang.zh() {
+            format!("点击卡牌或按 1–{max} 选择")
+        } else {
+            format!("Click a card or press 1–{max}")
+        };
+        if offer.kind == OfferKind::LevelUp && run.bonuses.rerolls > 0 {
+            s += &format!(
+                "   ·   {}  {} ({})",
+                prefs.key_reroll,
+                lang.text("Reroll", "重抽"),
+                run.bonuses.rerolls
+            );
+        }
+        text.0 = s;
     }
     let level = run
         .level
@@ -1070,7 +1122,10 @@ pub(super) fn pick(
     }
     run.version += 1;
     match offer.kind {
-        OfferKind::LevelUp => run.pending_levels = run.pending_levels.saturating_sub(1),
+        OfferKind::LevelUp => {
+            run.pending_levels = run.pending_levels.saturating_sub(1);
+            run.picks += 1;
+        }
         OfferKind::BossChest => run.pending_chests = run.pending_chests.saturating_sub(1),
     }
     offer.roll(run, rng);
@@ -1081,18 +1136,20 @@ pub(super) fn pick(
 
 pub(super) fn looks_for(
     class: &data::ClassDef,
-    creatures: &crate::entities::Creatures,
+    catalog: &crate::entities::CharCreate,
 ) -> Vec<(u32, u8, u8)> {
-    let mut out: Vec<(u32, u8, u8)> = Vec::new();
-    for &d in class.looks {
-        if let Some((race, sex)) = creatures.display_race_sex(d) {
-            if !out.iter().any(|&(_, r, s)| r == race && s == sex) {
-                out.push((d, race, sex));
+    let mut looks = Vec::new();
+    for race in 1..=8 {
+        if !catalog.0.allows(race, class.id) {
+            continue;
+        }
+        for sex in 0..=1 {
+            if let Some(display) = catalog.0.body_display(race, sex) {
+                looks.push((display, race, sex));
             }
         }
     }
-    out.sort_by_key(|&(_, r, s)| (r, s));
-    out
+    looks
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1128,12 +1185,16 @@ pub(super) fn buttons(
 }
 
 pub(super) fn keys(
+    focus: Res<super::settings::UiFocus>,
     keys: Res<ButtonInput<KeyCode>>,
     phase: Res<State<Phase>>,
     mut selection: ResMut<Selection>,
     mut run: ResMut<Run>,
     mut next: ResMut<NextState<Phase>>,
 ) {
+    if focus.typing || focus.modal {
+        return;
+    }
     match phase.get() {
         Phase::Menu => {
             if keys.just_pressed(KeyCode::Enter) && start_run(&mut run, &mut selection) {
@@ -1159,15 +1220,15 @@ pub(super) fn keys(
     }
 }
 
-/// The class's looks once the creature data is in, defaulting to the first. The auto-runner picks
+/// The class's looks once the character data is in, defaulting to the first. The auto-runner picks
 /// a class with no look; the menu itself always sets both.
 pub(super) fn refresh_menu(
     mut selection: ResMut<Selection>,
-    creatures: Option<Res<crate::entities::Creatures>>,
+    catalog: Option<Res<crate::entities::CharCreate>>,
 ) {
-    if let (Some(class), Some(creatures)) = (selection.class_def(), creatures.as_deref()) {
+    if let (Some(class), Some(catalog)) = (selection.class_def(), catalog.as_deref()) {
         if selection.looks.is_empty() {
-            let looks = looks_for(class, creatures);
+            let looks = looks_for(class, catalog);
             if !looks.is_empty() {
                 selection.looks = looks;
                 selection.look = Some(0);
@@ -1403,7 +1464,11 @@ pub(super) fn refresh_hud(
     }
     let secs = run.elapsed as u32;
     if let Ok(mut t) = texts.p1().single_mut() {
-        **t = format!("{:02}:{:02}", secs / 60, secs % 60);
+        **t = if settings.show_timer {
+            format!("{:02}:{:02}", secs / 60, secs % 60)
+        } else {
+            String::new()
+        };
     }
     let kills = run.kills;
     if let Ok(mut t) = texts.p2().single_mut() {
@@ -1645,9 +1710,16 @@ pub(super) fn fill_art(
 pub(super) fn apply_ui_scale(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut scale: ResMut<UiScale>,
+    settings: Res<SurvivorsSettings>,
+    phase: Res<State<Phase>>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let want = window.height() / 768.0;
+    let base = window.height() / 768.;
+    let want = match *phase.get() {
+        Phase::Playing => (base * settings.hud_scale).min(window.width() / 800.),
+        Phase::Menu => base.min(window.width() / 1100.),
+        _ => base.min(window.width() / 1040.),
+    };
     if want > 0.0 && (scale.0 - want).abs() > 1e-4 {
         scale.0 = want;
     }

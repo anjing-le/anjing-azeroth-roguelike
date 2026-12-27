@@ -38,6 +38,7 @@ pub(super) struct Enemy {
 }
 
 pub(super) struct Dot {
+    pub spell: u32,
     pub dps: f32,
     pub left: f32,
     pub tick: f32,
@@ -370,7 +371,12 @@ pub(super) fn move_enemies(
                 fx.number(hero_e, taken, false, COLOR_HURT);
             }
             if run.thorns_t > 0.0 {
-                hits.write(Hit::direct(ent, run.thorns * run.stats().might, false));
+                hits.write(Hit::direct(
+                    run.thorns_spell,
+                    ent,
+                    run.thorns * run.stats().might,
+                    false,
+                ));
             }
         }
     }
@@ -378,12 +384,16 @@ pub(super) fn move_enemies(
 
 /// Mark timers run down; the state kits reap with them.
 pub(super) fn tick_marks(
+    prefs: Res<super::settings::SurvivorsSettings>,
     time: Res<Time>,
     mut units: Query<(Entity, &Guid, &mut ObjectStore, &mut Marks), With<Enemy>>,
     mut fields: MessageWriter<FieldChanged>,
 ) {
     let dt = time.delta_secs();
     for (entity, guid, mut store, mut marks) in &mut units {
+        if !prefs.show_auras || prefs.disable_spell_fx {
+            marks.clear();
+        }
         marks.tick(dt);
         marks.flush(entity, guid.0, &mut store, &mut fields);
     }

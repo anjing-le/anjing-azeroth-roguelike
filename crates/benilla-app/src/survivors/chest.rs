@@ -416,6 +416,65 @@ mod tests {
     }
 
     #[test]
+    fn manual_pickup_needs_both_reach_and_a_click_and_only_fires_once() {
+        use crate::creature_anim::{CastEvent, PlaySeq, SpellGoTargets, SwingMessage};
+        let mut app = App::new();
+        let mut run = build();
+        run.hp = 20.;
+        let max = run.stats().max_hp;
+        let at = Vec3::X * OPEN_RANGE;
+        let mut prefs = SurvivorsSettings::default();
+        prefs.click_to_open_chest = true;
+        app.insert_resource(prefs)
+            .init_resource::<Selection>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(hero::AimPoint(Some(at)))
+            .init_resource::<PlaySeq>()
+            .add_message::<CastEvent>()
+            .add_message::<SpellGoTargets>()
+            .add_message::<SwingMessage>()
+            .add_message::<crate::combat_text::CombatTextSpawn>()
+            .add_message::<units::SideNumber>()
+            .add_message::<BossChestOpened>()
+            .add_systems(Update, open_nearby);
+        let player = app
+            .world_mut()
+            .spawn((Hero { vy: 0., air: 0. }, Transform::from_xyz(-0.1, 0., 0.)))
+            .id();
+        spawn(&mut app.world_mut().commands(), &mut run, at, "test");
+        app.insert_resource(run);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(app.world().resource::<Run>().pending_chests, 0);
+        app.world_mut()
+            .get_mut::<Transform>(player)
+            .unwrap()
+            .translation = Vec3::ZERO;
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        app.update();
+        assert_eq!(app.world().resource::<Run>().pending_chests, 0);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(app.world().resource::<Messages<BossChestOpened>>().len(), 1);
+        app.update();
+        let r = app.world().resource::<Run>();
+        assert_eq!((r.pending_chests, r.hp), (1, 20. + max * 0.5));
+        assert_eq!(
+            app.world_mut()
+                .query::<&RunEntity>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+    }
+
+    #[test]
     fn chest_assets_resolve_in_the_local_chain() {
         let data = benilla_formats::wow_data_or_skip!();
         let mut chain = benilla_formats::open_chain(&data).unwrap();

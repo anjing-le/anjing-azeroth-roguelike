@@ -59,65 +59,62 @@ pub(super) struct RaceFace(u8);
 #[derive(Component)]
 pub(super) struct PickName;
 
-/// The saved pick, `benilla-config/survivors-pick.txt` (`localStorage` on the page):
-/// `class race sex map`, restored at the menu so a reload keeps the last hero and zone.
-fn pick_path() -> Option<std::path::PathBuf> {
-    crate::local_state::home().map(|h| h.join("survivors-pick.txt"))
+/// Public mounting points shared by the lobby, talents, collection and progression modules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(dead_code)]
+pub(super) enum ArmoryTab {
+    Character,
+    Collection,
+    Drops,
+    Codex,
+    Talents,
+    Achievements,
+    Rewards,
+}
+#[derive(Component, Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub(super) struct ArmoryTabBody(pub ArmoryTab);
+
+pub(super) fn plugin(app: &mut App) {
+    app.add_systems(
+        Update,
+        (
+            restore_pick,
+            language_changed,
+            build_menu,
+            menu_clicks,
+            refresh_menu_ui.before(crate::glue::GlueVisuals),
+        )
+            .chain()
+            .after(super::hud::refresh_menu)
+            .before(super::hud::menu_preview),
+    );
 }
 
-fn save_pick(sel: &Selection) {
-    let (Some(class), Some(&(_, race, sex))) = (sel.class, sel.look.and_then(|i| sel.looks.get(i)))
-    else {
-        return;
-    };
-    if let Some(path) = pick_path() {
-        let _ =
-            crate::local_state::write_atomic(&path, &format!("{class} {race} {sex} {}", sel.map));
-    }
-}
-
-/// Restore the saved pick once the creature data can resolve its looks; a stale or missing file
-/// leaves the default.
+/// The save is authoritative. The old four-field pick is migrated once by AccountSave.
 pub(super) fn restore_pick(
-    creatures: Option<Res<crate::entities::Creatures>>,
+    catalog: Option<Res<crate::entities::CharCreate>>,
+    mut account: ResMut<super::profile::AccountSave>,
     mut selection: ResMut<Selection>,
     mut done: Local<bool>,
 ) {
     if *done {
         return;
     }
-    let Some(creatures) = creatures.as_deref() else {
+    let Some(catalog) = catalog else {
         return;
     };
+    account.validate_looks(&catalog.0);
+    selection.restore(&account, &catalog);
+    selection.stage = selection.map;
     *done = true;
-    let Some(text) = pick_path().and_then(|p| crate::local_state::read_to_string(&p).ok()) else {
-        return;
-    };
-    let v: Vec<usize> = text
-        .split_whitespace()
-        .filter_map(|t| t.parse().ok())
-        .collect();
-    let [class, race, sex, map] = v[..] else {
-        return;
-    };
-    if map < data::MAPS.len() {
-        selection.map = map;
-        selection.stage = map;
-        selection.version += 1;
-    }
-    if class < data::CLASSES.len() {
-        let all = all_looks(creatures);
-        if let Some(l) = find(&all[class], Some(race as u8), Some(sex as u8)) {
-            set(&mut selection, &all, class, l);
-        }
-    }
 }
 
 /// Every class's looks, `(display, race, sex)`, indexed like [`data::CLASSES`].
-fn all_looks(creatures: &crate::entities::Creatures) -> Vec<Vec<(u32, u8, u8)>> {
+fn all_looks(catalog: &crate::entities::CharCreate) -> Vec<Vec<(u32, u8, u8)>> {
     data::CLASSES
         .iter()
-        .map(|c| looks_for(c, creatures))
+        .map(|c| looks_for(c, catalog))
         .collect()
 }
 
@@ -568,8 +565,9 @@ pub(super) fn menu_clicks(
     font: Res<HudFont>,
     actions: Query<(Entity, &MenuAction)>,
     phase: Res<State<Phase>>,
-    creatures: Option<Res<crate::entities::Creatures>>,
+    catalog: Option<Res<crate::entities::CharCreate>>,
     mut selection: ResMut<Selection>,
+    mut account: ResMut<super::profile::AccountSave>,
     mut run: ResMut<Run>,
     mut rng: ResMut<Rng>,
     mut next: ResMut<NextState<Phase>>,
@@ -577,7 +575,7 @@ pub(super) fn menu_clicks(
     if *phase.get() != Phase::Menu {
         return;
     }
-    let Some(creatures) = creatures.as_deref() else {
+    let Some(catalog) = catalog.as_deref() else {
         return;
     };
     let Some(action) = actions
@@ -587,7 +585,7 @@ pub(super) fn menu_clicks(
     else {
         return;
     };
-    let all = all_looks(creatures);
+    let all = all_looks(catalog);
     let cur = selection
         .look
         .and_then(|i| selection.looks.get(i))
@@ -623,7 +621,8 @@ pub(super) fn menu_clicks(
         // The class keeps the race and gender where it can.
         MenuAction::Class(c) => {
             let looks = &all[c];
-            let l = find(looks, race, Some(sex))
+            let profile = &account.heroes[c];
+            let l = find(looks, Some(profile.race), Some(profile.sex))
                 .or_else(|| find(looks, race, None))
                 .or_else(|| find(looks, None, Some(sex)))
                 .or_else(|| find(looks, None, None));
@@ -650,7 +649,17 @@ pub(super) fn menu_clicks(
             }
         }
     }
-    save_pick(&selection);
+    if let (Some(class), Some(&(_, race, sex))) = (
+        selection.class,
+        selection.look.and_then(|i| selection.looks.get(i)),
+    ) {
+        account.active_map = selection.map;
+        account.active_class = class;
+        let profile = account.hero_mut();
+        profile.race = race;
+        profile.sex = sex;
+        profile.clamp_appearance(&catalog.0);
+    }
 }
 
 /// The screen's per-frame state: the locked highlights, hover labels, which races and classes
@@ -659,7 +668,7 @@ pub(super) fn menu_clicks(
 pub(super) fn refresh_menu_ui(
     selection: Res<Selection>,
     lang: Res<Locale>,
-    creatures: Option<Res<crate::entities::Creatures>>,
+    catalog: Option<Res<crate::entities::CharCreate>>,
     art: Res<GlueArt>,
     mut buttons: Query<(
         &MenuAction,
@@ -675,12 +684,12 @@ pub(super) fn refresh_menu_ui(
     mut name: Query<(&mut Text, &mut TextColor), With<PickName>>,
     mut cache: Local<(Option<u32>, bool, Vec<Vec<(u32, u8, u8)>>)>,
 ) {
-    let have = creatures.is_some();
+    let have = catalog.is_some();
     if cache.0 != Some(selection.version) || cache.1 != have {
         *cache = (
             Some(selection.version),
             have,
-            creatures.as_deref().map(all_looks).unwrap_or_default(),
+            catalog.as_deref().map(all_looks).unwrap_or_default(),
         );
     }
     let all = &cache.2;

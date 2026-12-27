@@ -13,6 +13,7 @@ use crate::net::{FieldChanged, Guid, ObjectStore};
 /// One blow landing on one enemy.
 #[derive(Message, Clone)]
 pub(super) struct Hit {
+    pub spell: u32,
     pub target: Entity,
     pub damage: f32,
     pub dot: f32,
@@ -27,8 +28,9 @@ pub(super) struct Hit {
 }
 
 impl Hit {
-    pub fn direct(target: Entity, damage: f32, crit: bool) -> Self {
+    pub fn direct(spell: u32, target: Entity, damage: f32, crit: bool) -> Self {
         Self {
+            spell,
             target,
             damage,
             dot: 0.0,
@@ -50,6 +52,7 @@ pub(super) struct PendingHits(pub Vec<(f32, Hit)>);
 /// A ground spell's area, ticking on whatever stands in it.
 #[derive(Component)]
 pub(super) struct GroundArea {
+    spell: u32,
     damage: f32,
     dot: f32,
     dot_dur: f32,
@@ -65,6 +68,7 @@ pub(super) struct GroundArea {
 
 #[derive(Component)]
 pub(super) struct Totem {
+    spell: u32,
     cast: u32,
     damage: f32,
     range: f32,
@@ -104,6 +108,7 @@ fn mark_secs(def: &AbilityDef, duration: f32) -> f32 {
 
 fn hit_for(def: &AbilityDef, p: &Params, target: Entity, damage: f32, crit: bool) -> Hit {
     Hit {
+        spell: def.spell,
         target,
         damage,
         dot: p.dot,
@@ -330,7 +335,7 @@ pub(super) fn cast_abilities(
                     None => false,
                     Some(center) => {
                         fx.cast(me, def.spell, &[], Some(center));
-                        let area = if def.overhead {
+                        let area = if def.overhead || !fx.enabled() {
                             commands
                                 .spawn((Transform::from_translation(center), RunEntity))
                                 .id()
@@ -346,6 +351,7 @@ pub(super) fn cast_abilities(
                         };
                         let burst = def.duration <= 0.0;
                         commands.entity(area).insert(GroundArea {
+                            spell: def.spell,
                             damage: p.dmg,
                             dot: p.dot,
                             dot_dur: if burst { 5.0 } else { 0.0 },
@@ -514,6 +520,7 @@ pub(super) fn cast_abilities(
                         0.0,
                     );
                     commands.entity(totem).insert(Totem {
+                        spell: def.spell,
                         cast: def.totem.1,
                         damage: p.dmg,
                         range: def.range,
@@ -579,6 +586,7 @@ pub(super) fn tick_areas(
                 }
                 let (dmg, crit) = roll(&mut rng, stats.crit, area.damage);
                 hits.write(Hit {
+                    spell: area.spell,
                     target: f.e,
                     damage: dmg,
                     dot: area.dot,
@@ -622,7 +630,7 @@ pub(super) fn tick_areas(
                 let (dmg, crit) = roll(&mut rng, stats.crit, totem.damage);
                 hits.write(Hit {
                     color: COLOR_SPELL,
-                    ..Hit::direct(f.e, dmg, crit)
+                    ..Hit::direct(totem.spell, f.e, dmg, crit)
                 });
             }
         } else {
@@ -647,7 +655,7 @@ pub(super) fn tick_areas(
                 delay,
                 Hit {
                     color: COLOR_SPELL,
-                    ..Hit::direct(f.e, dmg, crit)
+                    ..Hit::direct(totem.spell, f.e, dmg, crit)
                 },
             );
         }
@@ -737,8 +745,8 @@ pub(super) fn apply_hits(
             }
         }
         if dmg > 0.0 {
+            run.record_damage(h.spell, dmg.min(en.hp), h.crit);
             en.hp -= dmg;
-            run.damage_done += f64::from(dmg);
             fx.number(e, dmg, h.crit, h.color);
             if let Effect::Drain(frac) = h.effect {
                 let max = run.stats().max_hp;
@@ -750,6 +758,7 @@ pub(super) fn apply_hits(
                 en.dots.remove(0);
             }
             en.dots.push(enemies::Dot {
+                spell: h.spell,
                 dps: h.dot,
                 left: h.dot_dur,
                 tick: 1.0,
@@ -771,7 +780,7 @@ pub(super) fn apply_hits(
             }
             _ => {}
         }
-        if h.mark != 0 {
+        if h.mark != 0 && fx.auras() {
             marks.add(h.mark, h.mark_dur);
         }
         if en.hp <= 0.0 {
@@ -788,18 +797,19 @@ pub(super) fn apply_hits(
             continue;
         }
         let mut dealt = 0.0;
+        let hp = en.hp;
         for d in &mut en.dots {
             d.left -= dt;
             d.tick -= dt;
             if d.tick <= 0.0 {
                 d.tick += 1.0;
+                run.record_damage(d.spell, d.dps.min(hp - dealt), false);
                 dealt += d.dps;
             }
         }
         en.dots.retain(|d| d.left > 0.0);
         if dealt > 0.0 {
             en.hp -= dealt;
-            run.damage_done += f64::from(dealt);
             fx.number(e, dealt, false, COLOR_SPELL);
             if en.hp <= 0.0 {
                 kill(&mut commands, &mut run, e, tf.translation, &mut en);

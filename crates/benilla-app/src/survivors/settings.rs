@@ -5,6 +5,13 @@ use serde::{Deserialize, Serialize};
 
 const FILE: &str = "survivors-settings.json";
 
+/// The active overlay owns Enter/Escape and game keyboard input while typing or rebinding.
+#[derive(Resource, Default)]
+pub(super) struct UiFocus {
+    pub modal: bool,
+    pub typing: bool,
+}
+
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum CameraMode {
     #[default]
