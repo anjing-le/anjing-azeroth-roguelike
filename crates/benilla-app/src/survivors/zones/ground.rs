@@ -133,6 +133,19 @@ pub(in crate::survivors) struct Ground<'w, 's> {
     street: Option<Res<'w, Street>>,
     stage: Option<Res<'w, Selection>>,
 }
+
+/// At a shared MCNK edge, tile arithmetic can select the chunk whose
+/// interpolator rejects the exact endpoint. Only bridge a rounding gap when
+/// *both* sides agree, preserving missing tiles, real terrain holes and cliffs.
+pub(super) fn surface(p: Vec3, height: impl Fn(Vec3) -> Option<f32>) -> Option<f32> {
+    height(p).or_else(|| {
+        let epsilon = Vec3::new(0.003, 0., 0.003);
+        let a = height(p - epsilon)?;
+        let b = height(p + epsilon)?;
+        ((a - b).abs() < 0.05).then_some((a + b) * 0.5)
+    })
+}
+
 impl Ground<'_, '_> {
     pub(in crate::survivors) fn terrain_height_under(&self, p: Vec3) -> Option<f32> {
         if let Some(sel) = self.stage.as_ref().filter(|s| building(s.stage).is_some()) {
@@ -144,6 +157,80 @@ impl Ground<'_, '_> {
                 .map(|s| s.height(p));
             return floor.or(Some(center.y));
         }
-        self.world.terrain_height_under(p)
+        surface(p, |point| self.world.terrain_height_under(point))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::survivors::{
+        abilities::{apply_hits, tests::battle, Hit},
+        data,
+        enemies::{Enemy, Loot},
+        profile::AccountSave,
+        training, Run,
+    };
+
+    #[test]
+    fn both_training_plazas_hold_seven_grounded_immortal_targets() {
+        let root = benilla_formats::wow_data_or_skip!();
+        let mut chain = benilla_formats::open_chain(&root).unwrap();
+        for stage in [23, 24] {
+            let arena = &data::MAPS[stage];
+            let center = hero::arena(arena);
+            let street = Street::from_mpq(&mut chain, center).unwrap();
+            let floor = street.grid[N / 2 * N + N / 2];
+            assert!((floor - center.y).abs() < 0.25, "{}: {floor}", arena.name);
+            let mut app = battle(Run {
+                training: true,
+                ..default()
+            });
+            app.insert_resource(Selection {
+                map: stage,
+                stage,
+                ..default()
+            })
+            .insert_resource(street)
+            .init_resource::<training::Session>()
+            .add_systems(Update, (training::place, apply_hits).chain());
+            app.update();
+            let w = app.world_mut();
+            let mut targets = w.query::<(Entity, &Transform, &Enemy)>();
+            let mut blasts = Vec::new();
+            let mut bosses = 0;
+            for (e, t, en) in targets.iter(w) {
+                let delta = t.translation - center;
+                assert!(delta.length() <= arena.leash);
+                let i = (delta.x + HALF).round() as usize * N + (delta.z + HALF).round() as usize;
+                let ground = w.resource::<Street>();
+                assert!(ground.grid[i].is_finite(), "{} {delta}", arena.name);
+                assert_eq!(t.translation.y, ground.height(t.translation));
+                bosses += usize::from(en.boss);
+                blasts.push(Hit::direct(133, e, en.max_hp * 2., true));
+            }
+            assert_eq!((bosses, blasts.len()), (1, 7));
+            let before = w.resource::<AccountSave>().to_json().unwrap();
+            for blast in blasts {
+                w.write_message(blast);
+            }
+            app.update();
+            let w = app.world();
+            assert_eq!(
+                targets
+                    .iter(w)
+                    .filter(|(_, _, e)| !e.dead && e.hp == e.max_hp)
+                    .count(),
+                7
+            );
+            let r = w.resource::<Run>();
+            assert_eq!((r.kills, r.by_spell[&133].hits), (0, 7));
+            assert!(w.resource::<Messages<Loot>>().is_empty());
+            assert_eq!(w.resource::<AccountSave>().to_json().unwrap(), before);
+            eprintln!(
+                "{} map={} ground={floor}, 1 boss + 6 targets",
+                arena.name, arena.map
+            );
+        }
     }
 }

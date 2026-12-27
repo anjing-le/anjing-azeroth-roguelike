@@ -702,8 +702,178 @@ pub(super) fn choose_card(
 
 #[cfg(test)]
 mod tests {
-    use super::super::profile::AccountSave;
+    use super::super::{draft, finish_setup, profile::AccountSave, Owned};
     use super::*;
+
+    #[test]
+    fn every_specialization_starts_in_its_deck_and_two_bans_lock_six_spells() {
+        for class in data::CLASSES {
+            for spec in draft::branches(class.id) {
+                let deck = draft::pool(spec);
+                let mut r = Run {
+                    class,
+                    pending_levels: 100,
+                    fresh: true,
+                    ..default()
+                };
+                r.abilities.push(Owned {
+                    def: data::ability(class.start),
+                    level: 1,
+                    cd: 0.,
+                });
+                r.bonuses.talents.points[spec as usize] = 30;
+                r.bonuses.banishes = 2;
+                let mut app = App::new();
+                app.insert_resource(r).add_systems(Update, finish_setup);
+                app.update();
+                let mut r = app.world_mut().remove_resource::<Run>().unwrap();
+                assert_eq!(r.abilities[0].def.key, deck[0]);
+                let mut rng = Rng(42);
+                let mut offer = Offer::default();
+                for _ in 0..32 {
+                    offer.roll(&mut r, &mut rng);
+                    let index = offer
+                        .choices()
+                        .iter()
+                        .position(|c| matches!(c, hud::Choice::NewAbility(_)));
+                    if let Some(i) = index {
+                        offer.banish(i, &mut r, &mut rng);
+                    }
+                    if r.bonuses.banishes == 0 {
+                        break;
+                    }
+                }
+                assert_eq!(r.bonuses.banished.len(), 2);
+                let mut next = NextState::default();
+                let picks = data::MAX_ABILITIES * data::MAX_ABILITY_LEVEL as usize
+                    + data::MAX_PASSIVES * data::MAX_PASSIVE_LEVEL as usize
+                    - 1;
+                for _ in 0..picks {
+                    for &c in offer.choices() {
+                        assert!(c.allowed(&r));
+                        if let hud::Choice::NewAbility(d) = c {
+                            assert!(deck.contains(&d.key));
+                        }
+                    }
+                    hud::pick(0, &mut r, &mut offer, &mut rng, &mut next);
+                }
+                assert!(matches!(offer.choices(), [hud::Choice::Heal]));
+                assert_eq!(r.abilities.len(), 6);
+                for key in deck {
+                    assert_eq!(
+                        r.abilities
+                            .iter()
+                            .any(|o| o.def.key == *key && o.level == data::MAX_ABILITY_LEVEL),
+                        !r.bonuses.banished.contains(&hud::Power::Ability(key)),
+                        "{spec:?}: {key}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quality_only_scales_the_selected_ranks() {
+        use Rarity::*;
+        for (tier, factor) in [
+            (Common, 1.),
+            (Uncommon, 1.25),
+            (Rare, 1.5),
+            (Epic, 2.),
+            (Legendary, 3.),
+        ] {
+            let mut r = Run {
+                pending_levels: 2,
+                training: true,
+                training_quality: tier,
+                ..default()
+            };
+            let mut o = Offer::default();
+            let mut rng = Rng(33);
+            let mut next = NextState::default();
+            o.roll(&mut r, &mut rng);
+            let first = o
+                .choices()
+                .iter()
+                .position(|c| matches!(c, hud::Choice::NewAbility(_)))
+                .unwrap();
+            hud::pick(first, &mut r, &mut o, &mut rng, &mut next);
+            let key = r.abilities[0].def.key;
+            assert_eq!(r.bonuses.extra(key), factor - 1.);
+            let i = (0..96)
+                .find_map(|_| {
+                    o.roll(&mut r, &mut rng);
+                    o.choices()
+                        .iter()
+                        .position(|c| matches!(c, hud::Choice::Upgrade(0, 2)))
+                })
+                .unwrap();
+            hud::pick(i, &mut r, &mut o, &mut rng, &mut next);
+            assert!((r.bonuses.extra(key) - (factor - 1.) * 1.3).abs() < 0.00001);
+        }
+    }
+
+    #[test]
+    fn divine_shield_quality_adds_only_the_picked_duration_including_chest_pairs() {
+        use super::super::{abilities::Params, talents::Spec};
+        use Rarity::*;
+        let def = data::ability("divine_shield");
+        for grades in [
+            [Legendary; 8],
+            [Epic, Common, Rare, Uncommon, Common, Legendary, Rare, Epic],
+        ] {
+            let mut r = Run {
+                class: &data::CLASSES[1],
+                pending_levels: 8,
+                training: true,
+                ..default()
+            };
+            r.bonuses.talents.points[Spec::Bulwark as usize] = 30;
+            let mut o = Offer::default();
+            let mut rng = Rng(671);
+            let mut next = NextState::default();
+            let mut duration = 0.;
+            for (rank, grade) in grades.into_iter().enumerate() {
+                r.training_quality = grade;
+                let i = (0..128)
+                    .find_map(|_| {
+                        o.roll(&mut r, &mut rng);
+                        o.choices()
+                            .iter()
+                            .position(|c| c.power(&r) == Some(hud::Power::Ability(def.key)))
+                    })
+                    .unwrap();
+                hud::pick(i, &mut r, &mut o, &mut rng, &mut next);
+                duration += if rank == 0 { 4. } else { 0.4 } * grade.factor();
+                let p = Params::for_owned(&r.abilities[0], &r.stats(), &r.bonuses);
+                assert!(
+                    (p.duration - duration).abs() < 1e-5,
+                    "level {}: {} vs {duration}",
+                    rank + 1,
+                    p.duration
+                );
+            }
+        }
+        let mut r = Run {
+            class: &data::CLASSES[1],
+            pending_chests: 1,
+            training: true,
+            training_quality: Legendary,
+            ..default()
+        };
+        r.abilities.push(Owned {
+            def,
+            level: 1,
+            cd: 0.,
+        });
+        let mut rng = Rng(17);
+        let mut o = Offer::default();
+        o.roll(&mut r, &mut rng);
+        assert!(matches!(o.choices()[0], hud::Choice::Upgrade(0, 3)));
+        hud::pick(0, &mut r, &mut o, &mut rng, &mut NextState::default());
+        let p = Params::for_owned(&r.abilities[0], &r.stats(), &r.bonuses);
+        assert!((p.duration - 6.4).abs() < 1e-5);
+    }
 
     #[test]
     fn banish_keeps_other_cards_and_survives_rerolls_and_chests() {
@@ -722,6 +892,7 @@ mod tests {
         let mut o = Offer::default();
         o.roll(&mut r, &mut rng);
         let before: Vec<_> = o.choices().iter().map(|c| c.power(&r).unwrap()).collect();
+        let grades = (0..o.len()).map(|i| o.grade(i)).collect::<Vec<_>>();
         assert_eq!(before.len(), 4);
         act(
             Control::Banish(1),
@@ -736,6 +907,7 @@ mod tests {
             assert!(item.allowed(&r));
             if i != 1 {
                 assert_eq!(item.power(&r), Some(before[i]));
+                assert_eq!(o.grade(i), grades[i]);
             } else {
                 assert_ne!(item.power(&r), Some(before[i]));
             }
@@ -774,7 +946,7 @@ mod paid_tests {
             ..default()
         };
         let mut a = super::super::profile::AccountSave {
-            gold: 699,
+            gold: 1499,
             ..default()
         };
         r.bonuses.rerolls = 1;
@@ -782,11 +954,11 @@ mod paid_tests {
         let mut rng = Rng(31);
         o.roll(&mut r, &mut rng);
         let mut next = NextState::default();
-        for gold in [699, 599, 399, 399] {
+        for gold in [1499, 1399, 1199, 799, 399, 399] {
             act(Control::Reroll, &mut r, &mut a, &mut o, &mut rng, &mut next);
             assert_eq!(a.gold, gold);
             assert_eq!(r.pending_levels, 1);
         }
-        assert_eq!(r.bonuses.paid_rolls, 2);
+        assert_eq!(r.bonuses.paid_rolls, 4);
     }
 }

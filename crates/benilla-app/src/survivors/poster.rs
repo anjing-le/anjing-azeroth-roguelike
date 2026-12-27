@@ -30,6 +30,7 @@ const HEIGHT: f32 = 594.;
 #[derive(Resource, Default)]
 pub(super) struct Album {
     pub open: bool,
+    look: Option<DressUpLook>,
     saving: Option<export::Pending>,
 }
 #[derive(Component)]
@@ -52,6 +53,13 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(OnExit(Phase::GameOver), clear)
         .add_systems(
             Update,
+            feed_portrait
+                .after(crate::ui_script::UiFeed)
+                .before(crate::entities::DisplayBuildSet)
+                .run_if(in_state(Phase::GameOver)),
+        )
+        .add_systems(
+            Update,
             (input.after(hud::keys), render_subject)
                 .run_if(in_state(Phase::GameOver))
                 .run_if(super::privacy::visible),
@@ -64,8 +72,7 @@ fn portrait(
     r: Res<Run>,
     hero: Query<&GearDisplays, With<Hero>>,
     items: Res<crate::items::Items>,
-    mut preview: ResMut<DressUpPreview>,
-    mut panes: ResMut<BoothPanes>,
+    mut album: ResMut<Album>,
 ) {
     let (Some(avatar), Ok(gear)) = (&r.avatar, hero.single()) else {
         return;
@@ -81,7 +88,7 @@ fn portrait(
             })
             .unwrap_or_default()
     });
-    preview.look = Some(DressUpLook {
+    album.look = Some(DressUpLook {
         display_id: gear.body,
         race: h.race,
         sex: h.sex,
@@ -93,18 +100,34 @@ fn portrait(
         equipment,
         emblem: None,
     });
-    preview.yaw = 0.34;
-    panes.0.insert(SLOT.to_owned(), 1.);
+}
+
+// The stock dressing room clears its closed preview in UiFeed every frame.
+// Keep a separate snapshot of the offline hero, and publish it between that
+// feed and the entity renderer. Warming it on the result screen also makes
+// a first-click PNG use the same body and equipment as the visible card.
+fn feed_portrait(
+    album: Res<Album>,
+    mut preview: ResMut<DressUpPreview>,
+    mut panes: ResMut<BoothPanes>,
+) {
+    if let Some(look) = album.look {
+        preview.look = Some(look);
+        preview.yaw = 0.34;
+        if album.open && !panes.0.contains_key(SLOT) {
+            panes.0.insert(SLOT.to_owned(), 1.);
+        }
+    }
 }
 
 fn render_subject(
-    preview: Res<DressUpPreview>,
+    album: Res<Album>,
     bake: Res<DressUpBake>,
     images: Res<PortraitImages>,
     mut targets: Query<(&mut Node, &mut ImageNode), With<Subject>>,
     mut armed: Local<(u64, u8)>,
 ) {
-    if preview.look.is_none() || bake.look != preview.look || bake.parts.is_empty() {
+    if album.look.is_none() || bake.look != album.look || bake.parts.is_empty() {
         return;
     }
     // Keep the correct race and sex icon until the booth has submitted its first frames.
@@ -513,5 +536,47 @@ fn input(
             )
         }
         .into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_stock_dressing_room_cannot_erase_the_results_hero() {
+        let look = DressUpLook {
+            display_id: 49,
+            race: 1,
+            sex: 0,
+            skin: 1,
+            face: 2,
+            hair_style: 3,
+            hair_color: 4,
+            facial_hair: 5,
+            equipment: default(),
+            emblem: None,
+        };
+        let mut app = App::new();
+        app.init_resource::<DressUpPreview>()
+            .init_resource::<BoothPanes>()
+            .insert_resource(Album {
+                open: true,
+                look: Some(look),
+                ..default()
+            })
+            .add_systems(Update, feed_portrait);
+        for _ in 0..3 {
+            app.world_mut().resource_mut::<DressUpPreview>().look = None;
+            app.world_mut().resource_mut::<BoothPanes>().0.clear();
+            app.update();
+            assert_eq!(app.world().resource::<DressUpPreview>().look, Some(look));
+            assert_eq!(app.world().resource::<BoothPanes>().0.get(SLOT), Some(&1.));
+        }
+        app.add_systems(Last, clear);
+        app.update();
+        assert!(app.world().resource::<Album>().look.is_none());
+        assert!(app.world().resource::<DressUpPreview>().look.is_none());
+        assert!(!app.world().resource::<BoothPanes>().0.contains_key(SLOT));
     }
 }

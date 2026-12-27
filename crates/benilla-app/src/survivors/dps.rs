@@ -170,36 +170,10 @@ fn paint(
     ];
     let width = if result { 688. } else { 274. };
     let pitch = if result { 29. } else { 41. };
-    let height = if result {
-        62. + pitch * list.len() as f32
-    } else {
-        39. + pitch * list.len() as f32
-    };
-    let d = 12.;
-    // Eight horizontal segments in the classic backdrop. Keep its corners square.
-    for (i, n) in [
-        rect(-4., 8., d, height - 16.),
-        rect(width - 8., 8., d, height - 16.),
-        rect(8., -4., width - 16., d),
-        rect(8., height - 8., width - 16., d),
-        rect(-4., -4., d, d),
-        rect(width - 8., -4., d, d),
-        rect(-4., height - 8., d, d),
-        rect(width - 8., height - 8., d, d),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let x = i as f32 / 8.;
-        ui.spawn((
-            n,
-            ImageNode::default(),
-            UiArt::crop(
-                r"Interface\Tooltips\UI-Tooltip-Border",
-                [x, x + 0.125, 0., 1.],
-            ),
-            FocusPolicy::Pass,
-        ));
+    // The native strip stores top and bottom rotated. GlueArt has already
+    // split and oriented the eight tiles for the shared backdrop renderer.
+    if let Some(edges) = &t.art.tooltip_border {
+        backdrop_border(ui, edges, 12., Color::WHITE);
     }
     label(
         ui,

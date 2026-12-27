@@ -149,3 +149,102 @@ fn swallow(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::input::{
+        keyboard::{Key, NativeKey},
+        ButtonState,
+    };
+
+    fn app() -> App {
+        let mut a = App::new();
+        a.init_resource::<SurvivorsSettings>()
+            .init_resource::<UiFocus>()
+            .init_resource::<Options>()
+            .init_resource::<SoundConfig>()
+            .init_resource::<Time<Virtual>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .add_message::<KeyboardInput>()
+            .add_message::<Ime>()
+            .add_message::<MouseWheel>()
+            .add_plugins(plugin);
+        a.update();
+        a
+    }
+    fn press(a: &mut App, key_code: KeyCode, repeat: bool) {
+        a.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat,
+            window: Entity::PLACEHOLDER,
+        });
+        a.update();
+    }
+    fn check(a: &mut App, hidden: bool, paused: bool, muted: bool) {
+        let w = a.world_mut();
+        assert_eq!(w.resource::<Shield>().hidden, hidden);
+        assert_eq!(w.resource::<Time<Virtual>>().is_paused(), paused);
+        assert_eq!(w.resource::<SoundConfig>().muted, muted);
+        let curtain = w
+            .query_filtered::<&Node, With<Curtain>>()
+            .single(w)
+            .unwrap();
+        assert_eq!(curtain.display == Display::Flex, hidden);
+    }
+
+    #[test]
+    fn privacy_blocks_clicks_ignores_repeat_and_preserves_prior_pause_and_mute() {
+        let mut a = app();
+        for (paused, muted) in [(false, false), (false, true), (true, false), (true, true)] {
+            if paused {
+                a.world_mut().resource_mut::<Time<Virtual>>().pause();
+            }
+            a.world_mut().resource_mut::<SoundConfig>().muted = muted;
+            press(&mut a, KeyCode::F9, false);
+            check(&mut a, true, true, true);
+            let id = a.world_mut().spawn(Interaction::Pressed).id();
+            a.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
+            a.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+            press(&mut a, KeyCode::F9, true);
+            check(&mut a, true, true, true);
+            assert_eq!(a.world().get::<Interaction>(id), Some(&Interaction::None));
+            assert!(!a
+                .world()
+                .resource::<ButtonInput<MouseButton>>()
+                .pressed(MouseButton::Left));
+            assert!(!a
+                .world()
+                .resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::Escape));
+            press(&mut a, KeyCode::F9, false);
+            check(&mut a, false, paused, muted);
+        }
+    }
+    #[test]
+    fn rebind_disables_old_key_and_does_not_intercept_name_entry() {
+        let mut a = app();
+        a.world_mut()
+            .resource_mut::<SurvivorsSettings>()
+            .key_privacy = "B".into();
+        press(&mut a, KeyCode::F9, false);
+        check(&mut a, false, false, false);
+        a.world_mut().resource_mut::<UiFocus>().typing = true;
+        press(&mut a, KeyCode::KeyB, false);
+        check(&mut a, false, false, false);
+        a.world_mut().resource_mut::<UiFocus>().typing = false;
+        press(&mut a, KeyCode::KeyB, false);
+        check(&mut a, true, true, true);
+        press(&mut a, KeyCode::KeyB, false);
+        check(&mut a, false, false, false);
+    }
+}

@@ -251,6 +251,34 @@ mod tests {
         assert!(maps.len() > 1);
     }
     #[test]
+    fn daily_seeds_survive_a_restart_and_are_independent_of_prior_rolls() {
+        use Affix::*;
+        for (date, seed, zone, affixes) in [
+            (
+                "2024-02-29",
+                0xb82e_8982_d744_d56c,
+                11,
+                [Relentless, Fortified],
+            ),
+            ("2026-12-27", 0x1861_a44c_1346_1647, 12, [Fortified, Swift]),
+            ("2026-12-28", 0x1861_994c_1346_0396, 8, [Swift, Fortified]),
+        ] {
+            let day = Challenge::for_day(date.into());
+            assert_eq!((day.zone, day.affixes), (zone, affixes));
+            let mut run = Run::default();
+            let mut rng = Rng(917);
+            rng.next_u64();
+            day.start(&mut run, &mut rng);
+            assert_eq!(rng.0, seed);
+            let json = serde_json::to_string(&run).unwrap();
+            let after: Run = serde_json::from_str(&json).unwrap();
+            let saved = after.daily.unwrap();
+            assert_eq!(day, saved);
+            assert!(saved.valid(zones::map(zone)));
+            assert!(!saved.valid(zones::map((zone + 1) % ZONES.len())));
+        }
+    }
+    #[test]
     fn scores_are_per_day_and_a_failed_retry_cannot_replace_a_clear() {
         let mut r = Run {
             daily: Some(Challenge::for_day("2026-12-27".into())),

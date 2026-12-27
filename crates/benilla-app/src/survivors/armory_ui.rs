@@ -1062,6 +1062,31 @@ mod tests {
         }
     }
     #[test]
+    fn preset_edits_are_scoped_to_the_selected_slot_and_escape_discards_the_draft() {
+        let mut a = AccountSave::default();
+        let mut room = Room::default();
+        let mut focus = UiFocus::default();
+        let original = a.clone();
+        room.begin_preset(1, "", &mut focus);
+        append_name(room.draft.as_mut().unwrap(), "冰霜方案", true);
+        assert_eq!(room.draft_for(1).as_deref(), Some("冰霜方案|"));
+        assert_eq!(room.draft_for(0), None);
+        assert_eq!(a, original);
+        room.finish(&mut a, &mut focus, false);
+        assert_eq!(a, original);
+        assert!(!focus.typing);
+
+        room.begin_preset(1, "", &mut focus);
+        append_name(room.draft.as_mut().unwrap(), " 冰霜方案 ", true);
+        room.finish(&mut a, &mut focus, true);
+        let mut expected = original;
+        expected.hero_mut().presets[1].name = "冰霜方案".into();
+        assert_eq!(a, expected);
+        assert_eq!(room.draft_for(1), None);
+        assert!(!focus.typing);
+    }
+
+    #[test]
     fn black_background_restores_the_previous_world_draw_flags() {
         let mut app = App::new();
         let mut debug = DebugState::default();
@@ -1096,7 +1121,7 @@ mod tests {
     #[test]
     fn name_limit_counts_characters_and_rejects_controls() {
         let mut s = String::new();
-        append_name(&mut s, "暮色\r\nA🎈", true);
+        append_name(&mut s, "暮色\r\nA\u{1f388}", true);
         assert_eq!(s, "暮色A");
         append_name(&mut s, "九abcdefghijk", false);
         assert_eq!(s, "暮色Aabcdefghi");

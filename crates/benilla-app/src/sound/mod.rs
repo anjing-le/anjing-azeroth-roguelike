@@ -57,8 +57,8 @@ pub(crate) fn kit_decodes() -> u32 {
 }
 pub(crate) use glue::GlueSound;
 pub(crate) use greeting::NpcGreetingRequest;
-/// Named by the schedule tests' class table (`game_plugins::schedule_tests::Classes`).
-#[cfg(test)]
+/// Used by the native Survivors audio policy and the schedule tests' class table.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 pub(crate) use kit::SoundKits;
 pub(crate) use message::MessageSounds;
 pub(crate) use mixer::Mixer;

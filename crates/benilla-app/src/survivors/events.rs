@@ -50,13 +50,15 @@ pub(super) enum Pickup {
     Haste,
 }
 impl Pickup {
-    pub fn spawn(self, cmd: &mut Commands, r: &mut Run, p: Vec3) {
-        let id = match self {
+    pub fn display(self) -> u32 {
+        match self {
             Self::Magnet => 5991,
             Self::Rage => 5995,
             Self::Haste => 5931,
-        };
-        let e = units::spawn_object(cmd, r.guid(), id, 1.55, p + Vec3::Y * 0.32);
+        }
+    }
+    pub fn spawn(self, cmd: &mut Commands, r: &mut Run, p: Vec3) {
+        let e = units::spawn_object(cmd, r.guid(), self.display(), 1.55, p + Vec3::Y * 0.32);
         cmd.entity(e).insert(self);
     }
 }
@@ -233,4 +235,129 @@ pub(super) fn buffs(
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::survivors::{
+        abilities::{apply_hits, tests::battle, Hit},
+        enemies::Loot,
+        profile::AccountSave,
+    };
+
+    fn field(r: Run) -> App {
+        let center = hero::arena(&crate::survivors::data::MAPS[r.arena_index()]);
+        let mut app = battle(r);
+        let w = app.world_mut();
+        w.query_filtered::<&mut Transform, With<Hero>>()
+            .single_mut(w)
+            .unwrap()
+            .translation = center;
+        w.write_message(Loot {
+            pos: center,
+            xp: 1,
+            boss: false,
+            elite: false,
+            name: "test",
+        });
+        app.add_systems(Update, (run, apply_hits, enemies::drop_loot).chain());
+        app.update();
+        app
+    }
+
+    #[test]
+    fn four_encounters_cycle_once_and_rewards_follow_real_pickups_and_kills() {
+        let mut app = field(Run::default());
+        let mut seen = [false; 4];
+        let mut last = 0.;
+        for _ in 0..4 {
+            let mut r = app.world_mut().resource_mut::<Run>();
+            let now = r.events.next;
+            assert!((90.0..=120.0).contains(&(now - last)));
+            last = now;
+            r.elapsed = now;
+            app.update();
+            let w = app.world_mut();
+            let spot = w
+                .query::<(&Transform, &Pickup)>()
+                .single(w)
+                .ok()
+                .map(|(t, k)| (t.translation, *k));
+            if let Some((p, kind)) = spot {
+                seen[kind as usize] = true;
+                let before = w.resource::<Run>().stats();
+                w.query_filtered::<&mut Transform, With<Hero>>()
+                    .single_mut(w)
+                    .unwrap()
+                    .translation = p;
+                app.update();
+                let w = app.world_mut();
+                assert_eq!(w.query::<&Pickup>().iter(w).count(), 0);
+                match kind {
+                    Pickup::Magnet => {
+                        let mut gems = w.query::<&Gem>();
+                        assert!(gems.iter(w).count() > 0 && gems.iter(w).all(|g| g.pulled));
+                    }
+                    Pickup::Rage | Pickup::Haste => {
+                        let mut r = w.resource_mut::<Run>();
+                        r.elapsed = now + 14.99;
+                        let during = r.stats();
+                        if kind == Pickup::Rage {
+                            assert_eq!(during.might, before.might * 1.5);
+                            assert_eq!(during.crit, before.crit + 0.2);
+                        } else {
+                            assert_eq!(
+                                during.combat.cooldown_cut,
+                                1. - (1. - before.combat.cooldown_cut) * 0.65
+                            );
+                        }
+                        r.elapsed = now + 15.;
+                        let after = r.stats();
+                        assert_eq!(
+                            (after.might, after.crit, after.combat.cooldown_cut),
+                            (before.might, before.crit, before.combat.cooldown_cut)
+                        );
+                    }
+                }
+            } else {
+                seen[3] = true;
+                let (id, m) = w.query::<(Entity, &Enemy)>().single(w).unwrap();
+                assert!(m.elite && m.def.name == THIEF.name);
+                assert_eq!(w.resource::<Run>().events.escape, now + 25.);
+                let before = w.resource::<AccountSave>().gold;
+                w.write_message(Hit::direct(53, id, 1e7, false));
+                app.update();
+                let a = app.world().resource::<AccountSave>();
+                assert_eq!(a.gold, before + 175);
+                assert_eq!(a.codex_discovered.len(), 1);
+                assert_eq!(app.world().resource::<Run>().events.escape, 0.);
+            }
+        }
+        assert_eq!(seen, [true; 4]);
+    }
+
+    #[test]
+    fn escaped_thief_gives_no_reward_and_training_never_spawns_it() {
+        for training in [true, false] {
+            let mut r = Run {
+                training,
+                elapsed: 1.,
+                ..default()
+            };
+            r.events.count = 3;
+            r.events.next = 1.;
+            let mut app = field(r);
+            let w = app.world_mut();
+            let mut q = w.query::<&Enemy>();
+            let before = w.resource::<AccountSave>().gold;
+            assert_eq!(q.iter(w).count(), usize::from(!training));
+            w.resource_mut::<Run>().elapsed = 26.;
+            app.update();
+            assert_eq!(q.iter(app.world()).count(), 0);
+            let a = app.world().resource::<AccountSave>();
+            assert_eq!(a.gold, before);
+            assert!(a.codex_discovered.is_empty());
+        }
+    }
 }

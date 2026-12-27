@@ -68,14 +68,23 @@ fn remember(data: &Path) -> Result<(), Issue> {
     local_state::write_atomic(&file, path).map_err(|_| Issue::Storage)
 }
 
-fn candidates(beside: Option<&Path>) -> Vec<PathBuf> {
-    let mut choices = Vec::new();
-    for name in ["WOW_DATA", "WOW_DATA_DIR"] {
-        if let Some(path) = env::var_os(name).filter(|v| !v.is_empty()) {
-            choices.push(path.into());
-        }
+fn candidates(
+    beside: Option<&Path>,
+    overrides: [Option<PathBuf>; 2],
+    saved: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    // An explicit directory can be an empty install. Never silently open a
+    // different checkout's data. A choice confirmed in the picker is explicit too.
+    let explicit = overrides.iter().any(Option::is_some);
+    let mut choices: Vec<_> = overrides
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.as_os_str().is_empty())
+        .chain(saved)
+        .collect();
+    if explicit {
+        return choices;
     }
-    choices.extend(remembered());
     for base in benilla_formats::project_folder().into_iter().chain(beside) {
         for sub in ["wow-data/Data", "Data", "WoW/Data"] {
             choices.push(base.join(sub));
@@ -99,7 +108,8 @@ pub(crate) fn prepare() -> Option<AppExit> {
     if env::var_os(GUIDE).is_some() {
         return Some(wizard::open());
     }
-    for path in candidates(base) {
+    let overrides = ["WOW_DATA", "WOW_DATA_DIR"].map(|name| env::var_os(name).map(PathBuf::from));
+    for path in candidates(base, overrides, remembered()) {
         if path.is_dir() {
             match verify(&path) {
                 Ok(data) => {
@@ -331,6 +341,25 @@ mod tests {
             beside(Path::new("/Games/client")),
             Some(Path::new("/Games"))
         );
+    }
+
+    #[test]
+    fn explicitly_empty_install_never_autodiscovers_the_developers_client() {
+        let base = Some(Path::new("portable"));
+        let empty = PathBuf::from("empty");
+        let chosen = PathBuf::from("selected/Data");
+        assert_eq!(
+            candidates(base, [Some(empty.clone()), None], None),
+            [empty.clone()]
+        );
+        assert!(candidates(base, [Some(PathBuf::new()), None], None).is_empty());
+        assert_eq!(
+            candidates(base, [None, Some(empty.clone())], Some(chosen.clone())),
+            [empty, chosen.clone()]
+        );
+        let normal = candidates(base, [None, None], Some(chosen.clone()));
+        assert_eq!(normal.first(), Some(&chosen));
+        assert!(normal.contains(&PathBuf::from("portable/wow-data/Data")));
     }
 
     #[test]

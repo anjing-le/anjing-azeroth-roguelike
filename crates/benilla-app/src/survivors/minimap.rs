@@ -283,7 +283,7 @@ pub(super) fn spawn_cluster(root: &mut ChildSpawnerCommands, font: &Handle<Font>
         cluster.spawn((
             MapButton::Toggle,
             Button,
-            at(161.0, -3.0, 32.0, 32.0),
+            at(158.0, 1.0, 32.0, 32.0),
             ImageNode::default(),
         ));
     });
@@ -417,7 +417,20 @@ pub(super) fn zone_text(
     }
 }
 
-/// Recomposite the map around the hero: tiles, mask, arrow, then the enemy dots.
+// Leave the arrowhead inside the circular mask in every direction. Returning
+// the direction once also avoids a length/sqrt for each pixel in the blit.
+const TIP: f32 = 0.61;
+fn marker_offset(offset: Vec2, size: f32) -> (Vec2, Option<Vec2>) {
+    let rim = SIDE as f32 * 0.5 - size * TIP - 1.;
+    if offset.length_squared() <= rim * rim {
+        (offset, None)
+    } else {
+        let dir = offset.normalize_or_zero();
+        (dir * rim, Some(dir))
+    }
+}
+
+/// Draw mobs, objectives, rares and bosses in that order, then the player.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compose(
     mut map: ResMut<MiniMap>,
@@ -600,8 +613,8 @@ pub(super) fn compose(
             1 => 22.,
             _ => 18.,
         } * if map.big { 0.68 } else { 1. };
-        let rim = half - size / 2. - 2.;
-        let at = center + off.clamp_length_max(rim);
+        let (offset, arrow) = marker_offset(off, size);
+        let at = center + offset;
         let (back, front) = match token {
             0 => ([174., 13., 8., 255.], [255., 213., 59., 255.]),
             1 => ([33., 57., 85., 255.], [236., 249., 255., 255.]),
@@ -612,35 +625,42 @@ pub(super) fn compose(
             1 => (&art.targets, 0),
             _ => (&art.poi, usize::from(token - 2)),
         };
-        let dir = off.normalize_or_zero();
-        blit(buf, at, size + 4., |q| {
-            let d = q.length();
-            if off.length() > rim
-                && q.dot(dir) > size * 0.3
-                && q.dot(dir) + q.perp_dot(dir).abs() < size * 0.61
-            {
-                return Some(front);
-            }
-            if d > size * 0.5 {
-                return None;
-            }
-            if d > size * 0.427 {
-                return Some(front);
-            }
-            let Some(im) = image else {
-                return Some(back);
-            };
-            let tex = q / size + 0.5;
-            let color = im.sample(
-                (tex.x + (cell % 4) as f32) * im.w as f32 / 4.,
-                (tex.y + (cell / 4) as f32) * im.h as f32 / 4.,
-            );
-            let light = ((color[0] + color[1] + color[2]) / 495.).clamp(0., 1.);
-            let strength = (0.3 + 0.7 * light) * color[3] / 255.;
-            Some(std::array::from_fn(|i| {
-                back[i] + (front[i] - back[i]) * strength
-            }))
-        });
+        blit(
+            buf,
+            at,
+            if arrow.is_some() {
+                size * TIP * 2.
+            } else {
+                size
+            },
+            |q| {
+                let d = q.length();
+                if arrow.is_some_and(|dir| {
+                    q.dot(dir) > size * 0.3 && q.dot(dir) + q.perp_dot(dir).abs() < size * TIP
+                }) {
+                    return Some(front);
+                }
+                if d > size * 0.5 {
+                    return None;
+                }
+                if d > size * 0.427 {
+                    return Some(front);
+                }
+                let Some(im) = image else {
+                    return Some(back);
+                };
+                let tex = q / size + 0.5;
+                let color = im.sample(
+                    (tex.x + (cell % 4) as f32) * im.w as f32 / 4.,
+                    (tex.y + (cell / 4) as f32) * im.h as f32 / 4.,
+                );
+                let light = ((color[0] + color[1] + color[2]) / 495.).clamp(0., 1.);
+                let strength = (0.3 + 0.7 * light) * color[3] / 255.;
+                Some(std::array::from_fn(|i| {
+                    back[i] + (front[i] - back[i]) * strength
+                }))
+            },
+        );
     };
     for (tf, kind) in &pickups {
         use super::events::Pickup::*;
@@ -656,14 +676,14 @@ pub(super) fn compose(
     for chest in &chests {
         mark(chest.translation, 2);
     }
-    for (tf, en, rare) in &enemies {
-        if en.dead {
-            continue;
-        }
-        if rare {
-            mark(tf.translation, 1);
-        } else if en.def.name == super::events::THIEF.name {
+    for (tf, en, _) in &enemies {
+        if !en.dead && en.def.name == super::events::THIEF.name {
             mark(tf.translation, 6);
+        }
+    }
+    for (tf, en, rare) in &enemies {
+        if rare && !en.dead {
+            mark(tf.translation, 1);
         }
     }
     for (tf, en, _) in &enemies {
@@ -723,6 +743,26 @@ fn blit(buf: &mut [u8], at: Vec2, size: f32, shade: impl Fn(Vec2) -> Option<[f32
             for k in 0..3 {
                 let dst = f32::from(buf[o + k]);
                 buf[o + k] = (dst + (src[k] - dst) * a) as u8;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offscreen_markers_keep_their_bearing_and_the_entire_tip_inside_the_mask() {
+        for size in [25., 22., 18., 25. * 0.68, 22. * 0.68, 18. * 0.68] {
+            for i in 0..64 {
+                let dir = Vec2::from_angle(std::f32::consts::TAU * i as f32 / 64.);
+                let near = dir * 12.;
+                assert_eq!(marker_offset(near, size), (near, None));
+                let (at, arrow) = marker_offset(dir * 1024., size);
+                assert!(arrow.unwrap().abs_diff_eq(dir, 0.0001));
+                assert!(at.normalize().abs_diff_eq(dir, 0.0001));
+                assert!(at.length() + TIP * size < SIDE as f32 * 0.5);
             }
         }
     }

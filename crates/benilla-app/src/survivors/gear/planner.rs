@@ -131,7 +131,7 @@ fn propose(a: &AccountSave, ts: &TalentCatalog, style: usize) -> Proposal {
             .max_by_key(|p| (*p == preferred, p.weapon().is_some(), p.rank(a)));
     }
     let book = talents::route(ts, build.main, build.off, a.shared_talent_points);
-    let allocation = talents::allocation(ts, &book);
+    let allocation = talents::allocation(ts, data::CLASSES[class].id, &book);
     let points = draft::branches(data::CLASSES[class].id).map(|s| allocation[s as usize]);
     Proposal {
         class,
@@ -180,9 +180,8 @@ pub(in crate::survivors) fn recommend_button(
     w: f32,
 ) {
     p.spawn((
-        Button,
+        crate::survivors::menu::button_frame(at(x, y, w, 36.), true),
         Action::Open,
-        frame(at(x, y, w, 36.), GOLD, Color::srgb(0.34, 0.042, 0.018)),
     ))
     .with_children(|b| {
         b.spawn((
@@ -330,7 +329,8 @@ fn click(
         };
         choices[(current + step) % choices.len()]
     } else {
-        let points = talents::allocation(&ts.catalog, &h.talent_loadouts[h.active_loadout]);
+        let points =
+            talents::allocation(&ts.catalog, class.id, &h.talent_loadouts[h.active_loadout]);
         if styles::frostfire(&points) {
             27
         } else {
@@ -541,4 +541,224 @@ fn draw(
                 );
             });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::survivors::zones;
+    use web_time::{Duration, Instant};
+
+    fn stock(class: usize, kind: &str) -> AccountSave {
+        let mut a = AccountSave {
+            active_class: class,
+            ..default()
+        };
+        let h = a.hero_mut();
+        match kind {
+            "empty" => {}
+            "3+3+2" => {
+                for (i, slot) in ARMOR.into_iter().enumerate() {
+                    h.collected_gear.insert(
+                        Piece {
+                            class,
+                            tier: i / 3,
+                            slot,
+                        }
+                        .key(),
+                    );
+                }
+            }
+            "full" => {
+                for tier in 0..TIERS {
+                    for slot in 0..10 {
+                        h.collected_gear.insert(Piece { class, tier, slot }.key());
+                    }
+                }
+                h.collected_gear
+                    .extend(weapons::pieces(class).map(Piece::key));
+                for (i, z) in ZONES.iter().enumerate() {
+                    a.max_heroic_by_zone.insert(z.key.into(), (i % 6) as u8);
+                }
+            }
+            _ => unreachable!(),
+        }
+        a
+    }
+
+    #[test]
+    fn recommend_all_styles_budgets_and_inventories() {
+        let data = benilla_formats::wow_data_or_skip!();
+        let mut chain = benilla_formats::open_chain(&data).unwrap();
+        let ts = benilla_formats::load_talent_catalog(&mut chain).unwrap();
+        for (kind, expected) in [
+            ("empty", &[0; 7]),
+            ("3+3+2", &[0, 0, 0, 0, 2, 2, 2]),
+            ("full", &[0, 0, 0, 0, 0, 4, 4]),
+        ] {
+            let mut times = Vec::new();
+            for (style, build) in STYLES.iter().enumerate() {
+                let class = data::CLASSES
+                    .iter()
+                    .position(|c| draft::branches(c.id).contains(&build.main))
+                    .unwrap();
+                let mut a = stock(class, kind);
+                let branches = draft::branches(data::CLASSES[class].id);
+                let mut priority = [0, 1, 2, 3, 4, 5, 6];
+                priority.sort_by_key(|&t| std::cmp::Reverse(RULES[style].affinity[t]));
+                for budget in 0..=51 {
+                    a.shared_talent_points = budget;
+                    let start = Instant::now();
+                    let plan = propose(&a, &ts, style);
+                    times.push(start.elapsed());
+                    assert_eq!(plan.points.iter().copied().sum::<u8>(), budget as u8);
+                    let off = if style == 27 {
+                        budget.saturating_sub(20).min(20)
+                    } else {
+                        budget.saturating_sub(31)
+                    };
+                    assert_eq!(
+                        plan.points,
+                        branches
+                            .map(|s| {
+                                if s == build.main {
+                                    budget - off
+                                } else if s == build.off {
+                                    off
+                                } else {
+                                    0
+                                }
+                            })
+                            .map(|p| p as u8)
+                    );
+                    let mut counts = [0; TIERS];
+                    for (slot, p) in plan.gear.iter().enumerate() {
+                        let Some(p) = p else { continue };
+                        assert!(p.owned(a.hero()) && p.class == class && p.slot == slot);
+                        if ARMOR.contains(&slot) {
+                            counts[p.tier] += 1;
+                        }
+                    }
+                    if kind == "full" {
+                        assert_eq!(counts[priority[0]], 4);
+                        assert_eq!(counts[priority[1]], 4);
+                        assert_eq!(plan.gear[9].unwrap().tier, TIERS + RULES[style].weapon);
+                        assert!(plan.missing.is_empty());
+                    } else {
+                        let available = ARMOR
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| kind == "3+3+2" && priority[..2].contains(&(i / 3)))
+                            .count();
+                        assert_eq!(plan.missing.len(), 9 - available);
+                    }
+                    counts.sort_unstable();
+                    assert_eq!(&counts, expected);
+                    let mut missing = HashSet::new();
+                    for &p in &plan.missing {
+                        assert!(missing.insert(p.slot) && !p.owned(a.hero()));
+                        assert!(
+                            priority[..2].contains(&p.tier)
+                                || p.tier == TIERS + RULES[style].weapon
+                        );
+                        let (zone, boss) = p.source();
+                        assert_eq!(zones::index(zones::map(zone)), Some(zone));
+                        assert_eq!(zones::bosses(zone)[boss].name, ZONES[zone].bosses[boss].0);
+                        assert!(loot_table::drops(class, zone, boss).any(|item| item == p));
+                    }
+                }
+            }
+            // Measure the complete proposal, including talents and missing items. Scheduler
+            // preemption is visible in the report, not a reason to fail concurrent CI.
+            times.sort_unstable();
+            assert_eq!(times.len(), 28 * 52);
+            eprintln!(
+                "{kind}: n={} p50={:?} p99={:?} max={:?} >=1ms={}",
+                times.len(),
+                times[times.len() / 2],
+                times[times.len() * 99 / 100],
+                times.last().unwrap(),
+                times
+                    .iter()
+                    .filter(|&&t| t >= Duration::from_millis(1))
+                    .count()
+            );
+        }
+    }
+
+    #[test]
+    fn preview_is_read_only_until_confirmation_preserves_looks_and_presets() {
+        #[derive(Resource, Default)]
+        struct AccountChanges(u32);
+        let data = benilla_formats::wow_data_or_skip!();
+        let mut chain = benilla_formats::open_chain(&data).unwrap();
+        let catalog = benilla_formats::load_talent_catalog(&mut chain).unwrap();
+        let mut original = stock(0, "full");
+        original.shared_talent_points = 51;
+        original.hero_mut().active_loadout = 1;
+        original.hero_mut().presets[1].name = "Saved build".into();
+        original.hero_mut().presets[1].saved = true;
+        Piece {
+            class: 0,
+            tier: 3,
+            slot: 0,
+        }
+        .equip(original.hero_mut(), true);
+        let mut app = App::new();
+        app.init_resource::<GlueClicks>()
+            .init_resource::<UiFocus>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Preview>()
+            .init_resource::<AccountChanges>()
+            .insert_resource(Talents { catalog })
+            .insert_resource(original.clone())
+            .add_systems(
+                Update,
+                (
+                    crate::glue::glue_clicks,
+                    click,
+                    |a: Res<AccountSave>, mut n: ResMut<AccountChanges>| {
+                        n.0 += u32::from(a.is_changed());
+                    },
+                )
+                    .chain(),
+            );
+        app.update();
+        let initial = app.world().resource::<AccountChanges>().0;
+        let press = |app: &mut App, action| {
+            let e = app.world_mut().spawn((action, Interaction::Pressed)).id();
+            app.update();
+            app.world_mut().entity_mut(e).insert(Interaction::Hovered);
+            app.update();
+            app.world_mut().despawn(e);
+        };
+        for action in [
+            Action::Open,
+            Action::Forward,
+            Action::Back,
+            Action::Cancel,
+            Action::Open,
+        ] {
+            press(&mut app, action);
+            assert_eq!(app.world().resource::<AccountSave>(), &original);
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert!(app.world().resource::<Preview>().0.is_none());
+        assert_eq!(app.world().resource::<AccountSave>(), &original);
+        press(&mut app, Action::Open);
+        assert_eq!(app.world().resource::<AccountChanges>().0, initial);
+        let proposed = app.world().resource::<Preview>().0.as_ref().unwrap();
+        let mut expected = original;
+        let hero = expected.hero_mut();
+        hero.equipped_gear = proposed.gear.map(|p| p.map(Piece::key));
+        hero.talent_loadouts[1] = proposed.book.clone();
+        hero.choices[1] = proposed.choices;
+        press(&mut app, Action::Accept);
+        assert_eq!(app.world().resource::<AccountChanges>().0, initial + 1);
+        assert!(app.world().resource::<Preview>().0.is_none());
+        assert_eq!(app.world().resource::<AccountSave>(), &expected);
+    }
 }

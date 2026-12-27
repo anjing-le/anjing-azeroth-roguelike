@@ -64,6 +64,8 @@ pub(crate) struct SurvivorsPlugin;
 
 impl Plugin for SurvivorsPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_systems(PostStartup, cues::optional_audio);
         // Present before `OnEnter(InWorld)`, where the UI lifecycle decides not to load FrameXML.
         app.insert_resource(crate::run_mode::CaptureMode)
             .add_plugins(grade::plugin)
@@ -340,8 +342,18 @@ pub(super) struct Owned {
 }
 
 impl Owned {
+    const DURATION_PER_RANK: f32 = 0.1;
+    /// A duration-only skill scales in seconds. Use the same step for a single
+    /// upgrade, a two-rank chest and the training room's all-ranks preview.
+    fn power_per_rank(&self) -> f32 {
+        if self.def.damage == 0. && self.def.dot == 0. {
+            Self::DURATION_PER_RANK
+        } else {
+            0.3
+        }
+    }
     pub fn damage_mult(&self) -> f32 {
-        1.0 + 0.3 * f32::from(self.level - 1)
+        1.0 + self.power_per_rank() * f32::from(self.level - 1)
     }
     fn base_cooldown(&self) -> f32 {
         self.def.cooldown * 0.93f32.powi(i32::from(self.level) - 1)
@@ -358,7 +370,7 @@ impl Owned {
         self.def.radius * (1.0 + 0.08 * f32::from(self.level - 1)) * stats.area
     }
     pub fn duration(&self) -> f32 {
-        self.def.duration * (1.0 + 0.1 * f32::from(self.level - 1))
+        self.def.duration * (1.0 + Self::DURATION_PER_RANK * f32::from(self.level - 1))
     }
 }
 
@@ -376,6 +388,18 @@ pub(super) struct Stats {
     pub growth: f32,
     pub armor: f32,
     pub crit: f32,
+}
+
+impl Stats {
+    /// Fixed base damage from a proc or summon. Damage copied from an earlier
+    /// hit already contains both modifiers and must not be scaled again.
+    fn skill_damage(&self, base: f32) -> f32 {
+        if base > 0. {
+            (base + self.combat.flat) * self.might
+        } else {
+            0.
+        }
+    }
 }
 
 pub(super) const BASE_HP: f32 = 120.0;
@@ -688,10 +712,6 @@ impl Run {
         }
         self.bonuses.talents.stats(&mut s, self.elapsed, self.hp);
         s.combat.pain_crit |= self.primary() == talents::Spec::Shadow;
-        if styles::frostfire(&self.bonuses.talents.points) {
-            s.combat.periodic_crit = true;
-            s.combat.periodic_speed += 0.25;
-        }
         self.events.buff(&mut s, self.elapsed);
         s.might *= (1.0 + self.blessing_damage) * (1. + s.combat.independent);
         s.max_hp *= 1.0 + self.blessing_health;

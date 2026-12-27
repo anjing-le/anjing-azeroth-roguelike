@@ -113,6 +113,17 @@ pub(in crate::survivors) fn ward(r: &mut Run, health: f32) {
     }
 }
 
+fn route_priority(n: &Talent, current: u8) -> impl Ord {
+    use nodes::Boost::*;
+    let priority = match nodes::node(n.id).map(|e| e.1) {
+        Some(School) => 5,
+        Some(Power | Haste | Crit) => 4,
+        Some(Area | Health | Armor) => 3,
+        _ => 1,
+    };
+    (n.row, priority, current, std::cmp::Reverse(n.id))
+}
+
 /// An ordered, legal route through the actual DBC rows. At each step pick a node
 /// that is already reachable. This is shared by the guide and loadout preview.
 pub(in crate::survivors) fn route(
@@ -129,38 +140,51 @@ pub(in crate::survivors) fn route(
     let mut result = Ranks::new();
     let mut remaining = budget.min(LIMIT);
     for (spec, cap) in [(primary, caps[0]), (secondary, caps[1]), (primary, caps[2])] {
+        if remaining == 0 {
+            break;
+        }
         let Some(tree) = TREES.iter().find(|t| t.spec == spec) else {
             continue;
         };
         let nodes = catalog.talents_in_tab(tree.tab);
-        let mut used = 0;
-        while remaining > 0 && used < cap {
-            let Some(n) = nodes
+        // Retain existing ranks when Frostfire returns to its first tree. The
+        // DBC's prerequisite arrows never leave the current tab. Count points
+        // in lower rows once instead of formatting a key per node per trial.
+        let mut lower = [0u32; 7];
+        let mut ranks = Vec::with_capacity(nodes.len());
+        for n in nodes {
+            let have = rank(&result, n.id);
+            ranks.push(have);
+            for total in lower.iter_mut().skip(n.row as usize + 1) {
+                *total += u32::from(have);
+            }
+        }
+        for _ in 0..remaining.min(cap) {
+            let Some((i, n)) = nodes
                 .iter()
-                .filter(|n| {
-                    u32::from(rank(&result, n.id)) < n.max_rank() && eligible(nodes, n, &result)
+                .enumerate()
+                .filter(|&(i, n)| {
+                    u32::from(ranks[i]) < n.max_rank()
+                        && lower.get(n.row as usize).is_some_and(|&v| v >= 5 * n.row)
+                        && (n.prereq_talent == 0
+                            || nodes.iter().zip(&ranks).any(|(p, &have)| {
+                                p.id == n.prereq_talent && u32::from(have) > n.prereq_rank
+                            }))
                 })
-                .max_by_key(|n| {
-                    use nodes::Boost::*;
-                    let priority = match nodes::node(n.id).map(|e| e.1) {
-                        Some(School) => 5,
-                        Some(Power | Haste | Crit) => 4,
-                        Some(Area | Health | Armor) => 3,
-                        _ => 1,
-                    };
-                    (
-                        n.row,
-                        priority,
-                        u32::from(rank(&result, n.id)),
-                        std::cmp::Reverse(n.id),
-                    )
-                })
+                .max_by_key(|&(i, n)| route_priority(n, ranks[i]))
             else {
                 break;
             };
-            *result.entry(n.id.to_string()).or_default() += 1;
+            ranks[i] += 1;
+            for total in lower.iter_mut().skip(n.row as usize + 1) {
+                *total += 1;
+            }
             remaining -= 1;
-            used += 1;
+        }
+        for (n, have) in nodes.iter().zip(ranks) {
+            if have > 0 {
+                result.insert(n.id.to_string(), have);
+            }
         }
     }
     result
@@ -221,14 +245,38 @@ mod tests {
         let p = benilla_formats::wow_data_or_skip!();
         let mut c = benilla_formats::open_chain(&p).unwrap();
         let catalog = benilla_formats::load_talent_catalog(&mut c).unwrap();
-        for class in data::CLASSES {
-            let ss = crate::survivors::draft::branches(class.id);
-            for (i, s) in ss.into_iter().enumerate() {
-                for budget in [0, 1, 9, 10, 20, 30, 31, 44, 51] {
-                    let book = route(&catalog, s, ss[(i + 1) % 3], budget);
-                    assert_eq!(spent(&book), budget);
-                    assert_eq!(repair(&catalog, class.id, budget, &book), book);
+        for style in crate::survivors::styles::STYLES {
+            let class = data::CLASSES
+                .iter()
+                .find(|c| crate::survivors::draft::branches(c.id).contains(&style.main))
+                .unwrap();
+            let mut manual = Ranks::new();
+            for budget in 0..=LIMIT {
+                // Compare every ranked node with the ordinary manual eligibility
+                // rules, including the third leg of the split Fire/Frost route.
+                if budget > 0 {
+                    let off = if style.main == Spec::Fire && style.off == Spec::Frost {
+                        (21..=40).contains(&budget)
+                    } else {
+                        budget > 31
+                    };
+                    let spec = if off { style.off } else { style.main };
+                    let tab = TREES.iter().find(|t| t.spec == spec).unwrap().tab;
+                    let nodes = catalog.talents_in_tab(tab);
+                    let n = nodes
+                        .iter()
+                        .filter(|n| {
+                            u32::from(rank(&manual, n.id)) < n.max_rank()
+                                && eligible(nodes, n, &manual)
+                        })
+                        .max_by_key(|n| route_priority(n, rank(&manual, n.id)))
+                        .unwrap();
+                    *manual.entry(n.id.to_string()).or_default() += 1;
                 }
+                let book = route(&catalog, style.main, style.off, budget);
+                assert_eq!(book, manual, "{:?} at {budget}", style.main);
+                assert_eq!(spent(&book), budget);
+                assert_eq!(repair(&catalog, class.id, budget, &book), book);
             }
         }
     }

@@ -209,7 +209,10 @@ impl Choice {
     fn quality_gain(self, r: &Run, factor: f32) -> f32 {
         let delta = match self {
             Self::NewAbility(_) | Self::NewPassive(_) => 1.,
-            Self::Upgrade(i, n) => 0.3 * f32::from(n.saturating_sub(r.abilities[i].level)),
+            Self::Upgrade(i, n) => {
+                let ability = &r.abilities[i];
+                ability.power_per_rank() * f32::from(n.saturating_sub(ability.level))
+            }
             Self::UpPassive(i, n) => f32::from(n.saturating_sub(r.passives[i].1)),
             _ => 0.,
         };
@@ -1066,7 +1069,7 @@ fn choices_for(run: &Run, rng: &mut Rng, keep: &[Choice]) -> Vec<Choice> {
         if o.level < data::MAX_ABILITY_LEVEL {
             pool.push((
                 Choice::Upgrade(i, o.level + 1),
-                1.2 * super::talents::weight(&run.bonuses, o.def.key),
+                1.2 * super::talents::weight(run, o.def.key),
             ));
         }
     }
@@ -1075,7 +1078,7 @@ fn choices_for(run: &Run, rng: &mut Rng, keep: &[Choice]) -> Vec<Choice> {
             if !run.abilities.iter().any(|o| o.def.key == *key) {
                 pool.push((
                     Choice::NewAbility(data::ability(key)),
-                    super::talents::weight(&run.bonuses, key),
+                    super::talents::weight(run, key),
                 ));
             }
         }
@@ -2612,8 +2615,23 @@ fn spawn_tooltip(
     (root.id(), body)
 }
 
-/// Hovering a build icon raises its `GameTooltip` under the icon, every number from the current
-/// rank and stats, and what the next rank brings.
+/// Prefer the space below the build bar, but open above the bottom mobility
+/// slot. All dimensions are in the same scaled UI units as the frame offsets.
+fn tooltip_origin(canvas: Vec2, icon: Rect, size: Vec2) -> Vec2 {
+    let gap = 4.;
+    let below = icon.max.y + gap;
+    let top = if below + size.y <= canvas.y {
+        below
+    } else {
+        icon.min.y - gap - size.y
+    };
+    Vec2::new(icon.min.x, top)
+        .min(canvas - size)
+        .max(Vec2::ZERO)
+}
+
+/// Hovering a build icon raises its `GameTooltip` with the current rank,
+/// stats, and what the next rank brings.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn icon_tooltip(
     mut commands: Commands,
@@ -2632,7 +2650,15 @@ pub(super) fn icon_tooltip(
         &ComputedNode,
         &bevy::ui::UiGlobalTransform,
     )>,
-    mut frames: Query<(&mut Node, &mut Visibility), With<GameTooltip>>,
+    mut frames: Query<
+        (
+            &mut Node,
+            &mut Visibility,
+            &ComputedNode,
+            &bevy::ui::ComputedUiRenderTargetInfo,
+        ),
+        With<GameTooltip>,
+    >,
     mut built: Local<Option<(Entity, Entity)>>,
     mut shown: Local<Option<(TipFor, u32)>>,
 ) {
@@ -2647,7 +2673,7 @@ pub(super) fn icon_tooltip(
         }
         return;
     };
-    let Ok((mut node, mut vis)) = frames.get_mut(frame) else {
+    let Ok((mut node, mut vis, tip_size, target)) = frames.get_mut(frame) else {
         return;
     };
     let hovered = slots
@@ -2661,12 +2687,13 @@ pub(super) fn icon_tooltip(
         *shown = None;
         return;
     };
-    // Physical pixels to the 768-unit canvas the `Val`s are on.
     let inv = computed.inverse_scale_factor;
-    let (left, top) = (
-        Val::Px((at.translation.x - computed.size().x / 2.0) * inv),
-        Val::Px((at.translation.y + computed.size().y / 2.0) * inv + 4.0),
+    let pos = tooltip_origin(
+        target.physical_size().as_vec2() * inv,
+        Rect::from_center_size(at.translation * inv, computed.size() * inv),
+        tip_size.size() * inv,
     );
+    let (left, top) = (Val::Px(pos.x), Val::Px(pos.y));
     if node.left != left || node.top != top {
         node.left = left;
         node.top = top;
@@ -2916,5 +2943,28 @@ fn stat_at(stat: Stat, s: &Stats) -> String {
         Stat::Growth => pct(s.growth),
         Stat::Armor => num(s.armor),
         Stat::Crit => format!("{} ×{:.2}", pct(s.crit.min(1.)), s.combat.critical(s.crit)),
+    }
+}
+
+#[cfg(test)]
+mod tooltip_tests {
+    use super::*;
+
+    #[test]
+    fn compact_hud_keeps_build_and_mobility_tooltips_on_screen() {
+        for scale in [0.7, 1., 1.4] {
+            let canvas = Vec2::new(640., 400.) / (400. / 768. * scale);
+            let size = Vec2::new(300., 180.);
+            let top = Rect::from_center_size(Vec2::splat(32.), Vec2::splat(40.));
+            let bottom = Rect::from_center_size(canvas - Vec2::splat(42.), Vec2::splat(40.));
+            let under = tooltip_origin(canvas, top, size);
+            let above = tooltip_origin(canvas, bottom, size);
+            assert!(under.y > top.max.y);
+            assert!(above.y + size.y < bottom.min.y);
+            for pos in [under, above] {
+                assert!(pos.cmpge(Vec2::ZERO).all());
+                assert!((pos + size).cmple(canvas).all());
+            }
+        }
     }
 }

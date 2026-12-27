@@ -896,3 +896,91 @@ fn codex_page(
         t.center(r,at(12.,522.,304.,33.),if discovered(chosen){t.t("Discovered","已点亮")}else{t.t("Awaiting discovery","未发现")},17.,if discovered(chosen){GREEN}else{MUTE});
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::survivors::menu::Room;
+
+    #[test]
+    fn collection_right_click_batches_and_presets_keep_outfits_separate() {
+        let mut a = AccountSave::default();
+        let key = |tier, slot| {
+            Piece {
+                class: 0,
+                tier,
+                slot,
+            }
+            .key()
+        };
+        for tier in 0..3 {
+            for slot in 0..SLOTS {
+                a.hero_mut().collected_gear.insert(key(tier, slot));
+            }
+        }
+        let mut app = App::new();
+        app.insert_resource(a)
+            .init_resource::<GlueClicks>()
+            .init_resource::<UiFocus>()
+            .init_resource::<View>()
+            .init_resource::<Room>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_systems(Update, (crate::glue::glue_clicks, click).chain());
+        let id = app
+            .world_mut()
+            .spawn((Action::Piece(2, 1), Interaction::Hovered))
+            .id();
+        let hit = |app: &mut App, action| {
+            app.world_mut()
+                .entity_mut(id)
+                .insert((action, Interaction::Pressed));
+            app.update();
+            app.world_mut().entity_mut(id).insert(Interaction::Hovered);
+            app.update();
+        };
+        for _ in 0..2 {
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Right);
+            app.update();
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .reset_all();
+            assert_eq!(
+                app.world().resource::<AccountSave>().hero().equipped_gear[1],
+                Some(key(2, 1))
+            );
+        }
+        hit(&mut app, Action::Batch(0, 0));
+        hit(&mut app, Action::Batch(1, 1));
+        let mixed = app
+            .world()
+            .resource::<AccountSave>()
+            .hero()
+            .equipped_gear
+            .clone();
+        for (tier, slots) in [(0, [0, 1, 3, 6]), (1, [7, 8, 4, 5])] {
+            for slot in slots {
+                assert_eq!(mixed[slot], Some(key(tier, slot)));
+            }
+        }
+        hit(&mut app, Action::Batch(2, 3));
+        hit(&mut app, Action::Save(1));
+        hit(&mut app, Action::Batch(2, 2));
+        hit(&mut app, Action::Clear);
+        assert_eq!(
+            sets::counts(0, app.world().resource::<AccountSave>().hero())[2],
+            8
+        );
+        hit(&mut app, Action::Load(1));
+        let h = app.world().resource::<AccountSave>().hero();
+        assert_eq!(h.equipped_gear, mixed);
+        assert_eq!(h.transmog_gear, std::array::from_fn(|i| Some(key(2, i))));
+        hit(&mut app, Action::Name(1));
+        assert!(!app.world().resource::<UiFocus>().typing);
+        hit(&mut app, Action::Name(1));
+        assert!(app.world().resource::<UiFocus>().typing);
+        assert!(app.world().resource::<Room>().draft_for(1).is_some());
+    }
+}

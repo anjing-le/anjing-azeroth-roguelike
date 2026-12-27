@@ -18,6 +18,10 @@ pub(super) struct Hit {
     pub spell: u32,
     #[serde(with = "super::resume::id")]
     pub target: Entity,
+    /// On resume a dead target has no live entity. Its queued blast still
+    /// lands at the corpse, e.g. Seed of Corruption or a delayed Fireball.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_center: Option<[f32; 3]>,
     pub damage: f32,
     pub dot: f32,
     pub dot_dur: f32,
@@ -36,6 +40,7 @@ impl Hit {
             secondary: false,
             spell,
             target,
+            saved_center: None,
             damage,
             dot: 0.0,
             dot_dur: 0.0,
@@ -55,7 +60,8 @@ pub(super) struct PendingHits(pub Vec<(f32, Hit)>);
 
 /// Eviscerate spends the remaining poison stacks and leaves a pool at the victim.
 fn poison_pool(cmd: &mut Commands, r: &mut Run, fx: &Fx, pos: Vec3, power: f32) {
-    let radius = 4. * r.stats().area;
+    let stats = r.stats();
+    let radius = 4. * stats.area;
     let e = if fx.enabled() {
         units::spawn_area_object(cmd, r.guid(), 28158, radius, pos)
     } else {
@@ -68,7 +74,7 @@ fn poison_pool(cmd: &mut Commands, r: &mut Run, fx: &Fx, pos: Vec3, power: f32) 
         dot: 0.,
         dot_dur: 0.,
         radius,
-        left: 4.,
+        left: 4. * (1. + stats.combat.duration),
         every: 0.5,
         next_tick: 0.25,
         effect: Effect::Slow(0.7, 1.),
@@ -117,11 +123,11 @@ pub(super) fn trigger_area(
     };
     commands.entity(entity).insert(GroundArea {
         spell: d.spell,
-        damage: d.damage * stats.might * 2.,
+        damage: stats.skill_damage(d.damage) * 2.,
         dot: 0.,
         dot_dur: 0.,
         radius,
-        left: seconds,
+        left: seconds * (1. + stats.combat.duration),
         every: 1.,
         next_tick: 0.1,
         effect: d.effect,
@@ -231,7 +237,7 @@ impl Params {
             cooldown: o.base_cooldown(),
         };
         if def.damage == 0. && def.dot == 0. {
-            p.duration *= 1. + quality;
+            p.duration += def.duration * quality;
         }
         super::talents::modify_cast(bonuses, def, &mut p);
         bonuses.gear.modify(def, &mut p);
@@ -259,6 +265,7 @@ fn hit_for(def: &AbilityDef, p: &Params, target: Entity, damage: f32, crit: bool
         secondary: false,
         spell: def.spell,
         target,
+        saved_center: None,
         damage,
         dot: p.dot,
         dot_dur: p.duration,
@@ -507,7 +514,11 @@ pub(super) fn cast_abilities(
                             spell: def.spell,
                             damage: p.dmg,
                             dot: p.dot,
-                            dot_dur: if burst { 5.0 } else { 0.0 },
+                            dot_dur: if burst {
+                                5.0 * (1. + stats.combat.duration)
+                            } else {
+                                0.0
+                            },
                             radius: p.radius,
                             left: if burst { 1.5 } else { p.duration },
                             every: if burst { 0. } else { 1.0 },
@@ -798,9 +809,11 @@ pub(super) fn tick_areas(
                     periodic(&mut rng, &stats, area.spell, area.damage)
                 };
                 hits.write(Hit {
-                    secondary: false,
+                    // The Eviscerate pool is a proc. It cannot feed fresh poison stacks.
+                    secondary: area.spell == 28158,
                     spell: area.spell,
                     target: f.e,
+                    saved_center: None,
                     damage: dmg,
                     dot: area.dot,
                     dot_dur: area.dot_dur,
@@ -922,13 +935,18 @@ pub(super) fn apply_hits(
         run.bonuses.talents.splash(&mut h);
         run.bonuses.gear.spread(&mut h, &mut pending, now);
         if h.splash > 0.0 {
-            if let Ok((_, _, center, ..)) = enemies.get(h.target) {
-                let c = center.translation;
+            let center = enemies
+                .get(h.target)
+                .ok()
+                .map(|(_, _, tf, ..)| tf.translation)
+                .or_else(|| h.saved_center.map(Vec3::from_array));
+            if let Some(c) = center {
                 for (e, _, tf, en, ..) in enemies.iter() {
                     if e != h.target && !en.dead && flat(tf.translation - c).length() <= h.splash {
                         all.push(Hit {
                             secondary: true,
                             target: e,
+                            saved_center: None,
                             damage: h.damage * 0.7,
                             splash: 0.0,
                             mark: 0,
@@ -938,7 +956,11 @@ pub(super) fn apply_hits(
                 }
             }
         }
-        all.push(Hit { splash: 0.0, ..h });
+        // Fire Blast copies an existing Ignite to neighbours. The source
+        // already has that pool, so copying it back would double its damage.
+        if !(h.secondary && h.spell == super::styles::IGNITE && h.splash > 0.) {
+            all.push(Hit { splash: 0.0, ..h });
+        }
     }
 
     use super::{styles, talents::Spec};
@@ -952,14 +974,14 @@ pub(super) fn apply_hits(
                 let mut burst = Hit::direct(
                     data::ability("corruption").spell,
                     e,
-                    30. * run.stats().might,
+                    stats.skill_damage(30.),
                     false,
                 );
                 burst.secondary = true;
                 // Death carries the infection on to the next group. Each victim dies once.
                 burst.splash = 8. * stats.area;
-                burst.dot = 8. * stats.might;
-                burst.dot_dur = 5.;
+                burst.dot = stats.skill_damage(8.);
+                burst.dot_dur = 5. * (1. + stats.combat.duration);
                 pending.0.push((run.elapsed, burst));
             }
             en.dots.clear();
@@ -999,6 +1021,9 @@ pub(super) fn apply_hits(
                 if stored > 0. {
                     en.dots.retain(|d| d.spell != styles::POISON);
                     h.damage += stored;
+                    // An unprimed opener can poison, but a detonation must spend
+                    // its stacks without immediately generating a replacement.
+                    h.secondary = true;
                     poison_pool(&mut commands, &mut run, &fx, tf.translation, stored);
                 }
             }
@@ -1060,10 +1085,7 @@ pub(super) fn apply_hits(
             }
         }
         if h.dot > 0.0 && h.dot_dur > 0.0 {
-            if en.dots.len() >= 6 {
-                en.dots.remove(0);
-            }
-            en.dots.push(enemies::Dot {
+            en.add_dot(enemies::Dot {
                 spell: h.spell,
                 dps: h.dot,
                 left: h.dot_dur,
@@ -1132,7 +1154,7 @@ pub(super) fn apply_hits(
                 if eclipse && !star && d.spell == 8921 {
                     star = true;
                     fx.impact(e, 2912);
-                    let mut starfall = Hit::direct(2912, e, 32. * stats.might, false);
+                    let mut starfall = Hit::direct(2912, e, stats.skill_damage(32.), false);
                     starfall.secondary = true;
                     starfall.splash = 4. * stats.area;
                     triggers.push((now + 0.15, starfall));
@@ -1205,3 +1227,6 @@ impl Feedback {
         true
     }
 }
+
+#[cfg(test)]
+pub(super) mod tests;

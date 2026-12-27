@@ -68,6 +68,12 @@ struct Mob {
 struct Snapshot {
     schema: u32,
     map: usize,
+    // WoW coordinates, matching MapDef::center. Older saves only stored
+    // absolute Bevy positions, including those from the original two arenas.
+    #[serde(default)]
+    origin: Option<[f32; 3]>,
+    #[serde(default)]
+    jump: [f32; 2],
     run: Run,
     // The account was durably flushed before writing this snapshot. Its gold
     // is authoritative (lobby purchases while away must survive a resume).
@@ -147,6 +153,74 @@ impl Snapshot {
                     && m.enemy.boss == m.boss.is_some()
                     && m.enemy.orb() == m.fuse.is_some()
             })
+    }
+    /// Keep the formation and pending attacks together when a map's playable
+    /// disk moves. Do not re-ground ordinary saves: air time and shots matter.
+    fn rebase(&mut self, height: impl Fn(Vec3) -> Option<f32>) {
+        let arena = &data::MAPS[self.map];
+        let old = self
+            .origin
+            .replace(arena.center)
+            .unwrap_or(match arena.name {
+                "Zul'Farrak" => [1885., 1262., 9.2],
+                "The Dark Portal" => [-11826., -3179., -28.9],
+                _ => arena.center,
+            });
+        if old == arena.center {
+            return;
+        }
+        let center = units::wow_to_bevy(arena.center);
+        let delta = center - units::wow_to_bevy(old);
+        let translate = |p: Vec3| enemies::inside(arena, p + delta, 0.);
+        let seat = |p: &mut [f32; 3], lift: f32| {
+            let mut moved = translate((*p).into());
+            moved.y = height(moved).unwrap_or(center.y) + lift;
+            *p = moved.to_array();
+        };
+        seat(&mut self.player, self.jump[1]);
+        for m in &mut self.mobs {
+            seat(&mut m.at, if m.enemy.orb() { 0.9 } else { 0. });
+            if let Some(dash) = &mut m.dash {
+                dash.from = translate(dash.from);
+                dash.to = translate(dash.to);
+            }
+        }
+        for warning in &mut self.warnings {
+            warning.at = translate(warning.at);
+        }
+        for (p, g) in &mut self.gems {
+            seat(
+                p,
+                if matches!(g.kind, enemies::GemKind::Gold(_)) {
+                    0.08
+                } else {
+                    0.5
+                },
+            );
+        }
+        for (p, _) in &mut self.chests {
+            seat(p, 0.);
+        }
+        for (p, _) in &mut self.shrines {
+            seat(p, 0.);
+        }
+        for (p, _) in &mut self.areas {
+            seat(p, 0.);
+        }
+        for (p, _) in &mut self.totems {
+            seat(p, 0.);
+        }
+        for ally in &mut self.allies {
+            seat(&mut ally.at, 0.);
+        }
+        for (_, hit) in &mut self.hits {
+            if let Some(p) = &mut hit.saved_center {
+                *p = translate((*p).into()).to_array();
+            }
+        }
+        for (_, _, p, _) in &mut self.flights {
+            *p = translate((*p).into()).to_array();
+        }
     }
     fn commit(self, a: &AccountSave) -> io::Result<Self> {
         let json = serde_json::to_string(&self)?;
@@ -249,7 +323,10 @@ pub(super) fn plugin(app: &mut App) {
         )
         .add_systems(
             OnEnter(Phase::Playing),
-            (fresh.before(RunSetup), restore.after(super::finish_setup)),
+            (
+                fresh.before(RunSetup),
+                restore.pipe(consume_restored).after(super::finish_setup),
+            ),
         )
         .add_systems(OnEnter(Phase::GameOver), settle);
 }
@@ -317,7 +394,7 @@ fn lobby(
 #[allow(clippy::type_complexity)]
 #[derive(SystemParam)]
 struct Field<'w, 's> {
-    hero: Query<'w, 's, &'static Transform, With<Hero>>,
+    hero: Query<'w, 's, (&'static Transform, &'static Hero)>,
     mobs: Query<
         'w,
         's,
@@ -348,13 +425,15 @@ fn yaw(t: &Transform) -> f32 {
 }
 impl Field<'_, '_> {
     fn capture(&self, r: &Run, a: &AccountSave) -> io::Result<Snapshot> {
-        let tf = self
+        let (tf, body) = self
             .hero
             .single()
             .map_err(|_| io::Error::other("missing player"))?;
         Ok(Snapshot {
             schema: SCHEMA,
             map: r.arena_index(),
+            origin: Some(data::MAPS[r.arena_index()].center),
+            jump: [body.vy, body.air],
             run: r.clone(),
             gold: a.gold,
             gear_misses: a.gear_misses.clone(),
@@ -393,7 +472,22 @@ impl Field<'_, '_> {
                 .iter()
                 .map(|(t, p)| ((t.translation - Vec3::Y * 0.32).to_array(), *p))
                 .collect(),
-            hits: self.hits.0.clone(),
+            hits: self
+                .hits
+                .0
+                .iter()
+                .cloned()
+                .map(|(at, mut h)| {
+                    // Only living enemies are recreated. Preserve a dying target's
+                    // position until impact, including splash added by gear/talents.
+                    if let Ok((_, t, enemy, ..)) = self.mobs.get(h.target) {
+                        if enemy.dead {
+                            h.saved_center = Some(t.translation.to_array());
+                        }
+                    }
+                    (at, h)
+                })
+                .collect(),
             retaliation: r
                 .retaliations
                 .iter()
@@ -415,6 +509,12 @@ impl Field<'_, '_> {
                         f.expires,
                     )
                 })
+                // A second suspend can precede the first travel tick.
+                .chain(
+                    r.returning
+                        .iter()
+                        .map(|(e, p, at, t)| (e.to_bits(), *p, at.to_array(), *t)),
+                )
                 .collect(),
             allies: self
                 .allies
@@ -487,6 +587,18 @@ fn suspend(
     }
 }
 
+fn remap_hits(hits: Vec<(f32, Hit)>, target: impl Fn(u64) -> Option<Entity>) -> Vec<(f32, Hit)> {
+    hits.into_iter()
+        .filter_map(|(at, mut h)| {
+            h.target = match h.saved_center {
+                Some(_) => Entity::PLACEHOLDER,
+                None => target(h.target.to_bits())?,
+            };
+            Some((at, h))
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn restore(
     mut cmd: Commands,
@@ -496,24 +608,26 @@ fn restore(
     mut camera: ResMut<CamRig>,
     mut spawner: ResMut<Spawner>,
     mut pending: ResMut<PendingHits>,
-    mut player: Query<&mut Transform, With<Hero>>,
+    mut player: Query<(&mut Transform, &mut Hero)>,
     mut time: ResMut<Time<Virtual>>,
     world: Ground,
     prefs: Res<SurvivorsSettings>,
     mut next: ResMut<NextState<Phase>>,
-) {
+) -> bool {
     if !store.requested {
-        return;
+        return false;
     }
     store.requested = false;
-    let Ok(mut hero) = player.single_mut() else {
+    let Ok((mut hero, mut body)) = player.single_mut() else {
         next.set(Phase::Menu);
-        return;
+        return false;
     };
-    let Some(save) = store.saved.take() else {
+    let Some(mut save) = store.saved.take() else {
         next.set(Phase::Menu);
-        return;
+        return false;
     };
+    save.rebase(|p| world.terrain_height_under(p));
+    [body.vy, body.air] = save.jump;
     let serial = run.next_guid;
     *run = save.run;
     run.next_guid = serial;
@@ -563,21 +677,20 @@ fn restore(
         }
     }
     let target = |key| ids.get(&key).map(|(id, _)| *id);
-    pending.0 = save
-        .hits
-        .into_iter()
-        .filter_map(|(at, mut h)| {
-            h.target = target(h.target.to_bits())?;
-            Some((at, h))
-        })
-        .collect();
+    pending.0 = remap_hits(save.hits, target);
     let map_pair = |(id, value)| Some((target(id)?, value));
     run.retaliations = save.retaliation.into_iter().filter_map(map_pair).collect();
-    run.projections = save.projections.into_iter().filter_map(map_pair).collect();
+    // Both queued and flying apparitions seek a new victim if the old one died.
+    let seek = |id| target(id).unwrap_or(Entity::PLACEHOLDER);
+    run.projections = save
+        .projections
+        .into_iter()
+        .map(|(id, power)| (seek(id), power))
+        .collect();
     run.returning = save
         .flights
         .into_iter()
-        .map(|(id, p, at, t)| (target(id).unwrap_or(Entity::PLACEHOLDER), p, at.into(), t))
+        .map(|(id, p, at, t)| (seek(id), p, at.into(), t))
         .collect();
     for (at, g) in save.gems {
         enemies::spawn_pickup(&mut cmd, run.guid(), at.into(), g);
@@ -599,8 +712,14 @@ fn restore(
     for (at, totem) in save.totems {
         totem.restore(&mut cmd, &mut run, at.into());
     }
-    // Resume is a move, not a replay. Do not leave a second copy to farm rewards.
-    store.clear();
+    true
+}
+
+/// Consume the checkpoint only after the scene has been reconstructed.
+fn consume_restored(In(restored): In<bool>, mut store: ResMut<Store>) {
+    if restored {
+        store.clear();
+    }
 }
 
 #[cfg(test)]
@@ -639,6 +758,156 @@ mod tests {
             (4, 3, 1)
         );
     }
+    #[test]
+    fn old_arenas_move_once_and_new_checkpoints_preserve_airborne_players() {
+        use bevy::ecs::system::RunSystemOnce;
+        for (index, coordinates) in [(3, [1885., 1262., 9.2]), (1, [-11826., -3179., -28.9])] {
+            let mut w = World::new();
+            w.insert_resource(Rng(764));
+            w.init_resource::<CamRig>();
+            w.init_resource::<Spawner>();
+            w.init_resource::<PendingHits>();
+            let old = units::wow_to_bevy(coordinates);
+            let new = units::wow_to_bevy(data::MAPS[index].center);
+            let offset = Vec3::new(4., 1., 7.);
+            w.spawn((
+                Hero { air: 1., vy: -2. },
+                Transform::from_translation(old + offset),
+            ));
+            let saved = w
+                .run_system_once(move |field: Field| {
+                    let a = AccountSave::default();
+                    let mut run = Run {
+                        race: a.hero().race,
+                        avatar: Some(Box::new(Avatar::new(&a))),
+                        ..default()
+                    };
+                    run.journey.zone = zones::progress_zone(index).unwrap();
+                    run.journey.hall = zones::hall(index).then_some(index);
+                    run.abilities.push(super::super::Owned {
+                        def: data::ability(run.class.start),
+                        level: 3,
+                        cd: 0.5,
+                    });
+                    field.capture(&run, &a).unwrap()
+                })
+                .unwrap();
+            let json = serde_json::to_string(&saved).unwrap();
+            let mut current = Snapshot::decode(&json).unwrap();
+            current.rebase(|_| panic!("unchanged map must not sample a new floor"));
+            assert_eq!(current.jump, [-2., 1.]);
+            assert_eq!(current.player, saved.player);
+
+            let mut legacy = serde_json::to_value(saved).unwrap();
+            legacy.as_object_mut().unwrap().remove("origin");
+            legacy.as_object_mut().unwrap().remove("jump");
+            let mut save = Snapshot::decode(&legacy.to_string()).unwrap();
+            save.chests.push((
+                (old + Vec3::X * 44.).to_array(),
+                data::roster(index).bosses[0].name.to_owned(),
+            ));
+            save.shrines.push((old.to_array(), events::Pickup::Haste));
+            save.rebase(|_| Some(new.y));
+            assert!(Vec3::from_array(save.player).abs_diff_eq(new + Vec3::new(4., 0., 7.), 0.002));
+            assert!(Vec3::from_array(save.shrines[0].0).abs_diff_eq(new, 0.002));
+            assert!(
+                Vec3::from_array(save.chests[0].0).distance(new) <= data::MAPS[index].leash + 0.002
+            );
+            assert_eq!(save.rng, 764);
+            save.rebase(|_| panic!("migration must not be applied twice"));
+        }
+    }
+
+    #[test]
+    fn resume_preserves_blast_centers_and_retargets_both_kinds_of_apparition() {
+        use crate::survivors::{
+            abilities::{
+                apply_hits,
+                tests::{battle, enemy},
+            },
+            apparitions::travel,
+            styles::SHADE,
+            Owned,
+        };
+        use bevy::ecs::system::RunSystemOnce;
+
+        let a = AccountSave::default();
+        let mut r = Run {
+            race: a.hero().race,
+            avatar: Some(Box::new(Avatar::new(&a))),
+            ..default()
+        };
+        r.abilities.push(Owned {
+            def: data::ability(r.class.start),
+            level: 1,
+            cd: 1.,
+        });
+        let mut app = battle(r);
+        app.init_resource::<CamRig>();
+        let dead = enemy(&mut app, Vec3::X, Rank::Normal);
+        let _near = enemy(&mut app, Vec3::X * 2., Rank::Normal);
+        let far = enemy(&mut app, Vec3::X * 9., Rank::Normal);
+        {
+            let w = app.world_mut();
+            let mut m = w.get_mut::<Enemy>(dead).unwrap();
+            m.dead = true;
+            m.hp = 0.;
+            let mut burst = Hit::direct(133, dead, 100., false);
+            burst.splash = 3.;
+            w.resource_mut::<PendingHits>().0 =
+                vec![(0., burst), (0., Hit::direct(116, far, 10., false))];
+            let mut r = w.resource_mut::<Run>();
+            r.projections.push((dead, 19.));
+            r.returning.push((dead, 11., Vec3::X, 1.));
+        }
+        // Save twice without letting even one combat tick run. No filesystem IO.
+        for _ in 0..2 {
+            let saved = app
+                .world_mut()
+                .run_system_once(|f: Field, r: Res<Run>, a: Res<AccountSave>| {
+                    f.capture(&r, &a).unwrap()
+                })
+                .unwrap();
+            assert_eq!(
+                (
+                    saved.mobs.len(),
+                    saved.flights.len(),
+                    saved.projections.len()
+                ),
+                (2, 1, 1)
+            );
+            let json = serde_json::to_string(&saved).unwrap();
+            app = battle(Run::default());
+            app.init_resource::<CamRig>()
+                .init_resource::<Time<Virtual>>()
+                .init_resource::<NextState<Phase>>()
+                .insert_resource(Store {
+                    saved: Some(Box::new(Snapshot::decode(&json).unwrap())),
+                    requested: true,
+                });
+            let w = app.world_mut();
+            assert!(w.run_system_once(restore).unwrap());
+            assert!(!w.run_system_once(restore).unwrap());
+            assert_eq!(w.resource::<PendingHits>().0.len(), 2);
+            assert_eq!(
+                w.resource::<PendingHits>().0[0].1.target,
+                Entity::PLACEHOLDER
+            );
+            assert_eq!(w.resource::<Run>().projections[0].0, Entity::PLACEHOLDER);
+        }
+        app.add_systems(Update, (travel, apply_hits).chain());
+        for _ in 0..4 {
+            app.update();
+        }
+        let w = app.world_mut();
+        let mut hp: Vec<_> = w.query::<&Enemy>().iter(w).map(|m| m.hp).collect();
+        hp.sort_by(f32::total_cmp);
+        // 70 splash and two independent shades nearby. Only the original bolt lands at range.
+        assert_eq!(hp, [9900., 9990.]);
+        assert_eq!(w.resource::<Run>().by_spell[&SHADE].hits, 2);
+        assert_eq!(w.resource::<Run>().kills, 0);
+    }
+
     #[test]
     fn removed_spells_never_fall_through_to_another_class() {
         assert!(serde_json::from_str::<super::super::Owned>(

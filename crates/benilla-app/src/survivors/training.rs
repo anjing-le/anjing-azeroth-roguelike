@@ -571,3 +571,73 @@ fn paint(
         });
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn practice_rebuilds_all_classes_and_grades_without_carrying_items_or_damage() {
+        use Rarity::*;
+        for (index, class) in data::CLASSES.iter().enumerate() {
+            let mut run = Run {
+                class,
+                training: true,
+                elapsed: 42.,
+                ..default()
+            };
+            let mut session = Session {
+                initial: Some(run.bonuses.clone()),
+                keys: class.pool[..6].to_vec(),
+                ..default()
+            };
+            let pool = gear::practice_pool(index);
+            let general = *pool.iter().find(|i| i.skill().is_none()).unwrap();
+            let necklace = |key| {
+                *pool
+                    .iter()
+                    .find(|i| i.skill().is_some_and(|d| d.key == key))
+                    .unwrap()
+            };
+            let learned = necklace(class.pool[0]);
+            let missing = necklace(class.pool[6]);
+            for grade in [Common, Uncommon, Rare, Epic, Legendary] {
+                session.quality = grade;
+                session.items = HashSet::from([general, learned, missing]);
+                run.record_damage(1, 150., true);
+                assert!(configure(&mut run, &mut session));
+                assert_eq!(run.training_quality, grade);
+                assert_eq!(session.applied, HashSet::from([general, learned]));
+                assert!(!general.apply(&mut run));
+                assert!(run
+                    .bonuses
+                    .gear
+                    .tooltip(data::ability(class.pool[0]), Locale::En)
+                    .is_some());
+                assert_eq!(run.abilities.len(), 6);
+                for o in &run.abilities {
+                    assert_eq!(o.level, data::MAX_ABILITY_LEVEL);
+                    assert_eq!(
+                        run.bonuses.extra(o.def.key),
+                        o.damage_mult() * (grade.factor() - 1.)
+                    );
+                }
+                assert_eq!(run.hp, run.stats().max_hp);
+                assert_eq!((run.damage_done, run.meter_began), (0., run.elapsed));
+                assert!(run.by_spell.is_empty());
+                session.items.clear();
+                assert!(configure(&mut run, &mut session));
+                assert!(run
+                    .bonuses
+                    .gear
+                    .tooltip(data::ability(class.pool[0]), Locale::En)
+                    .is_none());
+                assert!(general.apply(&mut run));
+            }
+            session.keys.pop();
+            run.record_damage(1, 150., false);
+            assert!(!configure(&mut run, &mut session));
+            assert_eq!((run.abilities.len(), run.damage_done), (6, 150.));
+        }
+    }
+}

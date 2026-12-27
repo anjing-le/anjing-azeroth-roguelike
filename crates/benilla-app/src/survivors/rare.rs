@@ -38,7 +38,7 @@ pub(super) static RARES: [EnemyDef; 4] = [
     beast("Moonfang", 720, 1.52, 5.65),
 ];
 const ZH: [&str; 4] = ["雪鬃", "冬皮", "风暴之鳞", "月牙"];
-const ICONS: [u32; 4] = [16827, 6807, 24844, 17253];
+pub(super) const ICONS: [u32; 4] = [16827, 6807, 24844, 17253];
 pub(super) fn index(name: &str) -> Option<usize> {
     RARES.iter().position(|e| e.name == name)
 }
@@ -264,6 +264,41 @@ pub(super) fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::survivors::abilities::{apply_hits, tests::battle, Hit};
+
+    #[test]
+    fn silver_star_kill_pays_once_and_offers_only_epic_or_legendary() {
+        let mut app = battle(Run {
+            elapsed: 184.,
+            ..default()
+        });
+        app.add_systems(
+            Update,
+            (enemies::spawn_enemies, apply_hits, enemies::drop_loot).chain(),
+        );
+        app.update();
+        let w = app.world_mut();
+        let (id, rare) = w
+            .query_filtered::<(Entity, &Enemy), With<RareStar>>()
+            .single(w)
+            .unwrap();
+        assert!(rare.elite && !rare.boss && index(rare.def.name).is_some());
+        let gold = w.resource::<AccountSave>().gold;
+        // Two lethal hits on the same frame must not duplicate the reward.
+        for _ in 0..2 {
+            w.write_message(Hit::direct(53, id, 1e7, false));
+        }
+        app.update();
+        let w = app.world_mut();
+        assert_eq!(w.resource::<AccountSave>().gold, gold + GOLD);
+        let mut r = w.resource_mut::<Run>();
+        assert_eq!((r.journey.gold, r.hunt.pending, r.kills), (GOLD, 1, 1));
+        let mut rng = Rng(911);
+        let mut offer = hud::Offer::default();
+        offer.roll(&mut r, &mut rng);
+        assert_eq!(offer.kind, hud::OfferKind::SilverRare);
+        assert!(matches!(offer.grade(0), Rarity::Epic | Rarity::Legendary));
+    }
 
     #[test]
     fn rare_windows_are_disjoint_and_never_repeat_the_same_elite() {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::survivors::{companion, endgame, enemies, i18n::Locale};
+use crate::survivors::{companion, endgame, enemies, events, i18n::Locale, mounts, rare, training};
 use benilla_formats::{
     area_id_at, blp_to_rgba, impassable_at, load_creature_catalog, load_gameobject_catalog,
     load_m2_mesh, load_map_catalog, load_spell_catalog, load_tiles_around, open_chain,
@@ -111,17 +111,20 @@ fn numerical_and_mechanical_breakpoints_are_independent() {
 }
 
 #[test]
-fn outdoor_ground_and_every_mob_are_present_in_the_local_client() {
+fn campaign_and_endless_halls_have_walkable_ground_in_the_local_client() {
     let path = benilla_formats::wow_data_or_skip!();
     let mut c = open_chain(&path).unwrap();
     let areas = [
         87, 799, 3277, 1176, 3358, 1225, 2177, 85, 3057, 254, 2017, 2737, 2277,
     ];
     let maps = load_map_catalog(&mut c).unwrap();
-    let creatures = load_creature_catalog(&mut c).unwrap();
-    let mut models = HashSet::new();
-    for (i, area) in areas.into_iter().enumerate() {
-        let def = &data::MAPS[map(i)];
+    let mut samples = 0;
+    for (stage, area) in (0..ZONES.len())
+        .map(map)
+        .zip(areas)
+        .chain(HALLS.into_iter().zip([72, 616]))
+    {
+        let def = &data::MAPS[stage];
         let [x, y, h] = def.center;
         let tiles = load_tiles_around(&mut c, maps.directory(def.map).unwrap(), x, y, 1).unwrap();
         let street = (def.map == 329).then(|| {
@@ -138,7 +141,16 @@ fn outdoor_ground_and_every_mob_are_present_in_the_local_client() {
             );
             (
                 street.as_ref().map_or_else(
-                    || terrain_height_at(&tile.chunks, p).unwrap(),
+                    || {
+                        use benilla_assets::coords::{bevy_to_wow, wow_to_bevy};
+                        super::ground::surface(wow_to_bevy(p), |point| {
+                            let raw = bevy_to_wow(point);
+                            let k = world_to_tile(raw[0], raw[1]);
+                            let (_, tile) = tiles.iter().find(|(key, _)| *key == k)?;
+                            terrain_height_at(&tile.chunks, raw)
+                        })
+                        .unwrap_or_else(|| panic!("{} no ground at {p:?}", def.name))
+                    },
                     |s| s.height(benilla_assets::coords::wow_to_bevy(p)),
                 ),
                 area_id_at(&tile.chunks, p).unwrap(),
@@ -147,21 +159,82 @@ fn outdoor_ground_and_every_mob_are_present_in_the_local_client() {
         let (height, id) = ground(def.center);
         assert_eq!(id, area, "{}", def.name);
         assert!((h - height).abs() < 0.25, "{} {h} {height}", def.name);
-        for j in 0..16 {
-            let (s, co) = (std::f32::consts::TAU * j as f32 / 16.).sin_cos();
-            let p = [x + 12. * s, y + 12. * co, h];
-            assert!((ground(p).0 - h).abs() < 6., "{} {p:?}", def.name);
+        eprintln!(
+            "{} map={} area={id} x={x} y={y} ground={height}",
+            def.name, def.map
+        );
+        let full =
+            HALLS.contains(&stage) || matches!(def.map, 209 | 329) || matches!(area, 1225 | 2177);
+        if area == 616 {
+            assert!((ground([5500., -3696., h]).0 - 1594.4839).abs() < 0.01);
         }
-        let roster = data::roster(map(i));
+        let rays = if full { 128 } else { 64 };
+        let rings = if full { (def.leash * 2.) as usize } else { 1 };
+        for j in 0..rays {
+            let (s, co) = (std::f32::consts::TAU * j as f32 / rays as f32).sin_cos();
+            for ring in 1..=rings {
+                let distance = if full { ring as f32 * 0.5 } else { 12. };
+                let p = [x + distance * s, y + distance * co, h];
+                assert!((ground(p).0 - h).abs() < 6., "{} {p:?}", def.name);
+                samples += 1;
+            }
+        }
+    }
+    eprintln!("survivors: 13 campaign + 2 halls, {samples} ground samples");
+}
+
+#[test]
+fn height_seam_fallback_rejects_holes_and_cliffs() {
+    let p = Vec3::ZERO;
+    assert!(ground::surface(p, |_| None).is_none());
+    assert!(ground::surface(p, |q| (q.x > 0.).then_some(1.)).is_none());
+    assert!(ground::surface(p, |q| (q.x != 0.).then_some(q.x.signum())).is_none());
+}
+
+#[test]
+fn creature_models_and_skins_decode_for_rosters_and_special_encounters() {
+    let path = benilla_formats::wow_data_or_skip!();
+    let mut c = open_chain(&path).unwrap();
+    let creatures = load_creature_catalog(&mut c).unwrap();
+    let mut models = HashSet::new();
+    for i in 0..data::MAPS.len() {
+        let roster = data::roster(i);
         for en in roster.bosses.iter().chain(&roster.enemies) {
             models.insert(en.display);
         }
     }
     models.extend([
         enemies::ORB.display,
-        companion::PETS[0].display,
-        companion::PETS[1].display,
+        events::THIEF.display,
+        training::LORD.display,
+        training::GROUP.display,
     ]);
+    models.extend(companion::PETS.iter().map(|p| p.display));
+    models.extend(rare::RARES.iter().map(|e| e.display));
+    models.extend(mounts::displays());
+    models.extend(
+        data::ABILITIES
+            .iter()
+            .map(|d| d.totem.0)
+            .filter(|&id| id != 0),
+    );
+    models.extend([110, 161, 320, 1070, 69, 1130, 169, 5047, 68, 864, 892, 2281]);
+    let npc_count = models.len();
+    // Shadow apparitions clone the player's actual player rig, not a generic NPC.
+    let heroes = benilla_formats::CharCreateCatalog::load(&mut c).unwrap();
+    let mut bodies = HashSet::new();
+    let mut playable = 0;
+    for race in 1..=8 {
+        for sex in 0..=1 {
+            bodies.insert(heroes.body_display(race, sex).unwrap());
+            playable += data::CLASSES
+                .iter()
+                .filter(|class| heroes.allows(race, class.id))
+                .count();
+        }
+    }
+    assert_eq!((bodies.len(), playable), (16, 80));
+    models.extend(bodies);
     let mut textures = HashSet::new();
     for &id in &models {
         let row = creatures
@@ -192,7 +265,7 @@ fn outdoor_ground_and_every_mob_are_present_in_the_local_client() {
         blp_to_rgba(&bytes).unwrap_or_else(|err| panic!("{path}: {err}"));
     }
     eprintln!(
-        "survivors: validated 13 outdoor ADT centres, 208 ground samples, {} creature displays, {} textures",
+        "survivors: {npc_count} displays including 8 mounts, 4 silver rares and a goblin, 16 player rigs, {} unique displays and {} textures",
         models.len(), textures.len()
     );
 }
@@ -202,15 +275,28 @@ fn portal_telegraphs_pickups_and_spell_icons_are_local() {
     let mut c = open_chain(&path).unwrap();
     c.read(&format!("{}.blp", ui::STROKE)).unwrap();
     let objects = load_gameobject_catalog(&mut c).unwrap();
-    for id in [
+    use enemies::GemKind::*;
+    let mut ids = HashSet::from([
         endgame::PORTAL,
         combat::RING,
         combat::PURPLE,
         combat::RED,
-        2614,
         426,
         259,
-    ] {
+    ]);
+    ids.extend(
+        [Xp(1), Xp(5), Xp(20), Gold(1), Heal(1.), Relic(true)].map(|k| enemies::look_for(k).0),
+    );
+    ids.extend(
+        [
+            events::Pickup::Magnet,
+            events::Pickup::Rage,
+            events::Pickup::Haste,
+        ]
+        .map(events::Pickup::display),
+    );
+    assert_eq!(ids.len(), 13);
+    for id in ids {
         let path = objects.model_path(id).unwrap();
         let model = format!("{}.m2", path.rsplit_once('.').unwrap().0);
         let parts = load_m2_mesh(&mut c, &model).unwrap();
@@ -243,5 +329,89 @@ fn portal_telegraphs_pickups_and_spell_icons_are_local() {
         assert!(row.visual > 0);
         c.read(&format!("{}.blp", row.icon.as_ref().unwrap()))
             .unwrap();
+    }
+}
+
+#[test]
+fn arena_disks_clear_wmo_walls_and_the_pyramid_roof() {
+    use benilla_assets::coords::{placement_rotation, wow_to_bevy};
+    use benilla_formats::load_wmo_collision_tris;
+    let path = benilla_formats::wow_data_or_skip!();
+    let mut c = open_chain(&path).unwrap();
+    let maps = load_map_catalog(&mut c).unwrap();
+    // ADT alone reports sand even under the pyramid and valley floor under the city.
+    for (stage, map_id, model) in [
+        (map(3), 209, "tanarisruins13.wmo"),
+        (map(6), 0, "stranglegladiatorarena.wmo"),
+        (map(10), 329, "stratholme_b.wmo"),
+        (HALLS[0], 0, "darkportal.wmo"),
+    ] {
+        let def = &data::MAPS[stage];
+        assert_eq!(def.map, map_id);
+        let center = wow_to_bevy(def.center);
+        let tiles = load_tiles_around(
+            &mut c,
+            maps.directory(map_id).unwrap(),
+            -center.z,
+            -center.x,
+            1,
+        )
+        .unwrap();
+        let object = tiles
+            .iter()
+            .flat_map(|(_, tile)| &tile.wmos)
+            .find(|o| o.model.to_ascii_lowercase().ends_with(model))
+            .unwrap();
+        let origin = wow_to_bevy(object.position) - center;
+        let rotation = placement_rotation(object.rotation);
+        let mesh = load_wmo_collision_tris(&mut c, &object.model).unwrap();
+        let mut nearest = f32::INFINITY;
+        let mut street = false;
+        for tri in mesh.indices.chunks_exact(3) {
+            let [a, b, d] =
+                [0, 1, 2].map(|i| origin + rotation * wow_to_bevy(mesh.positions[tri[i] as usize]));
+            let normal = (b - a).cross(d - a).normalize_or_zero();
+            if normal.y.abs() >= 0.7 {
+                let p = Vec3::Y * (normal.dot(a) / normal.y);
+                if [(a, b), (b, d), (d, a)]
+                    .iter()
+                    .all(|&(u, v)| (v - u).cross(p - u).dot(normal) >= -0.001)
+                {
+                    if map_id == 329 && p.y.abs() < 0.25 {
+                        street = true;
+                    }
+                    if map_id == 209 {
+                        assert!(p.y < 0.25, "pyramid roof above spawn by {} yards", p.y);
+                    }
+                }
+                continue;
+            }
+            // Slice actual collision faces at torso height and find the closest
+            // point of each resulting wall segment, including long triangles.
+            for level in [0.5, 1., 1.5, 2.] {
+                let mut crossings = [(a, b), (b, d), (d, a)]
+                    .into_iter()
+                    .filter(|(u, v)| (u.y < level) != (v.y < level))
+                    .map(|(u, v)| u.lerp(v, (level - u.y) / (v.y - u.y)).xz());
+                if let (Some(a), Some(b)) = (crossings.next(), crossings.next()) {
+                    let ab = b - a;
+                    let k = (-a.dot(ab) / ab.length_squared().max(1e-8)).clamp(0., 1.);
+                    nearest = nearest.min((a + ab * k).length());
+                }
+            }
+        }
+        assert!(
+            nearest.is_finite() && nearest > def.leash,
+            "{model}: {nearest} vs {}",
+            def.leash
+        );
+        assert!(
+            map_id != 329 || street,
+            "missing WMO street directly under spawn"
+        );
+        eprintln!(
+            "{}: nearest WMO wall {:.2} yd / arena {} yd",
+            def.name, nearest, def.leash
+        );
     }
 }

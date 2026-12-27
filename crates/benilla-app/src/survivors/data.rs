@@ -5,6 +5,9 @@
 /// sheath)`, the creature form of `UNIT_VIRTUAL_ITEM_SLOT_DISPLAY` and `_INFO`.
 pub(crate) type Weapon = (u16, u32, u8, u8, u8, u8, u8);
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) struct ClassDef {
     pub id: u8,
     pub name: &'static str,
@@ -1715,8 +1718,8 @@ pub(crate) static MAPS: &[MapDef] = &[
         name: "The Dark Portal",
         zone: "Blasted Lands",
         map: 0,
-        // The basin before the Portal, ringed by cliffs.
-        center: [-11826.0, -3179.0, -28.9],
+        // Clear the Dark Portal WMO steps across the whole 37-yard disk.
+        center: [-11815.0, -3174.0, -28.9],
         leash: 37.0,
         victory: "The Dark Portal stands silent.",
         foes: &[
@@ -1777,9 +1780,9 @@ pub(crate) static MAPS: &[MapDef] = &[
         name: "Zul'Farrak",
         zone: "Tanaris",
         map: 209,
-        // The open sand below the pyramid and the troll tents.
-        center: [1885.0, 1262.0, 9.2],
-        leash: 27.0,
+        // Exposed sand in front of TanarisRuins13, outside the pyramid's footprint.
+        center: [1887.2, 1158.2, 9.0],
+        leash: 24.0,
         victory: "The Sandfury have withdrawn from the pyramid.",
         foes: &[
             foe("Scarab", 7469, 40, 4.7, 0.9),

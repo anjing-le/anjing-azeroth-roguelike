@@ -14,6 +14,8 @@ use crate::survivors::{
     data::{AbilityDef, Effect, Kind},
     enemies::Enemy,
     hero::Hero,
+    math::Combat as CombatStats,
+    styles,
     units::{self, flat, Fx, UnitSpec},
     Rng, Stats,
 };
@@ -66,14 +68,21 @@ impl Build {
         self.next[index] = now + cooldown;
         true
     }
+    fn periodic(&self, combat: &mut CombatStats) {
+        combat.pain_crit |= self.has(Shadow, 1);
+        combat.periodic_crit |= self.has(Affliction, 30);
+        if self.has(Shadow, 20) {
+            combat.periodic_speed += 0.3;
+        }
+        if styles::frostfire(&self.points) {
+            combat.periodic_crit = true;
+            combat.periodic_speed += 0.25;
+        }
+    }
     pub(in crate::survivors) fn stats(&self, s: &mut Stats, now: f32, hp: f32) {
-        s.combat.pain_crit |= self.has(Shadow, 1);
+        self.periodic(&mut s.combat);
         if self.has(Shadow, 20) {
             s.crit += 0.15;
-            s.combat.periodic_speed += 0.3;
-        }
-        if self.has(Affliction, 30) {
-            s.combat.periodic_crit = true;
         }
         if self.rage > now {
             s.might *= 1.30;
@@ -339,41 +348,24 @@ pub(in crate::survivors) fn impact(
         } else {
             (0., 0.)
         };
-        let poison = t.has(Assassin, 10) && !h.secondary;
-        let burning = t.has(Fire, 10) && belongs(Fire, key);
-        if burning && frac > 0. {
-            let power = h.damage * frac * if h.spell == 11366 { 2. } else { 1. };
-            if let Some(pool) = e
-                .dots
-                .iter_mut()
-                .find(|d| d.spell == crate::survivors::styles::IGNITE)
-            {
-                pool.dps = power + pool.dps * pool.left / secs;
-                pool.left = secs;
+        let poison = t.has(Assassin, 10);
+        if frac > 0. && !(poison && h.secondary) {
+            // The first tick uses the same period as subsequent ticks. Proc durations
+            // originate here, outside Params::for_owned, and receive Dusk once.
+            let mut combat = r.bonuses.combat;
+            t.periodic(&mut combat);
+            let (spell, factor) = if t.has(Fire, 10) && belongs(Fire, key) {
+                (styles::IGNITE, if h.spell == 11366 { 2. } else { 1. })
+            } else if poison {
+                (styles::POISON, 1. / 3.)
             } else {
-                if e.dots.len() >= 6 {
-                    e.dots.remove(0);
-                }
-                e.dots.push(enemies::Dot {
-                    spell: crate::survivors::styles::IGNITE,
-                    dps: power,
-                    left: secs,
-                    tick: 1.,
-                });
-            }
-        } else if frac > 0. && (!t.has(Assassin, 10) || poison) {
-            if e.dots.len() >= 6 {
-                e.dots.remove(0);
-            }
-            e.dots.push(enemies::Dot {
-                spell: if poison {
-                    crate::survivors::styles::POISON
-                } else {
-                    h.spell
-                },
-                dps: h.damage * frac / if poison { 3. } else { 1. },
-                left: secs,
-                tick: if poison { 1. / 3. } else { 1. },
+                (h.spell, 1.)
+            };
+            e.add_dot(enemies::Dot {
+                spell,
+                dps: h.damage * frac * factor,
+                left: secs * (1. + combat.duration),
+                tick: combat.period() / if poison { 3. } else { 1. },
             });
         }
         if h.crit && (t.has(Fury, 20) || t.has(Feral, 20)) {
@@ -427,7 +419,7 @@ pub(in crate::survivors) struct SavedAlly {
     slot: usize,
     next: f32,
     landing: Option<f32>,
-    at: [f32; 3],
+    pub(in crate::survivors) at: [f32; 3],
 }
 impl Ally {
     pub(in crate::survivors) fn saved(&self, p: Vec3) -> SavedAlly {
@@ -657,14 +649,14 @@ pub(in crate::survivors) fn pulse(
         let t = &mut r.bonuses.talents;
         let mut fire =
             |spell: u32, target: Entity, base: f32, effect: Effect, splash: f32, delay: f32| {
-                let mut h = Hit::direct(spell, target, base * stats.might, false);
+                let mut h = Hit::direct(spell, target, stats.skill_damage(base), false);
                 h.secondary = true;
                 h.effect = effect;
                 h.splash = splash;
                 h.color = units::COLOR_SPELL;
                 if spell == 1978 {
-                    h.dot = 12. * stats.might;
-                    h.dot_dur = 6.;
+                    h.dot = stats.skill_damage(12.);
+                    h.dot_dur = 6. * (1. + stats.combat.duration);
                 }
                 if delay == 0. {
                     hits.write(h);
@@ -885,7 +877,7 @@ pub(in crate::survivors) fn summon_tick(
     let pos = tf.translation;
     let t = &r.bonuses.talents;
     let stats = r.stats();
-    let power = stats.might * (1. + stats.combat.summon);
+    let power = |base| stats.skill_damage(base) * (1. + stats.combat.summon);
     let active_totems = allies.iter().filter(|(_, a, ..)| a.spec == Tides).count();
     for (e, mut a, mut body, mut movement) in &mut allies {
         let target = enemies
@@ -905,7 +897,7 @@ pub(in crate::survivors) fn summon_tick(
             body.translation = at;
             fx.cast(e, 23056, &[], Some(at));
             if let Some((target, ..)) = target {
-                let mut meteor = Hit::direct(23056, target, 70. * power, false);
+                let mut meteor = Hit::direct(23056, target, power(70.), false);
                 meteor.splash = 7.;
                 meteor.secondary = true;
                 meteor.effect = Effect::Stun(1.5);
@@ -959,8 +951,7 @@ pub(in crate::survivors) fn summon_tick(
         let (interval, scale) = crate::survivors::math::cadence(a.delay, stats.haste);
         a.next = r.elapsed + interval;
         body.rotation = Quat::from_rotation_y(units::yaw_toward(p - body.translation));
-        let damage = (a.damage + stats.combat.flat)
-            * power
+        let damage = power(a.damage)
             * scale
             * if a.spec == Demon && t.has(Demon, 30) {
                 1.6
@@ -994,7 +985,7 @@ pub(in crate::survivors) fn summon_tick(
             Beast => {
                 if t.has(Beast, 20) {
                     h.dot = damage * 0.25;
-                    h.dot_dur = 3.;
+                    h.dot_dur = 3. * (1. + stats.combat.duration);
                 }
                 if t.has(Beast, 30) {
                     h.splash = 4.;
@@ -1017,7 +1008,10 @@ pub(in crate::survivors) fn summon_tick(
 }
 
 /// UNIT_FIELD_DISPLAYID is watched by the ordinary model/animation swap system.
-pub(super) fn shape(r: Res<Run>, mut heroes: Query<&mut crate::net::ObjectStore, With<Hero>>) {
+pub(in crate::survivors) fn shape(
+    r: Res<Run>,
+    mut heroes: Query<&mut crate::net::ObjectStore, With<Hero>>,
+) {
     let t = &r.bonuses.talents;
     let display = if t.has(Feral, 30) || r.primary() == Feral {
         if r.hp >= r.stats().max_hp * 0.5 {

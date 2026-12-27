@@ -8,6 +8,11 @@ use bevy::prelude::*;
 
 #[derive(Clone, Copy)]
 struct Cue(&'static str, &'static str);
+impl Cue {
+    fn resolve(self, chain: &benilla_formats::Chain) -> Option<GlueSound> {
+        chain.contains(self.1).then_some(GlueSound(self.0))
+    }
+}
 const LEVEL: Cue = Cue("LEVELUPSOUND", r"Sound\Spells\LevelUp.wav");
 const OPEN: Cue = Cue("ChestOpen", r"Sound\Doodad\ChestOpen.wav");
 const EPIC: Cue = Cue(
@@ -79,6 +84,25 @@ impl Feedback {
     }
 }
 
+/// World SFX (footsteps and spell impacts) share the same missing-pack policy as cues.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn optional_audio(kits: Option<ResMut<crate::sound::SoundKits>>) {
+    if let Some(mut kits) = kits {
+        kits.use_optional_mpq();
+    }
+}
+
+fn audible(prefs: &SurvivorsSettings, config: &SoundConfig) -> bool {
+    prefs.sound_enabled
+        && prefs.master_vol > 0.
+        && prefs.sfx_vol > 0.
+        && config.enabled
+        && !config.muted
+        && !config.world_hold
+        && config.master > 0.
+        && config.sfx > 0.
+}
+
 pub(super) fn drain(
     mut r: ResMut<Run>,
     a: Res<AccountSave>,
@@ -94,13 +118,7 @@ pub(super) fn drain(
     let (Some(config), Some(assets)) = (cfg, assets) else {
         return;
     };
-    if !prefs.sound_enabled
-        || prefs.master_vol <= 0.
-        || prefs.sfx_vol <= 0.
-        || config.muted
-        || !config.enabled
-        || config.world_hold
-    {
+    if !audible(&prefs, &config) {
         return;
     }
     // Grade drops after the cache has credited this frame's heroic clear.
@@ -108,7 +126,7 @@ pub(super) fn drain(
     let Ok(chain) = assets.chain.lock() else {
         return;
     };
-    for Cue(name, path) in [
+    for cue in [
         batch.boss,
         batch.level.then_some(LEVEL),
         batch.chest.then_some(OPEN),
@@ -120,8 +138,8 @@ pub(super) fn drain(
     .into_iter()
     .flatten()
     {
-        if chain.contains(path) {
-            messages.write(GlueSound(name));
+        if let Some(sound) = cue.resolve(&chain) {
+            messages.write(sound);
         }
     }
 }
@@ -144,14 +162,105 @@ mod tests {
         let p = benilla_formats::wow_data_or_skip!();
         let mut chain = benilla_formats::open_chain(&p).unwrap();
         let cat = benilla_formats::load_sound_kit_catalog(&mut chain).unwrap();
-        for Cue(name, path) in [LEVEL, OPEN, EPIC, ORANGE, TREASURE]
+        let mut sources = std::collections::BTreeMap::new();
+        for cue @ Cue(name, path) in [LEVEL, OPEN, EPIC, ORANGE, TREASURE]
             .into_iter()
             .chain(VOICES.iter().map(|r| r.1))
         {
             let kit = cat.by_name(name).unwrap();
             assert_eq!(kit.files.len(), 1);
             assert_eq!(kit.files[0].0, path);
-            assert!(chain.contains(path));
+            assert_eq!(cue.resolve(&chain).unwrap().0, name);
+            let wav = chain.read(path).unwrap();
+            let decoded =
+                kira::sound::static_sound::StaticSoundData::from_cursor(std::io::Cursor::new(wav))
+                    .unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert!(decoded.num_frames() > 0, "{path}");
+            let archive = chain.find_file_archive(path).unwrap().file_name().unwrap();
+            *sources.entry(archive.to_owned()).or_insert(0) += 1;
+        }
+        assert_eq!(VOICES.len(), 17);
+        let mut featured = Feedback::default();
+        for &(boss, cue) in VOICES {
+            assert!(
+                super::super::gear::loot_table::ZONES
+                    .iter()
+                    .any(|z| z.bosses.iter().any(|b| b.0 == boss)),
+                "{boss}"
+            );
+            featured.arrival(boss);
+            assert_eq!(featured.boss.take().unwrap().0, cue.0);
+        }
+        assert!(Cue("unavailable", r"Sound\Missing\no-such-line.wav")
+            .resolve(&chain)
+            .is_none());
+        eprintln!(
+            "survivors: decoded {} voices + 5 SFX from {sources:?}",
+            VOICES.len()
+        );
+    }
+
+    #[test]
+    fn missing_assets_muting_and_zero_volume_never_queue_or_replay_sounds() {
+        let mut app = App::new();
+        app.init_resource::<Run>()
+            .init_resource::<AccountSave>()
+            .init_resource::<SurvivorsSettings>()
+            .init_resource::<SoundConfig>()
+            .add_message::<GlueSound>()
+            .add_systems(Update, drain);
+        let mut f = Feedback {
+            level: true,
+            chest: true,
+            ..default()
+        };
+        f.arrival("Hakkar");
+        app.world_mut().resource_mut::<Run>().sounds = f;
+        app.update();
+        assert!(app.world().resource::<Run>().sounds.empty());
+        assert!(app.world().resource::<Messages<GlueSound>>().is_empty());
+        let prefs = SurvivorsSettings::default();
+        let cfg = SoundConfig::default();
+        assert!(audible(&prefs, &cfg));
+        for cfg in [
+            SoundConfig {
+                muted: true,
+                ..default()
+            },
+            SoundConfig {
+                world_hold: true,
+                ..default()
+            },
+            SoundConfig {
+                enabled: false,
+                ..default()
+            },
+            SoundConfig {
+                sfx: 0.,
+                ..default()
+            },
+            SoundConfig {
+                master: 0.,
+                ..default()
+            },
+        ] {
+            assert!(!audible(&prefs, &cfg));
+        }
+        for prefs in [
+            SurvivorsSettings {
+                sound_enabled: false,
+                ..default()
+            },
+            SurvivorsSettings {
+                sfx_vol: 0.,
+                ..default()
+            },
+            SurvivorsSettings {
+                master_vol: 0.,
+                ..default()
+            },
+        ] {
+            assert!(!audible(&prefs, &cfg));
         }
     }
 }

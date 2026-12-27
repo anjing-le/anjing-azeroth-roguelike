@@ -99,6 +99,34 @@ impl Vulnerability {
 }
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::survivors::{abilities::Params, data, Owned, Run};
+    #[test]
+    fn every_cast_keeps_cooldown_and_throughput_past_the_haste_floor() {
+        let run = Run::default();
+        for def in data::ABILITIES {
+            for level in [1, data::MAX_ABILITY_LEVEL] {
+                let o = Owned { def, level, cd: 0. };
+                let base = o.base_cooldown() * 0.9;
+                for haste in [0., 0.65, 1., 5., 100.] {
+                    let mut s = run.stats();
+                    s.haste = haste;
+                    s.combat.cooldown_cut = 0.1;
+                    let cast = Params::for_owned(&o, &s, &run.bonuses);
+                    let raw = base / (1. + haste);
+                    assert_eq!(cast.cooldown, raw.max(0.2), "{}", def.key);
+                    for (actual, original) in [(cast.dmg, def.damage), (cast.dot, def.dot)] {
+                        let expected = original * o.damage_mult() * (1. + haste) / base;
+                        assert!(
+                            (actual / cast.cooldown - expected).abs() <= 1e-5 * expected.max(1.),
+                            "{}",
+                            def.key
+                        );
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn simultaneous_damage_ticks_only_build_one_stack_per_second() {
         let mut v = Vulnerability::default();
@@ -113,7 +141,6 @@ mod tests {
         assert!((v.hit(40., 0.12) - 2.2).abs() < 0.0001);
         assert_eq!(v.hit(44., 0.05), 1.05);
     }
-    use super::*;
     #[test]
     fn uncapped_haste_conserves_throughput() {
         assert_eq!(cadence(2., 1.), (1., 1.));

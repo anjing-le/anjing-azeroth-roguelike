@@ -68,12 +68,15 @@ fn all_local_trees_are_complete_and_reachable() {
             for points in [10, 20, 30] {
                 let plan = floor_book(talents, points);
                 assert_eq!(repair(&ts, c.id, 51, &plan), plan);
-                let mut build = RunBonuses::default();
-                compile(&mut build, &ts, c.id, 51, &plan);
-                assert_eq!(build.talents.points[tree.spec as usize], points as u8);
+                let mut r = Run {
+                    class: c,
+                    ..default()
+                };
+                compile(&mut r.bonuses, &ts, c.id, 51, &plan);
+                assert_eq!(r.bonuses.talents.points[tree.spec as usize], points as u8);
                 for key in tree.spells {
                     assert!(c.pool.contains(key));
-                    assert!(weight(&build, key) > 1.);
+                    assert!(weight(&r, key) > 1.);
                 }
             }
         }
@@ -93,6 +96,30 @@ fn all_local_trees_are_complete_and_reachable() {
             .to_ascii_lowercase()
             .replace(".mdx", ".m2");
         assert!(chain.read(&path).unwrap().starts_with(b"MD20"), "{path}");
+    }
+}
+
+#[test]
+fn only_the_primary_decks_five_core_spells_get_bonus_weight_even_in_ties() {
+    for class in data::CLASSES {
+        let branches = crate::survivors::draft::branches(class.id);
+        // Empty, each single lead, all pairwise ties, and the three-way tie.
+        for mask in 0..8 {
+            let mut r = Run { class, ..default() };
+            for (i, branch) in branches.into_iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    r.bonuses.talents.points[branch as usize] = 10;
+                }
+            }
+            let primary = r.primary();
+            if mask != 0 {
+                assert_eq!(r.bonuses.talents.points[primary as usize], 10);
+            }
+            for key in class.pool {
+                let core = mask != 0 && r.pool()[..5].contains(key);
+                assert_eq!(weight(&r, key) > 1., core, "{primary:?} {mask} {key}");
+            }
+        }
     }
 }
 

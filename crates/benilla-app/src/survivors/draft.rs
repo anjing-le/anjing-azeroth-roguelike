@@ -126,8 +126,60 @@ pub(super) fn price(paid: u8) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::data;
+    use super::super::{
+        data, difficulty::Difficulty, gear, i18n::Locale, perks, profile::AccountSave,
+        units::GearCatalog, Phase, Run,
+    };
     use super::*;
+    use bevy::prelude::*;
+
+    #[test]
+    fn live_luck_combines_time_rank_floor_sharp_eye_dwarf_charm_and_chest() {
+        let mut a = AccountSave::default();
+        a.perks.insert("sharp_eye".into(), 5);
+        let mut app = App::new();
+        app.init_resource::<GearCatalog>()
+            .insert_resource(a)
+            .insert_resource(Run {
+                race: 3,
+                ..default()
+            });
+        perks::plugin(&mut app);
+        app.world_mut().run_schedule(OnEnter(Phase::Playing));
+        let mut r = app.world_mut().remove_resource::<Run>().unwrap();
+        assert!((r.luck(false).bonus - 0.35).abs() < 1e-6);
+        let charm = gear::practice_pool(0)
+            .into_iter()
+            .find(|c| c.name(Locale::En) == "Orb of Plenty")
+            .unwrap();
+        assert!(charm.apply(&mut r));
+        r.elapsed = 119.9;
+        assert_eq!(r.luck(false).time, 0.);
+        r.elapsed = 120.;
+        assert_eq!(r.luck(false).time, 0.05);
+        r.elapsed = 600.;
+        r.difficulty = Difficulty::from_key("heroic_5");
+        r.journey.floor = 4;
+        let regular = r.luck(false);
+        assert!((regular.danger - 0.3).abs() < 1e-6);
+        assert_eq!(regular.time, 0.25);
+        assert!((regular.bonus - 0.55).abs() < 1e-6);
+        // Sample halfway between bins, so no float equality decides a boundary.
+        let counts = |luck: Luck| {
+            let mut n = [0; 5];
+            for i in 0..100_000 {
+                n[luck.draw(&mut 0, (i as f32 + 0.5) / 100_000.) as usize] += 1;
+            }
+            n
+        };
+        let [white, green, blue, purple, orange] = counts(regular);
+        assert_eq!(
+            [white, green, blue, purple, orange],
+            [22_800, 31_000, 33_600, 10_080, 2_520]
+        );
+        assert_eq!(counts(r.luck(true))[3..], [3 * purple, 3 * orange]);
+    }
+
     #[test]
     fn five_misses_force_a_purple_or_better_and_chests_triple_high_rolls() {
         let normal = Luck::new(0., 0, 0, 0., false);
@@ -137,6 +189,11 @@ mod tests {
         }
         assert_eq!(normal.draw(&mut misses, 0.99), Rarity::Epic);
         assert_eq!(misses, 0);
+        let mut misses = 4;
+        assert_eq!(normal.draw(&mut misses, 0.11), Rarity::Rare);
+        assert_eq!(misses, 0);
+        assert_eq!(normal.draw(&mut misses, 0.065), Rarity::Rare);
+        assert_eq!(normal.draw(&mut 1, 0.065), Rarity::Epic);
         let chest = Luck {
             chest: true,
             ..normal

@@ -53,6 +53,10 @@ pub(super) fn name(i: usize, l: Locale) -> &'static str {
     let n = RIDES[i].name;
     l.text(n.0, n.1)
 }
+#[cfg(test)]
+pub(super) fn displays() -> impl Iterator<Item = u32> {
+    RIDES.iter().map(|m| m.display)
+}
 impl Mount {
     fn allows(&self, class: u8) -> bool {
         !matches!(self.from,Class(id) if id!=class)
@@ -497,6 +501,82 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mounts_resolve_their_spell_icons_and_expected_creature_skins() {
+        let path = benilla_formats::wow_data_or_skip!();
+        let mut c = benilla_formats::open_chain(&path).unwrap();
+        let spells = benilla_formats::load_spell_catalog(&mut c).unwrap();
+        let creatures = benilla_formats::load_creature_catalog(&mut c).unwrap();
+        let mut displays = HashSet::new();
+        for (m, skin) in RIDES.iter().zip([
+            "MountedDeathKnightBlack_01",
+            "PVPRidingTigerSkinOrange",
+            "RidingSilithidTankSkinArmoredBlack",
+            "RidingTigerSkinLavender",
+            "PvPRidingHorseSkinWhite",
+            "Tier2RidingDireWolfSkinBrown",
+            "PVPWarHorse",
+            "HorseSkinEvilRed",
+        ]) {
+            assert!(displays.insert(m.display));
+            let spell = spells.get(m.spell).unwrap();
+            let icon = spell.icon.as_deref().unwrap();
+            benilla_formats::blp_to_rgba(&c.read(&format!("{icon}.blp")).unwrap()).unwrap();
+            let model = creatures.model(m.display).unwrap();
+            assert_eq!(model.textures[0].as_deref(), Some(skin), "{}", m.name.0);
+        }
+        assert_eq!(displays.len(), 8);
+    }
+
+    #[test]
+    fn final_caches_unlock_the_right_mount_and_ride_changes_the_character_field() {
+        use crate::survivors::abilities::tests::battle;
+        for (zone, slot) in [(10, 0), (6, 1), (11, 2), (8, 3), (0, 4), (2, 5)] {
+            let mut a = AccountSave::default();
+            let mut r = Run::default();
+            r.training = true;
+            reward(&mut r, &mut a, zone);
+            assert!(a.mounts.owned.is_empty());
+            r.training = false;
+            r.journey.floor = 1;
+            reward(&mut r, &mut a, zone);
+            assert!(a.mounts.owned.is_empty());
+            r.journey.floor = 0;
+            reward(&mut r, &mut a, zone);
+            assert_eq!(a.mounts.active(0), Some(slot));
+            let mut app = battle(r);
+            app.insert_resource(a)
+                .insert_resource(State::new(Phase::Playing))
+                .init_resource::<View>()
+                .add_systems(Update, display);
+            let w = app.world_mut();
+            let hero = w.query_filtered::<Entity, With<Hero>>().single(w).unwrap();
+            w.entity_mut(hero).insert(Guid(42));
+            let mut run = w.resource_mut::<Run>();
+            run.ride.tick(1.25, 1.25, true, false, true);
+            assert!((run.ride.multiplier() - 1.45).abs() < 0.001);
+            app.update();
+            assert_eq!(
+                app.world()
+                    .get::<ObjectStore>(hero)
+                    .unwrap()
+                    .0
+                    .unit_mount_display_id(),
+                RIDES[slot].display
+            );
+            app.world_mut().resource_mut::<Run>().ride.interrupt(2.);
+            app.update();
+            assert_eq!(
+                app.world()
+                    .get::<ObjectStore>(hero)
+                    .unwrap()
+                    .0
+                    .unit_mount_display_id(),
+                0
+            );
+        }
+    }
+
     #[test]
     fn class_restrictions_and_dismissal_survive_later_drops() {
         let mut s = Stable::default();

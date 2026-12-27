@@ -68,6 +68,10 @@ pub(crate) struct SoundKits {
     /// Decoded SFX by lowercased path, cloned per play with shared frames (SoundFileDataCache).
     #[cfg(not(target_arch = "wasm32"))]
     cache: HashMap<String, StaticSoundData>,
+    /// Opt-in for MPQ-only games with optional sound archives. The mounted chain
+    /// is fixed for this resource's lifetime. The normal client still reports errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    optional_mpq_misses: Option<std::collections::HashSet<String>>,
     #[cfg(target_arch = "wasm32")]
     cache: deferred::SfxCache,
     /// wasm32: the files the browser is fetching and decoding for this cache, by the same key,
@@ -810,6 +814,8 @@ impl SoundKits {
             catalog,
             #[cfg(not(target_arch = "wasm32"))]
             cache: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            optional_mpq_misses: None,
             #[cfg(target_arch = "wasm32")]
             cache: deferred::SfxCache::default(),
             #[cfg(target_arch = "wasm32")]
@@ -868,8 +874,14 @@ impl SoundKits {
         st.remaining.len() - 1
     }
 
-    /// A decoded kit file, read and decoded whole on a cache miss. `None` is wasm32 only: the
-    /// miss has started a browser-side load and the sound is not here yet (`deferred`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn use_optional_mpq(&mut self) {
+        self.optional_mpq_misses
+            .get_or_insert_with(Default::default);
+    }
+
+    /// `None` means a deferred browser load or an unavailable optional MPQ sample.
+    /// Decoded files always share the positive cache.
     fn sfx(&mut self, assets: &WorldAssets, path: &str) -> Result<Option<StaticSoundData>> {
         let key = path.to_ascii_lowercase();
         if let Some(d) = self.cache.get(&key) {
@@ -881,13 +893,20 @@ impl SoundKits {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            // **Two stores, one rule** — the chain, then an addon's own loose file
-            // ([`benilla_assets::read_chain_or_loose`], decision 1322's resolver): `PlaySoundFile`
-            // is a by-path verb, and the audio an addon ships lives on disk, never in an MPQ.
-            let bytes = assets
-                .read_file_or_loose(path)
-                .with_context(|| format!("reading {path}"))?;
-            let data = mixer::sfx_from_bytes(bytes)?;
+            let data = if let Some(missing) = &mut self.optional_mpq_misses {
+                let Some(data) = optional_sfx(missing, &key, || {
+                    assets.chain.lock_recover().read(path).ok()
+                }) else {
+                    return Ok(None);
+                };
+                data
+            } else {
+                // PlaySoundFile in the normal client also supports loose addon audio (1322).
+                let bytes = assets
+                    .read_file_or_loose(path)
+                    .with_context(|| format!("reading {path}"))?;
+                mixer::sfx_from_bytes(bytes)?
+            };
             self.cache.insert(key, data.clone());
             // Counted on this arm only: `DECODES` is about a decode that costs *this* frame, and
             // the wasm32 arm's whole point is that its decode does not happen on one.
@@ -895,6 +914,24 @@ impl SoundKits {
             Ok(Some(data))
         }
     }
+}
+
+/// Missing footsteps and spell impacts can otherwise trigger thousands of
+/// synchronous reads and log messages in a single encounter.
+#[cfg(not(target_arch = "wasm32"))]
+fn optional_sfx(
+    missing: &mut std::collections::HashSet<String>,
+    key: &str,
+    read: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<StaticSoundData> {
+    if missing.contains(key) {
+        return None;
+    }
+    let data = read().and_then(|bytes| mixer::sfx_from_bytes(bytes).ok());
+    if data.is_none() {
+        missing.insert(key.to_owned());
+    }
+    data
 }
 
 /// First-play decodes so far, each a main-thread read and decode; `FPS_PROBE` reads it per frame
@@ -1108,6 +1145,25 @@ pub(super) fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn survivors_optional_audio_skips_bad_files_once_and_keeps_valid_cues() {
+        let mut kits = SoundKits::new(benilla_formats::SoundKitCatalog::empty_for_tests());
+        assert!(kits.optional_mpq_misses.is_none());
+        kits.use_optional_mpq();
+        let missing = kits.optional_mpq_misses.as_mut().unwrap();
+        assert!(optional_sfx(missing, "absent", || None).is_none());
+        assert!(optional_sfx(missing, "broken", || Some(vec![0; 16])).is_none());
+        for name in ["absent", "broken"] {
+            assert!(optional_sfx(missing, name, || panic!("retried {name}")).is_none());
+        }
+        let root = benilla_formats::wow_data_or_skip!();
+        let chain = benilla_formats::open_chain(&root).unwrap();
+        let path = r"Sound\Spells\LevelUp.wav";
+        assert!(optional_sfx(missing, path, || chain.read(path).ok()).is_some());
+        assert_eq!(missing.len(), 2);
+    }
 
     /// Pinned as the 13 dwords at `.data` `0x87ce60`.
     #[test]

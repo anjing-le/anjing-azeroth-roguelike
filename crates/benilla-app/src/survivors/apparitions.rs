@@ -60,6 +60,21 @@ pub(super) fn travel(
         .into_iter()
         .map(|(e, p)| (e, p, origin.translation, now + 1.5));
     for (target, power, pos, expires) in new.chain(std::mem::take(&mut run.returning)) {
+        // Keep travel and damage when a partial client has no Shadowform kit.
+        // Rendering a second opaque copy of the hero would obscure the player.
+        let flight = Flight {
+            target,
+            power,
+            expires,
+        };
+        let Some(nodes) = spells
+            .as_ref()
+            .zip(visuals.as_ref())
+            .and_then(|(sp, v)| shadowform(&sp.catalog, &v.0, secs))
+        else {
+            commands.spawn((RunEntity, flight, Transform::from_translation(pos)));
+            continue;
+        };
         let serial = run.guid();
         let mut clone = store.clone();
         // Preserve the player's equipment and appearance, never their mount or buffs.
@@ -75,7 +90,7 @@ pub(super) fn travel(
         let facing = enemies.get(target).map_or(origin.rotation, |(_, tf, _)| {
             Quat::from_rotation_y(units::yaw_toward(tf.translation - pos))
         });
-        let mut ghost = commands.spawn((
+        commands.spawn((
             RunEntity,
             Guid(serial),
             NetEntity {
@@ -89,17 +104,9 @@ pub(super) fn travel(
             Transform::from_translation(pos).with_rotation(facing),
             Visibility::default(),
             crate::entities::Arrival(secs - APPEAR_FADE_SECS - 0.05),
-            Flight {
-                target,
-                power,
-                expires,
-            },
+            flight,
+            nodes,
         ));
-        if let (Some(sp), Some(v)) = (&spells, &visuals) {
-            if let Some(nodes) = shadowform(&sp.catalog, &v.0, secs) {
-                ghost.insert(nodes);
-            }
-        }
     }
     for (id, mut f, mut body) in &mut flights {
         let destination = enemies
@@ -138,6 +145,35 @@ pub(super) fn travel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_visuals_hide_the_clone_but_preserve_its_single_hit() {
+        use crate::survivors::{
+            abilities::{
+                apply_hits,
+                tests::{battle, enemy},
+            },
+            enemies::Rank,
+        };
+        let mut app = battle(Run::default());
+        let id = enemy(&mut app, Vec3::X, Rank::Normal);
+        app.world_mut()
+            .resource_mut::<Run>()
+            .projections
+            .push((id, 19.));
+        app.add_systems(Update, (travel, apply_hits).chain());
+        app.update();
+        let w = app.world_mut();
+        let mut q = w.query_filtered::<Entity, With<Flight>>();
+        let ghost = q.single(w).unwrap();
+        assert!(w.get::<NetEntity>(ghost).is_none());
+        app.update();
+        app.update();
+        let w = app.world();
+        assert_eq!(q.iter(w).count(), 0);
+        assert_eq!(w.get::<Enemy>(id).unwrap().hp, 9981.);
+        assert_eq!(w.resource::<Run>().by_spell[&SHADE].hits, 1);
+    }
+
     #[test]
     fn local_shadowform_starts_with_native_tint_and_alpha() {
         let p = benilla_formats::wow_data_or_skip!();

@@ -17,10 +17,18 @@ use std::collections::HashMap;
 pub(super) use trees::Spec;
 use trees::{Branch, TREES};
 
+#[cfg(test)]
+pub(super) use effects::shape;
 pub(super) use effects::{
     after_cast, impact, modify_cast, modify_damage_taken, on_wound, pulse, summon_tick, Ally,
     Build, SavedAlly,
 };
+#[cfg(test)]
+pub(super) fn test_branch(b: &mut RunBonuses, spec: Spec) {
+    b.talents.points[spec as usize] = 30;
+    b.talents.lead = 30;
+    effects::passives(b);
+}
 const LIMIT: u32 = 51;
 const COST: u32 = 100;
 type Ranks = HashMap<String, u8>;
@@ -45,9 +53,10 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(OnEnter(Phase::GameOver), settle);
 }
 
-pub(super) fn allocation(ts: &TalentCatalog, book: &Ranks) -> [u8; 27] {
+pub(super) fn allocation(ts: &TalentCatalog, class: u8, book: &Ranks) -> [u8; 27] {
     let mut points = [0; 27];
-    for tree in TREES {
+    for tab in ts.tabs_for_class(1, class) {
+        let Some(tree) = branch(tab.id) else { continue };
         points[tree.spec as usize] = ts
             .talents_in_tab(tree.tab)
             .iter()
@@ -217,14 +226,13 @@ fn equip(mut run: ResMut<Run>, a: Res<AccountSave>, talents: Option<Res<Talents>
     forks::equip(&mut run.bonuses, class, h.choices[h.active_loadout]);
 }
 
-pub(super) fn weight(b: &RunBonuses, key: &str) -> f32 {
-    let t = &b.talents;
-    if t.lead > 0
-        && TREES
-            .iter()
-            .any(|tree| t.points[tree.spec as usize] == t.lead && tree.spells.contains(&key))
-    {
-        1.6 + f32::from(t.lead.min(30)) * 0.03
+/// The five core cards follow the same primary (including ties) as the starter.
+/// Spell schools are separate: a core card can belong to another school.
+pub(super) fn weight(run: &Run, key: &str) -> f32 {
+    let spec = run.primary();
+    let points = run.bonuses.talents.points[spec as usize];
+    if points > 0 && super::draft::pool(spec)[..5].contains(&key) {
+        1.6 + f32::from(points.min(30)) * 0.03
     } else {
         1.
     }

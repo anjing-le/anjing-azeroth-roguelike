@@ -515,6 +515,18 @@ fn button<A: Component>(
     size: f32,
 ) {
     let s = s.into();
+    ui.spawn((button_frame(node, active), a))
+        .with_children(|c| {
+            c.spawn((
+                hud::centered_bundle(t.font_for(&s), s, size, if active { GOLD } else { PALE }),
+                FocusPolicy::Pass,
+            ));
+        });
+}
+
+/// Shared lobby button, including hover and pressed border feedback. The
+/// recommendation button adds the scroll icon beside its label.
+pub(super) fn button_frame(node: Node, active: bool) -> impl Bundle {
     let edge = if active { GOLD } else { EDGE };
     let (top, base) = if active {
         (
@@ -527,9 +539,8 @@ fn button<A: Component>(
             Color::srgb(0.073, 0.047, 0.026),
         )
     };
-    ui.spawn((
+    (
         Button,
-        a,
         Hot(edge),
         center(Node {
             border: UiRect::all(px(1)),
@@ -539,13 +550,7 @@ fn button<A: Component>(
         BackgroundColor(base),
         tint(top, Color::srgba(0.03, 0.01, 0., 0.15)),
         BorderColor::all(edge),
-    ))
-    .with_children(|c| {
-        c.spawn((
-            hud::centered_bundle(t.font_for(&s), s, size, if active { GOLD } else { PALE }),
-            FocusPolicy::Pass,
-        ));
-    });
+    )
 }
 fn highlights(mut q: Query<(&Interaction, &Hot, &mut BorderColor), Changed<Interaction>>) {
     for (state, base, mut edge) in &mut q {

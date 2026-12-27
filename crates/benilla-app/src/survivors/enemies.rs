@@ -97,7 +97,7 @@ pub(super) struct Gem {
 
 /// The `GameObjectDisplayInfo` row and scale a pickup wears: a wisp per experience tier, the
 /// bigger tiers rarer, and a turkey leg for health.
-fn look_for(kind: GemKind) -> (u32, f32) {
+pub(super) fn look_for(kind: GemKind) -> (u32, f32) {
     match kind {
         // `TurkeyLeg.mdx`.
         GemKind::Gold(_) => (2614, 0.68),
@@ -134,6 +134,31 @@ pub(super) static ORB: EnemyDef = EnemyDef {
     big: false,
 };
 impl Enemy {
+    /// Keep independent timers per spell. A global FIFO lets a multishot or a
+    /// fast cast evict every stack before its first tick, including other DoTs.
+    pub fn add_dot(&mut self, dot: Dot) {
+        // Ignite is one rolling pool. For ordinary DoTs retain independent
+        // crit rolls on the first six stacks, pooling only the overflow.
+        let limit = if dot.spell == super::styles::IGNITE {
+            1
+        } else {
+            6
+        };
+        let Some(pool) = self
+            .dots
+            .iter_mut()
+            .filter(|d| d.spell == dot.spell)
+            .nth(limit - 1)
+        else {
+            self.dots.push(dot);
+            return;
+        };
+        let left = pool.left.max(dot.left);
+        pool.dps = (pool.dps * pool.left + dot.dps * dot.left) / left;
+        pool.left = left;
+        pool.tick = pool.tick.min(dot.tick);
+    }
+
     pub fn orb(&self) -> bool {
         std::ptr::eq(self.def, &ORB)
     }
@@ -252,9 +277,13 @@ pub(super) fn ground(world: &Ground, mut p: Vec3, fallback: f32) -> Vec3 {
 
 /// Heroes, enemies and loot share one walkable disk. Separation at its rim
 /// must not push a boss (and the keys to the next region) out of reach.
-fn confine(arena: &data::MapDef, mut p: Vec3) -> Vec3 {
+fn confine(arena: &data::MapDef, p: Vec3) -> Vec3 {
+    inside(arena, p, 0.)
+}
+
+pub(super) fn inside(arena: &data::MapDef, mut p: Vec3, margin: f32) -> Vec3 {
     let center = hero::arena(arena);
-    let offset = flat(p - center).clamp_length_max(arena.leash);
+    let offset = flat(p - center).clamp_length_max((arena.leash - margin).max(0.));
     p.x = center.x + offset.x;
     p.z = center.z + offset.z;
     p
@@ -624,20 +653,21 @@ pub(super) fn move_enemies(
                 fx.number(hero_e, taken, false, COLOR_HURT);
             }
             if run.thorns_t > 0.0 {
-                hits.write(Hit::direct(
-                    run.thorns_spell,
-                    ent,
-                    run.thorns * run.stats().might,
-                    false,
-                ));
+                // Kind::Thorns stores the fully scaled cast damage, like an area tick.
+                hits.write(Hit::direct(run.thorns_spell, ent, run.thorns, false));
             }
         }
     }
     if std::mem::take(&mut run.bonuses.defense.repel) {
         fx.impact(hero_e, 642);
-        for (_, mut tf, mut en, _) in &mut enemies {
+        for (ent, mut tf, mut en, _) in &mut enemies {
             let off = flat(tf.translation - hpos);
-            if en.dead || off.length_squared() > 9. * 9. {
+            if en.dead
+                || off.length_squared() > 9. * 9.
+                || bosses
+                    .get(ent)
+                    .is_ok_and(|(b, dash)| dash || b.casting.is_some())
+            {
                 continue;
             }
             let step = if en.boss { 1.5 } else { 6. };
@@ -899,6 +929,77 @@ mod tests {
         // healthstone prompts back to back.
         assert!(cost(80) > 100. * 24. * data::XP_RATE * 1.4 * 3.);
     }
+    #[test]
+    fn melee_contact_consumes_the_scaled_thorns_damage_exactly_once() {
+        use crate::survivors::{
+            abilities::{
+                apply_hits, cast_abilities,
+                tests::{battle, enemy},
+            },
+            Owned,
+        };
+        for key in ["retaliation", "thorns", "holy_shield"] {
+            let def = data::ability(key);
+            let mut r = Run {
+                class: data::CLASSES
+                    .iter()
+                    .find(|c| c.pool.contains(&key))
+                    .unwrap(),
+                abilities: vec![Owned {
+                    def,
+                    level: 1,
+                    cd: 0.,
+                }],
+                ..default()
+            };
+            r.bonuses.might = 0.5;
+            let expected = def.damage * 1.5;
+            let center = hero::arena(&data::MAPS[r.arena_index()]);
+            let mut app = battle(r);
+            let id = enemy(&mut app, center + Vec3::X, Rank::Normal);
+            let w = app.world_mut();
+            w.query_filtered::<&mut Transform, With<Hero>>()
+                .single_mut(w)
+                .unwrap()
+                .translation = center;
+            w.get_mut::<Enemy>(id).unwrap().attack_cd = 0.;
+            app.add_systems(Update, (cast_abilities, move_enemies, apply_hits).chain());
+            app.update();
+            let r = app.world().resource::<Run>();
+            assert_eq!(r.thorns, expected, "{key} cast");
+            assert_eq!(
+                r.by_spell[&def.spell].total,
+                f64::from(expected),
+                "{key} hit"
+            );
+            assert_eq!(app.world().get::<Enemy>(id).unwrap().hp, 10_000. - expected);
+        }
+    }
+
+    #[test]
+    fn floor_five_starts_a_nine_elite_wave_even_without_slaughter() {
+        use crate::survivors::abilities::tests::battle;
+        for floor in 1..=5 {
+            let mut r = Run::default();
+            r.journey.floor = floor;
+            r.journey.sent = true;
+            let mut app = battle(r);
+            app.insert_resource(Spawner {
+                elites: -9.,
+                timer: 1.,
+                ..default()
+            })
+            .add_systems(Update, spawn_enemies);
+            app.update();
+            app.update();
+            let w = app.world_mut();
+            let mut wave = w.query::<&Enemy>();
+            assert_eq!(wave.iter(w).count(), if floor < 5 { 0 } else { 9 });
+            assert!(wave.iter(w).all(|e| e.elite));
+            assert_eq!(w.resource::<Run>().journey.packs, u32::from(floor >= 5));
+        }
+    }
+
     #[test]
     fn endless_refills_and_elites_climb_with_floor() {
         let mut r = Run {

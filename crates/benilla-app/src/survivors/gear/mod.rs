@@ -248,7 +248,7 @@ pub(super) fn after_cast(
     if power.is_none() {
         return;
     }
-    let mult = run.stats().might;
+    let stats = run.stats();
     let mut pulse = |spell: u32, radius: f32, damage: f32, effect: Effect| {
         let foes: Vec<_> = targets
             .clone()
@@ -263,7 +263,7 @@ pub(super) fn after_cast(
                 secondary: true,
                 effect,
                 color: super::units::COLOR_SPELL,
-                ..Hit::direct(spell, e, damage * mult, false)
+                ..Hit::direct(spell, e, stats.skill_damage(damage), false)
             });
         }
     };
@@ -306,7 +306,7 @@ pub(super) fn impact(run: &mut Run, h: &mut Hit, en: &mut Enemy, _dist: f32) {
     let gear = &run.bonuses.gear;
     let mut heal = 0.;
     match gear.mutations.get(&h.spell) {
-        Some(Brand) => burn(h, 4.),
+        Some(Brand) => burn(h, 4. * (1. + run.bonuses.combat.duration)),
         Some(Ice) => en.root_t = en.root_t.max(if en.boss { 0.45 } else { 1.5 }),
         Some(Hex) => {
             if !en.boss {

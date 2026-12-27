@@ -17,6 +17,7 @@ pub(in crate::survivors) enum Meter {
     Strip(usize),
     Hp(usize),
     Slaughter,
+    Campaign,
 }
 #[derive(Component)]
 pub(in crate::survivors) enum Label {
@@ -99,6 +100,7 @@ pub(in crate::survivors) fn spawn(root: &mut ChildSpawnerCommands, f: &Handle<Fo
         });
     }
     root.spawn((
+        Meter::Campaign,
         frame(
             Node {
                 position_type: PositionType::Absolute,
@@ -184,6 +186,17 @@ pub(in crate::survivors) fn refresh(
     let progress = (r.journey.slaughter / SLAUGHTER).clamp(0., 1.);
     for (m, mut n, bg) in &mut meters {
         match *m {
+            Meter::Campaign => {
+                // Practice has no boss timer, economy or slaughter wave.
+                let mode = if r.training {
+                    Display::None
+                } else {
+                    Display::Flex
+                };
+                if n.display != mode {
+                    n.display = mode;
+                }
+            }
             Meter::Strip(i) => {
                 let mode = if live.len() > i {
                     Display::Flex

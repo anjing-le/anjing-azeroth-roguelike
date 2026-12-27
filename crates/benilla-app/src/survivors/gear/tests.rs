@@ -1,5 +1,10 @@
 use super::*;
-use crate::survivors::{hero, units, Owned};
+use crate::survivors::{
+    abilities::tests::{battle, enemy},
+    difficulty::Difficulty,
+    enemies::{Dot, Rank},
+    hero, talents, zones, Owned,
+};
 use benilla_formats::{equip_blits, equip_region_candidates, BlitSource, Chain, ItemDisplay};
 use loot_table::{Entry, ZONES};
 
@@ -112,6 +117,79 @@ fn art_matches_every_wearable_slot_for_both_sexes_and_all_eight_races() {
 }
 
 #[test]
+fn every_artifact_including_the_hakkari_offhand_resolves_in_the_client() {
+    let data = benilla_formats::wow_data_or_skip!();
+    let mut chain = benilla_formats::open_chain(&data).unwrap();
+    let items = benilla_formats::load_item_display_catalog(&mut chain).unwrap();
+    let enchant = benilla_formats::load_enchant_catalog(&mut chain).unwrap();
+    let visuals = benilla_formats::load_item_visual_catalog(&mut chain).unwrap();
+    let mut displays = HashSet::new();
+    let mut glows = HashSet::new();
+    for (class, def) in data::CLASSES.iter().enumerate() {
+        for p in weapons::pieces(class) {
+            let mut a = AccountSave {
+                active_class: class,
+                ..default()
+            };
+            a.hero_mut().collected_gear.insert(p.key());
+            p.equip(a.hero_mut(), false);
+            let off = offhand(a.hero(), class);
+            if def.id == 4 && p.tier == sets::TIERS + 1 {
+                assert_eq!(p.visual(1).display, 32580);
+                assert_eq!(off.unwrap().display, 32581);
+            } else {
+                assert!(off.is_none());
+            }
+            for v in std::iter::once(p.visual(1)).chain(off) {
+                assert!(displays.insert(v.display));
+                let row = items.get(v.display).unwrap();
+                let dir = if v.inventory_type == 14 {
+                    "Shield"
+                } else {
+                    "Weapon"
+                };
+                let path = format!(r"Item\ObjectComponents\{dir}\");
+                let model = format!("{path}{}", row.model[0].as_ref().unwrap());
+                assert!(
+                    !benilla_formats::load_m2_mesh(&mut chain, &model)
+                        .unwrap()
+                        .is_empty(),
+                    "{p:?}: {model}"
+                );
+                for blp in [
+                    format!("{path}{}.blp", row.model_texture[0].as_ref().unwrap()),
+                    format!("{}.blp", row.icon.as_ref().unwrap()),
+                ] {
+                    let (w, h, _) =
+                        benilla_formats::blp_to_rgba(&chain.read(&blp).unwrap()).unwrap();
+                    assert!(w > 0 && h > 0, "{p:?}: {blp}");
+                }
+            }
+            for d in Difficulty::all().take(6) {
+                zones::clear(&mut a, p.source().0, d);
+                let ids = enchants(&a);
+                assert_eq!(ids != [0; 3], d.rank() >= 3);
+                for id in ids.into_iter().filter(|id| *id > 0) {
+                    glows.insert(id);
+                }
+            }
+        }
+    }
+    assert_eq!(displays.len(), 28);
+    assert_eq!(glows, HashSet::from([803, 1900, 2504]));
+    for id in glows {
+        let effects = visuals.effects(enchant.visual(id).unwrap()).unwrap();
+        let path = effects
+            .iter()
+            .flatten()
+            .next()
+            .unwrap()
+            .replace(".mdx", ".m2");
+        assert!(chain.read(&path).is_ok(), "enchant {id}: {path}");
+    }
+}
+
+#[test]
 fn prd_converges_and_pity_is_keyed_by_boss_item_and_character() {
     use loot_table::{chance, coefficient, stationary_rate};
     assert!((coefficient(0.2) - 0.05570404295).abs() < 1e-8);
@@ -210,6 +288,58 @@ fn every_slot_can_be_found_and_a_failed_drop_is_not_a_collection() {
 }
 
 #[test]
+fn promotions_follow_only_the_piece_origin_and_never_regress() {
+    for class in 0..data::CLASSES.len() {
+        let mut a = AccountSave {
+            active_class: class,
+            ..default()
+        };
+        let all = (0..sets::TIERS)
+            .flat_map(|tier| (0..10).map(move |slot| Piece { class, tier, slot }))
+            .chain(weapons::pieces(class))
+            .collect::<Vec<_>>();
+        a.hero_mut()
+            .collected_gear
+            .extend(all.iter().copied().map(Piece::key));
+        for z in 0..ZONES.len() {
+            for d in Difficulty::all().take(6) {
+                zones::clear(&mut a, z, d);
+                for &piece in &all {
+                    let expected = match piece.source().0.cmp(&z) {
+                        std::cmp::Ordering::Less => 5,
+                        std::cmp::Ordering::Equal => d.rank(),
+                        std::cmp::Ordering::Greater => 0,
+                    };
+                    assert_eq!(piece.rank(&a), expected, "{piece:?} zone={z}");
+                    assert_eq!(
+                        piece.tint(&a),
+                        sets::color([0, 1, 2, 3, 3, 6][expected as usize])
+                    );
+                }
+            }
+            zones::clear(&mut a, z, Difficulty::default());
+        }
+        assert_eq!(a.hero().collected_gear.len(), 73);
+        assert!(all.iter().all(|p| p.rank(&a) == 5));
+        for artifact in weapons::pieces(class).filter_map(Piece::weapon) {
+            let effect = |rank| {
+                let mut b = RunBonuses::default();
+                artifact.apply(&mut b, rank);
+                serde_json::to_value(b).unwrap()
+            };
+            assert_ne!(
+                effect(0),
+                serde_json::to_value(RunBonuses::default()).unwrap()
+            );
+            assert_eq!(effect(0), effect(1));
+            assert_ne!(effect(1), effect(2));
+            assert_eq!(effect(2), effect(4));
+            assert_ne!(effect(4), effect(5));
+        }
+    }
+}
+
+#[test]
 fn independent_transmog_and_equipment_survive_import() {
     let mut a = AccountSave::default();
     let h = a.hero_mut();
@@ -263,36 +393,14 @@ fn dummy() -> Enemy {
     }
 }
 
-fn get_app() -> App {
-    use crate::creature_anim::{CastEvent, PlaySeq, SpellGoTargets, SwingMessage};
-    let mut app = App::new();
-    app.init_resource::<crate::survivors::settings::SurvivorsSettings>()
-        .init_resource::<PlaySeq>()
-        .init_resource::<PendingHits>()
-        .init_resource::<Time>()
-        .insert_resource(Rng(31415))
-        .add_message::<CastEvent>()
-        .add_message::<SpellGoTargets>()
-        .add_message::<SwingMessage>()
-        .add_message::<crate::combat_text::CombatTextSpawn>()
-        .add_message::<units::SideNumber>()
-        .add_message::<Hit>()
+fn cast(r: Run) -> (Run, Vec<Hit>, usize) {
+    let mut app = battle(r);
+    app.insert_resource(Rng(31415))
         .add_systems(Update, abilities::cast_abilities);
-    app.world_mut()
-        .resource_mut::<Time>()
-        .advance_by(std::time::Duration::from_millis(30));
-    app.world_mut()
-        .spawn((hero::Hero { vy: 0., air: 0. }, Transform::default()));
     for i in 0..6 {
         app.world_mut()
             .spawn((dummy(), Transform::from_xyz(0.5 * i as f32, 0., 1.)));
     }
-    app
-}
-
-fn cast(r: Run) -> (Run, Vec<Hit>, usize) {
-    let mut app = get_app();
-    app.insert_resource(r);
     app.update();
     let w = app.world_mut();
     let mut hits = w
@@ -304,42 +412,426 @@ fn cast(r: Run) -> (Run, Vec<Hit>, usize) {
     (w.remove_resource::<Run>().unwrap(), hits, areas)
 }
 
+fn wearing(class: usize, families: &[usize], rank: u8) -> Run {
+    let mut a = AccountSave {
+        active_class: class,
+        ..default()
+    };
+    for (slots, &tier) in solver::ARMOR.chunks(4).zip(families) {
+        for &slot in slots {
+            let p = Piece { class, tier, slot };
+            a.hero_mut().collected_gear.insert(p.key());
+            p.equip(a.hero_mut(), false);
+        }
+    }
+    for zone in &ZONES {
+        a.max_heroic_by_zone.insert(zone.key.into(), rank);
+    }
+    let mut r = Run {
+        class: &data::CLASSES[class],
+        ..default()
+    };
+    sets::apply(&mut r.bonuses, &a);
+    r
+}
+
+fn close(got: f32, want: f32) {
+    assert!(
+        (got - want).abs() <= 1e-5 * want.abs().max(1.),
+        "got {got}, expected {want}"
+    );
+}
+
 #[test]
-fn eight_armor_slots_stack_two_pairs_of_bonuses_and_promote_by_origin() {
+fn all_four_plus_four_pairs_scale_both_bonuses_from_common_to_legendary() {
     for tier in 0..7 {
-        let mut a = AccountSave::default();
-        let second = (tier + 1) % 7;
-        for (i, slot) in solver::ARMOR.into_iter().chain([2, 9]).enumerate() {
-            let part = Piece {
-                class: 0,
-                tier: if i < 4 { tier } else { second },
-                slot,
-            };
-            a.hero_mut().collected_gear.insert(part.key());
-            part.equip(a.hero_mut(), false);
-            assert_eq!(part.rank(&a), 0);
+        for other in 0..7 {
+            if tier == other {
+                continue;
+            }
+            for rank in 0..=5 {
+                let r = wearing(0, &[tier, other], rank);
+                let b = &r.bonuses;
+                let m = b.combat;
+                let scale = rank as f32 / 5.;
+                // Warrior plate, three heavy slots and five other slots.
+                let value = 0.01 * (1. + rank as f32 * 0.6);
+                close(b.armor, 8. * 0.35);
+                match tier {
+                    0 => {
+                        close(m.cooldown_cut, 0.10);
+                        close(m.repeat, 0.12 + 0.13 * scale);
+                    }
+                    1 => {
+                        close(b.speed, 0.15);
+                        assert!(m.focus);
+                        assert_eq!(m.extra_targets, if rank >= 4 { 2 } else { 1 });
+                    }
+                    2 => {
+                        close(b.area, 0.2);
+                        close(m.vulnerability, 0.05 + 0.07 * scale);
+                    }
+                    3 => {
+                        close(b.crit, 0.1);
+                        close(m.crit_bonus, 0.35 + 0.45 * scale);
+                    }
+                    4 => {
+                        close(b.max_hp, 0.25 + 9.5 * value);
+                        for rate in [m.reduction, m.reflect, m.vital_power] {
+                            close(rate, 0.15 + 0.15 * scale);
+                        }
+                    }
+                    5 => {
+                        close(m.periodic_speed, 0.2);
+                        close(m.duration, 0.2);
+                        close(m.periodic_damage, 0.3 + 0.4 * scale);
+                        assert!(m.leech > 0.);
+                    }
+                    _ => {
+                        close(b.might, 0.15 + 6.5 * value);
+                        close(m.elite_damage, 0.25 + 0.35 * scale);
+                    }
+                }
+            }
         }
-        let n = sets::counts(0, a.hero());
-        assert_eq!((n[tier], n[second]), (4, 4));
-        let mut b = RunBonuses::default();
-        sets::apply(&mut b, &a);
-        for zone in ZONES.iter() {
-            a.max_heroic_by_zone.insert(zone.key.into(), 5);
-        }
-        let mut top = RunBonuses::default();
-        sets::apply(&mut top, &a);
-        let m = &b.combat;
-        let high = &top.combat;
-        assert!(top.might > b.might);
-        assert!(match tier {
-            0 => m.cooldown_cut >= 0.1 && high.repeat > m.repeat,
-            1 => m.focus && high.extra_targets > m.extra_targets,
-            2 => b.area >= 0.2 && high.vulnerability > m.vulnerability,
-            3 => b.crit >= 0.1 && high.crit_bonus > m.crit_bonus,
-            4 => b.max_hp >= 0.25 && high.vital_power > m.vital_power,
-            5 => m.periodic_speed >= 0.2 && high.periodic_damage > m.periodic_damage,
-            _ => b.might >= 0.15 && high.elite_damage > m.elite_damage,
+    }
+}
+
+#[test]
+fn journey_repeats_a_blackwing_overcrit_without_resetting_the_timer() {
+    for (rank, expected, crit_bonus) in [(0, 1, 0.35), (5, 2, 0.8)] {
+        let mut r = wearing(2, &[0, 3], rank);
+        r.bonuses.crit += 1.1;
+        let def = data::ability("arcane_shot");
+        let damage = def.damage * r.stats().might * (2. + 0.25 + crit_bonus);
+        r.abilities.push(Owned {
+            def,
+            level: 1,
+            cd: 0.,
         });
+        let mut app = battle(r);
+        enemy(&mut app, Vec3::X, Rank::Boss);
+        // The repeat roll is 17.2%, between the normal and heroic V thresholds.
+        app.insert_resource(Rng(10)).add_systems(
+            Update,
+            (abilities::cast_abilities, abilities::apply_hits).chain(),
+        );
+        app.update();
+        let r = app.world().resource::<Run>();
+        close(r.abilities[0].cd, def.cooldown * 0.9);
+        app.world_mut().resource_mut::<Run>().elapsed = 0.125;
+        app.update();
+        let r = app.world().resource::<Run>();
+        let hits = &r.by_spell[&def.spell];
+        assert_eq!((hits.hits, hits.crits), (expected, expected));
+        close(hits.total as f32, damage * expected as f32);
+        close(r.abilities[0].cd, def.cooldown * 0.9 - 0.05);
+        assert!(r.bonuses.echoes.is_empty());
+    }
+}
+
+#[test]
+fn wilds_spare_shots_hit_only_a_lone_boss_for_forty_five_percent() {
+    for rank in [0, 5] {
+        for (target, adds) in [
+            (Rank::Boss, false),
+            (Rank::Normal, false),
+            (Rank::Boss, true),
+        ] {
+            let mut r = wearing(2, &[1], rank);
+            r.bonuses.crit = -0.05;
+            let def = data::ability("multi_shot");
+            let primary = def.damage * r.stats().might;
+            r.abilities.push(Owned {
+                def,
+                level: 1,
+                cd: 0.,
+            });
+            let mut app = battle(r);
+            let boss = enemy(&mut app, Vec3::X, target);
+            if adds {
+                enemy(&mut app, Vec3::Z, Rank::Normal);
+            }
+            app.add_systems(
+                Update,
+                (abilities::cast_abilities, abilities::apply_hits).chain(),
+            );
+            app.update();
+            let queued = &app.world().resource::<PendingHits>().0;
+            let extra = if target == Rank::Boss && !adds {
+                if rank == 0 {
+                    3
+                } else {
+                    4
+                }
+            } else {
+                0
+            };
+            assert_eq!(queued.len(), extra);
+            for (_, hit) in queued {
+                assert!(hit.secondary && hit.target == boss);
+                close(hit.damage, primary * 0.45);
+            }
+            app.world_mut().resource_mut::<Run>().elapsed = 0.5;
+            app.update();
+            let hits = &app.world().resource::<Run>().by_spell[&def.spell];
+            assert_eq!(hits.hits, 1 + u32::from(adds) + extra as u32);
+            close(
+                hits.total as f32,
+                primary * (1. + f32::from(adds) + extra as f32 * 0.45),
+            );
+        }
+    }
+}
+
+#[test]
+fn wilds_high_haste_dots_do_not_evict_each_other_before_the_first_tick() {
+    let mut r = wearing(4, &[1], 5);
+    talents::test_branch(&mut r.bonuses, talents::Spec::Shadow);
+    r.bonuses.haste = 50.;
+    r.bonuses.crit = 1.;
+    for key in ["shadow_word_pain", "devouring_plague"] {
+        let o = Owned {
+            def: data::ability(key),
+            level: 8,
+            cd: 0.,
+        };
+        let p = Params::for_owned(&o, &r.stats(), &r.bonuses);
+        assert_eq!(p.cooldown, 0.2);
+        if key == "shadow_word_pain" {
+            assert_eq!(p.count, 8);
+        }
+        r.abilities.push(o);
+    }
+    let mut app = battle(r);
+    let target = enemy(&mut app, Vec3::X, Rank::Boss);
+    app.world_mut().get_mut::<Enemy>(target).unwrap().hp = 1_000_000.;
+    app.add_systems(
+        Update,
+        (abilities::cast_abilities, abilities::apply_hits).chain(),
+    );
+    for frame in 0..25 {
+        app.world_mut().resource_mut::<Run>().elapsed = 0.05 * frame as f32;
+        app.update();
+    }
+    let r = app.world().resource::<Run>();
+    for o in &r.abilities {
+        assert!(r.by_spell[&o.def.spell].total > 0., "{}", o.def.key);
+    }
+    let pain = &r.by_spell[&data::ability("shadow_word_pain").spell];
+    assert_eq!(pain.crits, pain.hits);
+    assert!(pain.crits > 0);
+}
+
+#[test]
+fn molten_direct_and_periodic_damage_share_one_stack_per_second() {
+    let r = wearing(0, &[2], 5);
+    let mut app = battle(r);
+    let target = enemy(&mut app, Vec3::X, Rank::Boss);
+    app.add_systems(Update, abilities::apply_hits);
+    for second in (0..12).chain([15]) {
+        let w = app.world_mut();
+        let before = w.resource::<Run>().damage_done;
+        w.resource_mut::<Run>().elapsed = second as f32;
+        w.get_mut::<Enemy>(target).unwrap().add_dot(Dot {
+            spell: 172,
+            dps: 100.,
+            tick: 0.05,
+            left: 0.05,
+        });
+        w.write_message(Hit::direct(133, target, 100., false));
+        app.update();
+        let stacks = if second == 15 {
+            1
+        } else {
+            (second + 1).min(10)
+        };
+        assert_eq!(
+            app.world()
+                .get::<Enemy>(target)
+                .unwrap()
+                .vulnerability
+                .stacks,
+            stacks
+        );
+        close(
+            (app.world().resource::<Run>().damage_done - before) as f32,
+            200. * (1. + stacks as f32 * 0.12),
+        );
+    }
+}
+
+#[test]
+fn warlord_converts_health_and_armor_and_recycles_only_excess_reduction() {
+    let mut r = wearing(0, &[4], 5);
+    r.bonuses.armor = 15.;
+    r.bonuses.combat.reduction += 0.5;
+    let initial = r.stats();
+    let flat = (initial.max_hp + initial.armor) * 0.30;
+    close(initial.combat.flat, flat);
+    let source = Entity::PLACEHOLDER;
+    close(hero::hurt_hero(&mut r, source, 100.), 20.);
+    assert_eq!(r.retaliations.len(), 1);
+    close(r.retaliations[0].1, 30. + 15.);
+    for key in ["cleave", "corruption"] {
+        let def = data::ability(key);
+        let o = Owned {
+            def,
+            level: 1,
+            cd: 0.,
+        };
+        let p = Params::for_owned(&o, &r.stats(), &r.bonuses);
+        close(
+            p.dmg + p.dot,
+            (def.damage + def.dot + flat + 15.) * initial.might,
+        );
+    }
+    r.elapsed += 4.;
+    close(r.stats().combat.flat, flat);
+}
+
+#[test]
+fn triggered_hunter_sting_and_necklace_wave_inherit_armor_sets_once() {
+    let mut r = wearing(2, &[4, 5], 5);
+    talents::test_branch(&mut r.bonuses, talents::Spec::Survival);
+    let def = data::ability("immolation_trap");
+    r.abilities.push(Owned {
+        def,
+        level: 1,
+        cd: 0.,
+    });
+    r.bonuses.gear.mutations.insert(def.spell, Wave);
+    let s = r.stats();
+    let flat = 0.30 * (s.max_hp + s.armor);
+    let mut app = battle(r);
+    enemy(&mut app, Vec3::X, Rank::Boss);
+    app.add_systems(Update, (talents::pulse, abilities::cast_abilities).chain());
+    app.update();
+    let hits = app
+        .world_mut()
+        .resource_mut::<Messages<Hit>>()
+        .drain()
+        .collect::<Vec<_>>();
+    let sting = hits.iter().find(|h| h.spell == 1978).unwrap();
+    close(sting.damage, (18. + flat) * s.might);
+    close(sting.dot, (12. + flat) * s.might);
+    close(sting.dot_dur, 7.2);
+    let wave = hits
+        .iter()
+        .find(|h| h.spell == def.spell && h.secondary)
+        .unwrap();
+    close(wave.damage, (50. + flat) * s.might);
+}
+
+#[test]
+fn dusk_and_naxx_boost_periodic_damage_and_leech_only_effective_hits() {
+    for rank in [Rank::Normal, Rank::Elite, Rank::Boss] {
+        let mut r = wearing(0, &[5, 6], 5);
+        r.hp = 15.;
+        r.bonuses.crit = 1.;
+        let o = Owned {
+            def: data::ability("corruption"),
+            level: 1,
+            cd: 0.,
+        };
+        let p = Params::for_owned(&o, &r.stats(), &r.bonuses);
+        close(p.duration, 12.);
+        close(r.stats().combat.period(), 1. / 1.2);
+        let mut app = battle(r);
+        let target = enemy(&mut app, Vec3::X, rank);
+        app.add_systems(Update, abilities::apply_hits);
+        app.world_mut()
+            .get_mut::<Enemy>(target)
+            .unwrap()
+            .add_dot(Dot {
+                spell: o.def.spell,
+                dps: 100.,
+                tick: 0.05,
+                left: 1.,
+            });
+        app.update();
+        let r = app.world().resource::<Run>();
+        let power = 170. * if rank == Rank::Normal { 1. } else { 1.6 };
+        close(r.damage_done as f32, power);
+        close(r.hp, 15. + power * 0.012);
+        assert_eq!(r.by_spell[&o.def.spell].crits, 0);
+    }
+}
+
+#[test]
+fn dusk_also_scales_first_tick_and_duration_of_talent_and_necklace_dots() {
+    use talents::Spec::{Arms, Assassin, Fire, Frost};
+    for (class, branch, key, seconds, frequency) in [
+        (0, Arms, "mortal_strike", 4., 1.),
+        (3, Assassin, "sinister_strike", 3., 3.),
+        (6, Fire, "fireball", 3., 1.),
+    ] {
+        let mut r = wearing(class, &[5], 5);
+        talents::test_branch(&mut r.bonuses, branch);
+        if branch == Fire {
+            r.bonuses.talents.points[Frost as usize] = 20;
+        }
+        let spell = data::ability(key).spell;
+        let mut en = dummy();
+        let mut h = Hit::direct(spell, Entity::PLACEHOLDER, 10., true);
+        talents::impact(&mut r, &mut h, &mut en, 2., &mut Rng(9));
+        assert_eq!(en.dots.len(), 1);
+        close(en.dots[0].left, seconds * 1.2);
+        close(en.dots[0].tick, r.stats().combat.period() / frequency);
+        if branch == Fire {
+            assert!(r.stats().combat.periodic_crit);
+            close(en.dots[0].tick, 1. / 1.45);
+            r.bonuses.gear.mutations.insert(spell, Brand);
+            impact(&mut r, &mut h, &mut en, 2.);
+            close(h.dot_dur, 4.8);
+        }
+    }
+}
+
+#[test]
+fn pain_crit_stays_fixed_and_other_dots_require_an_unlock_in_combat() {
+    for (shadow, rank, pain, plague) in [
+        (false, 0, 100., 100.),
+        (true, 4, 135., 100.),
+        (true, 5, 135., 150.),
+    ] {
+        let mut a = AccountSave {
+            active_class: 4,
+            ..default()
+        };
+        let weapon = weapons::pieces(4).nth(2).unwrap();
+        a.hero_mut().collected_gear.insert(weapon.key());
+        weapon.equip(a.hero_mut(), false);
+        a.max_heroic_by_zone
+            .insert(ZONES[weapon.source().0].key.into(), rank);
+        let mut r = Run {
+            class: &data::CLASSES[4],
+            ..default()
+        };
+        if shadow {
+            talents::test_branch(&mut r.bonuses, talents::Spec::Shadow);
+        }
+        sets::apply(&mut r.bonuses, &a);
+        r.bonuses.crit += 1.5;
+        r.bonuses.combat.crit_bonus += 0.8;
+        let scale = 1. + r.stats().combat.periodic_damage;
+        let mut app = battle(r);
+        let e = enemy(&mut app, Vec3::X, Rank::Boss);
+        app.add_systems(Update, abilities::apply_hits);
+        for spell in [589, 2944] {
+            app.world_mut().get_mut::<Enemy>(e).unwrap().add_dot(Dot {
+                spell,
+                dps: 100.,
+                left: 1.,
+                tick: 0.05,
+            });
+        }
+        app.update();
+        let r = app.world().resource::<Run>();
+        close(r.by_spell[&589].total as f32, pain * scale);
+        close(r.by_spell[&2944].total as f32, plague * scale);
+        assert_eq!(r.by_spell[&589].crits, u32::from(shadow));
+        assert_eq!(r.by_spell[&2944].crits, u32::from(rank == 5));
     }
 }
 
@@ -405,6 +897,38 @@ fn each_of_102_necklaces_transforms_its_own_spell() {
     }
     assert_eq!(seen.len(), 102);
     assert_eq!(a.codex_discovered.len(), 102);
+}
+
+#[test]
+fn necklaces_never_roll_unlearned_spells_and_fall_back_to_general_relics() {
+    for class in data::CLASSES {
+        for spec in crate::survivors::draft::branches(class.id) {
+            let mut r = Run { class, ..default() };
+            let mut a = AccountSave::default();
+            let mut rng = Rng(117);
+            let mut learned = HashSet::new();
+            for key in &crate::survivors::draft::pool(spec)[..6] {
+                let def = data::ability(key);
+                r.abilities.push(Owned {
+                    def,
+                    level: 1,
+                    cd: 0.,
+                });
+                learned.insert(def.spell);
+            }
+            for _ in 0..6 {
+                let relic = draw(&mut r, &mut a, &mut rng, true).unwrap();
+                assert!(learned.remove(&relic.skill().unwrap().spell));
+            }
+            for _ in 0..39 {
+                assert!(draw(&mut r, &mut a, &mut rng, true)
+                    .unwrap()
+                    .skill()
+                    .is_none());
+            }
+            assert!(draw(&mut r, &mut a, &mut rng, true).is_none());
+        }
+    }
 }
 
 #[test]
