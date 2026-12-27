@@ -70,6 +70,17 @@ pub(crate) struct AuraNodes {
 }
 
 impl AuraNodes {
+    /// Start a short-lived model in a kit's steady state, without changing the
+    /// one-second transition used when an existing character gains an aura.
+    pub(crate) fn settled(spell: u32, kit: &benilla_formats::VisualKit, now: f32) -> Self {
+        let mut n = Self::new(1.);
+        let nodes: Vec<_> = kit.char_procs().filter_map(node_for).collect();
+        install(&mut n, spell, &nodes, now - AURA_ALPHA_FADE_SECS);
+        n.current = n.to;
+        n.from = n.to;
+        n
+    }
+
     fn new(base: f32) -> Self {
         Self {
             base,

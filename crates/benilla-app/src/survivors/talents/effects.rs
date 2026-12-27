@@ -68,6 +68,13 @@ impl Build {
     }
     pub(in crate::survivors) fn stats(&self, s: &mut Stats, now: f32, hp: f32) {
         s.combat.pain_crit |= self.has(Shadow, 1);
+        if self.has(Shadow, 20) {
+            s.crit += 0.15;
+            s.combat.periodic_speed += 0.3;
+        }
+        if self.has(Affliction, 30) {
+            s.combat.periodic_crit = true;
+        }
         if self.rage > now {
             s.might *= 1.30;
         }
@@ -332,15 +339,41 @@ pub(in crate::survivors) fn impact(
         } else {
             (0., 0.)
         };
-        if frac > 0. {
+        let poison = t.has(Assassin, 10) && !h.secondary;
+        let burning = t.has(Fire, 10) && belongs(Fire, key);
+        if burning && frac > 0. {
+            let power = h.damage * frac * if h.spell == 11366 { 2. } else { 1. };
+            if let Some(pool) = e
+                .dots
+                .iter_mut()
+                .find(|d| d.spell == crate::survivors::styles::IGNITE)
+            {
+                pool.dps = power + pool.dps * pool.left / secs;
+                pool.left = secs;
+            } else {
+                if e.dots.len() >= 6 {
+                    e.dots.remove(0);
+                }
+                e.dots.push(enemies::Dot {
+                    spell: crate::survivors::styles::IGNITE,
+                    dps: power,
+                    left: secs,
+                    tick: 1.,
+                });
+            }
+        } else if frac > 0. && (!t.has(Assassin, 10) || poison) {
             if e.dots.len() >= 6 {
                 e.dots.remove(0);
             }
             e.dots.push(enemies::Dot {
-                spell: h.spell,
-                dps: h.damage * frac,
+                spell: if poison {
+                    crate::survivors::styles::POISON
+                } else {
+                    h.spell
+                },
+                dps: h.damage * frac / if poison { 3. } else { 1. },
                 left: secs,
-                tick: 1.,
+                tick: if poison { 1. / 3. } else { 1. },
             });
         }
         if h.crit && (t.has(Fury, 20) || t.has(Feral, 20)) {
@@ -386,6 +419,7 @@ pub(in crate::survivors) struct Ally {
     next: f32,
     damage: f32,
     delay: f32,
+    landing: Option<f32>,
 }
 
 /// Follower models are real local CreatureDisplayInfo records. Use the scripted unit path,
@@ -404,8 +438,8 @@ pub(super) fn allies(t: &Build) -> Vec<(Spec, u32, u32, f32, f32)> {
             if t.has(Beast, 20) { 0.7 } else { 1.4 },
         ));
     }
-    if t.has(Shadow, 20) {
-        group.push((Shadow, 146, 8092, 26., 1.6));
+    if t.has(Beast, 20) {
+        group.push((Beast, 320, 78, 22., 0.86));
     }
     if t.has(Tides, 10) {
         group.push((Tides, 1070, 133, 19., 1.7));
@@ -417,10 +451,10 @@ pub(super) fn allies(t: &Build) -> Vec<(Spec, u32, u32, f32, f32)> {
         group.push((Demon, 1130, 6789, 15., 1.5));
     }
     if t.has(Demon, 20) {
-        group.extend([(Demon, 4449, 133, 10., 1.4), (Demon, 5047, 78, 14., 1.4)]);
+        group.extend([(Demon, 169, 78, 35., 1.4), (Demon, 5047, 78, 14., 1.4)]);
     }
     if t.has(Demon, 30) {
-        group.push((Demon, 130, 686, 24., 1.6));
+        group.push((Demon, 68, 686, 48., 1.6));
     }
     if t.has(Balance, 30) {
         group.extend([(Balance, 864, 5176, 15., 1.5); 3]);
@@ -449,25 +483,27 @@ pub(in crate::survivors) fn pulse(
         for (slot, (spec, display, spell, damage, delay)) in
             allies(&r.bonuses.talents).into_iter().enumerate()
         {
+            let heavy = matches!(display, 68 | 169);
             let who = units::spawn_unit(
                 &mut cmds,
                 &UnitSpec {
                     serial: r.guid(),
                     display,
-                    scale: 0.75,
+                    scale: if heavy { 1.15 } else { 0.75 },
                     level: 60,
                     faction: units::FACTION_FRIENDLY,
                     bytes0: 0,
                     weapons: &[],
                     sheath: 0,
                 },
-                pos,
+                if heavy { pos + Vec3::Y * 14. } else { pos },
                 0.,
             );
             cmds.entity(who).insert(Ally {
                 spec,
                 slot,
                 spell,
+                landing: heavy.then_some(now + 0.8),
                 next: now + 0.3,
                 damage,
                 delay,
@@ -638,6 +674,10 @@ pub(in crate::survivors) fn pulse(
         }
         if near <= 10. && t.due(Retribution, 30, now, 5.) {
             fx.cast(me, 2812, &[], None);
+            for (i, f) in foes.iter().take(3).enumerate() {
+                fx.cast(me, 24275, &[f.0], None);
+                fire(24275, f.0, 38., Effect::None, 2., 0.12 * (i + 1) as f32);
+            }
             for f in foes.iter().take_while(|f| f.3 <= 10.) {
                 fire(2812, f.0, 54., Effect::Drain(0.08), 0., 0.);
             }
@@ -674,9 +714,18 @@ pub(in crate::survivors) fn pulse(
         }
         let spree = near < 12. && t.due(Combat, 30, now, 8.);
         if spree {
+            let line = flat(strongest.1 - pos).normalize_or(Vec3::X);
+            fx.cast(me, 13877, &[strongest.0], None);
+            for f in &foes {
+                let off = flat(f.1 - pos);
+                let along = off.dot(line);
+                if (0.0..=20.).contains(&along) && (off - line * along).length() < 2.2 {
+                    fire(13877, f.0, 55., Effect::None, 0., along / 36.);
+                }
+            }
             for (i, f) in foes.iter().take_while(|f| f.3 <= 12.).take(5).enumerate() {
                 fx.impact(f.0, 1752);
-                fire(1752, f.0, 85., Effect::None, 0., i as f32 * 0.12);
+                fire(1752, f.0, 85., Effect::None, 0., i as f32 * 0.07);
             }
         }
         if t.due(Discipline, 30, now, 5.) {
@@ -771,6 +820,7 @@ pub(in crate::survivors) fn summon_tick(
     hero: Query<&Transform, (With<Hero>, Without<Ally>)>,
     enemies: Query<(Entity, &Transform, &Enemy), Without<Ally>>,
     mut allies: Query<(Entity, &mut Ally, &mut Transform, &mut MovementState)>,
+    mut pending: ResMut<PendingHits>,
     mut fx: Fx,
     mut hits: MessageWriter<Hit>,
 ) {
@@ -780,7 +830,9 @@ pub(in crate::survivors) fn summon_tick(
     let Ok(tf) = hero.single() else { return };
     let pos = tf.translation;
     let t = &r.bonuses.talents;
-    let power = r.stats().might;
+    let stats = r.stats();
+    let power = stats.might;
+    let active_totems = allies.iter().filter(|(_, a, ..)| a.spec == Tides).count();
     for (e, mut a, mut body, mut movement) in &mut allies {
         let target = enemies
             .iter()
@@ -788,19 +840,51 @@ pub(in crate::survivors) fn summon_tick(
             .map(|(id, p, _)| (id, p.translation, hero::reach(p.translation, pos)))
             .filter(|f| f.2 <= 24.)
             .min_by(|a, b| a.2.total_cmp(&b.2));
+        if let Some(land) = a.landing {
+            let at = target.map_or(pos, |f| f.1);
+            if land > r.elapsed {
+                let frac = (land - r.elapsed) / 0.8;
+                body.translation = at + Vec3::Y * 14. * frac * frac;
+                continue;
+            }
+            a.landing = None;
+            body.translation = at;
+            fx.cast(e, 23056, &[], Some(at));
+            if let Some((target, ..)) = target {
+                let mut meteor = Hit::direct(23056, target, 70. * power, false);
+                meteor.splash = 7.;
+                meteor.secondary = true;
+                meteor.effect = Effect::Stun(1.5);
+                hits.write(meteor);
+            }
+        }
         let melee = a.spell == 78 || a.spec == Balance;
         let angle = 2.4 * a.slot as f32;
         let anchor = pos + Vec3::new(angle.cos(), 0., angle.sin()) * 3.1;
-        let goal = if melee {
+        let goal = if a.spec == Tides {
+            if hero::reach(body.translation, pos) > 12. || body.translation == pos {
+                anchor
+            } else {
+                body.translation
+            }
+        } else if melee {
             target.map_or(anchor, |f| f.1)
         } else {
             anchor
         };
         let d = flat(goal - body.translation);
         let follow_gap = if melee && target.is_some() { 1.4 } else { 0.35 };
-        let speed = if d.length() > follow_gap { 12. } else { 0. };
-        if d.length() > 38. {
-            body.translation = anchor;
+        let speed = if d.length() > follow_gap {
+            if a.spec == Beast && d.length() > 4. {
+                33.
+            } else {
+                12.
+            }
+        } else {
+            0.
+        };
+        if d.length() > 38. || a.spec == Tides {
+            body.translation = if a.spec == Tides { goal } else { anchor };
         } else {
             body.translation += d.normalize_or_zero() * (time.delta_secs() * speed).min(d.length());
         }
@@ -818,10 +902,12 @@ pub(in crate::survivors) fn summon_tick(
         if a.next > r.elapsed || (melee && hero::reach(p, body.translation) > 3.2) {
             continue;
         }
-        a.next = r.elapsed + a.delay;
+        let (interval, scale) = crate::survivors::math::cadence(a.delay, stats.haste);
+        a.next = r.elapsed + interval;
         body.rotation = Quat::from_rotation_y(units::yaw_toward(p - body.translation));
-        let damage = a.damage
+        let damage = (a.damage + stats.combat.flat)
             * power
+            * scale
             * if a.spec == Demon && t.has(Demon, 30) {
                 1.6
             } else {
@@ -835,6 +921,21 @@ pub(in crate::survivors) fn summon_tick(
                 h.splash = 4.;
                 h.mark = 116;
                 h.mark_dur = 1.;
+                // The first bolt freezes. The second lands during the freeze and shatters it.
+                let mut shatter = h.clone();
+                shatter.effect = Effect::None;
+                shatter.mark = 0;
+                shatter.damage *= 1.15;
+                pending.0.push((r.elapsed + 0.18, shatter));
+                fx.cast(e, 116, &[victim], None);
+            }
+            Tides if active_totems >= 2 => {
+                h.splash = 5.;
+                let mut blast = Hit::direct(1535, victim, damage * 0.7, false);
+                blast.splash = 5.;
+                blast.secondary = true;
+                pending.0.push((r.elapsed + 0.15, blast));
+                fx.cast(e, 1535, &[], Some(p));
             }
             Beast => {
                 if t.has(Beast, 20) {
@@ -846,6 +947,10 @@ pub(in crate::survivors) fn summon_tick(
                 }
             }
             Demon if a.spell == 6789 => h.effect = Effect::Drain(0.12),
+            Demon if t.has(Demon, 20) => {
+                h.splash = 4.;
+                h.effect = Effect::Drain(0.03);
+            }
             _ => {}
         }
         if melee {
@@ -860,7 +965,7 @@ pub(in crate::survivors) fn summon_tick(
 /// UNIT_FIELD_DISPLAYID is watched by the ordinary model/animation swap system.
 pub(super) fn shape(r: Res<Run>, mut heroes: Query<&mut crate::net::ObjectStore, With<Hero>>) {
     let t = &r.bonuses.talents;
-    let display = if t.has(Feral, 30) {
+    let display = if t.has(Feral, 30) || r.primary() == Feral {
         if r.hp >= r.stats().max_hp * 0.5 {
             892
         } else {

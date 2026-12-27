@@ -50,14 +50,14 @@ pub(super) const TREES: &[Branch; 27] = &[
         Milestone { name: ("Arcane Power", "奥术强化"), effect: ("Every 16s gain 50% damage and 15% haste for 6s.", "每16秒强化6秒，伤害提高50%，急速提高15%。") },
     ]},
     Branch { spec: Spec::Fire, tab: 41, zh: "火焰", spells: &["fireball","flamestrike","fire_blast","blast_wave","pyroblast"], milestones: [
-        Milestone { name: ("Ignite", "点燃"), effect: ("Fire hits burn for 15% per second for 3s, or 35% on crits.", "火焰命中引燃3秒，暴击时每秒造成35%额外伤害，普通命中15%。") },
+        Milestone { name: ("Ignite", "点燃"), effect: ("Fire hits pool their burn over 3s. Pyroblast doubles it. Fire Blast spreads it.", "火焰伤害积累 3 秒点燃池，炎爆术点燃翻倍，火焰冲击扩散。") },
         Milestone { name: ("Hot Streak", "法术连击"), effect: ("Two consecutive crits or five fire casts launch a free Pyroblast at the strongest foe.", "连续两次暴击或累计5次火焰施法，免费向强敌发射炎爆术。") },
         Milestone { name: ("Fire Impact", "火焰冲撞"), effect: ("Every 8s stun nearby foes for 2s and leave a 4s Flamestrike.", "每8秒在目标脚下引爆，眩晕2秒并留下4秒烈焰风暴。") },
     ]},
     Branch { spec: Spec::Frost, tab: 61, zh: "冰霜", spells: &["frostbolt","frost_nova","blizzard","cone_of_cold","ice_barrier"], milestones: [
         Milestone { name: ("Frostbite", "霜寒刺骨"), effect: ("Frost hits have a 25% chance to freeze for 2s. Deal 60% more to frozen targets.", "冰霜命中有25%几率冻结2秒。对已冻结目标伤害提高60%。") },
         Milestone { name: ("Splitting Ice", "分裂寒冰"), effect: ("Frostbolt hits two more targets. Frost area grows by 25%.", "寒冰箭多击中2个目标，冰霜技能范围提高25%。") },
-        Milestone { name: ("Water Elemental", "召唤水元素"), effect: ("A water elemental follows you, launching splashing bolts that root foes.", "水元素跟随并发射冰箭，溅射并定身敌人。") },
+        Milestone { name: ("Water Elemental", "召唤水元素"), effect: ("A water elemental freezes and shatters targets with twin bolts.", "水元素连发双箭，第一箭冻结敌人，第二箭碎冰溅射。") },
     ]},
     Branch { spec: Spec::Arms, tab: 161, zh: "武器", spells: &["mortal_strike","heroic_strike","sweeping_strikes"], milestones: [
         Milestone { name: ("Deep Wounds", "重伤"), effect: ("Critical hits bleed for 20% per second for 4s.", "暴击附加4秒流血，每秒造成暴击伤害的20%。") },
@@ -87,11 +87,11 @@ pub(super) const TREES: &[Branch; 27] = &[
     Branch { spec: Spec::Retribution, tab: 381, zh: "惩戒", spells: &["hammer_of_wrath","judgement","retribution_aura"], milestones: [
         Milestone { name: ("Seal of Command", "命令圣印"), effect: ("Direct hits have a 30% chance to deal 70% additional holy damage.", "直接攻击有30%几率造成额外70%神圣伤害。") },
         Milestone { name: ("Art of War", "战争艺术"), effect: ("Critical hits cut the longest cooldown by 2s, once per second.", "暴击立即使最长冷却缩短2秒，间隔1秒。") },
-        Milestone { name: ("Divine Storm", "神圣风暴"), effect: ("Every 5s sweep the area with light, healing for 8% of damage.", "每5秒圣光席卷四周，吸取所造成伤害的8%。") },
+        Milestone { name: ("Divine Storm", "神圣风暴"), effect: ("Every 5s throw three hammers and sweep the area, draining 8%.", "每 5 秒掷出三柄飞锤并释放圣光风暴，吸取风暴伤害的 8%。") },
     ]},
     Branch { spec: Spec::Beast, tab: 361, zh: "兽王", spells: &["arcane_shot","multi_shot","raptor_strike"], milestones: [
         Milestone { name: ("Tame Beast", "驯服野兽"), effect: ("A wolf follows you and bites nearby foes.", "狼伙伴跟随并持续撕咬附近的敌人。") },
-        Milestone { name: ("Frenzy", "狂乱"), effect: ("Your wolf attacks twice as fast and inflicts bleeding.", "狼伙伴攻击间隔减半，攻击附加流血。") },
+        Milestone { name: ("Frenzy", "狂乱"), effect: ("A tiger joins your wolf. Both pounce and bleed enemies.", "猛虎加入狼群。双兽扑咬并造成流血。") },
         Milestone { name: ("Bestial Wrath", "狂野怒火"), effect: ("Your wolf cleaves. Both of you enrage for 6s every 15s.", "狼的攻击溅射。每15秒人与狼一起狂暴6秒。") },
     ]},
     Branch { spec: Spec::Marksman, tab: 363, zh: "射击", spells: &["aimed_shot","volley","wyvern_sting"], milestones: [
@@ -105,14 +105,14 @@ pub(super) const TREES: &[Branch; 27] = &[
         Milestone { name: ("Wyvern Sting", "翼龙钉刺"), effect: ("Every 6s put three foes to sleep for 3s and poison them for 6s.", "每6秒使3个敌人昏睡3秒并中毒6秒。") },
     ]},
     Branch { spec: Spec::Assassin, tab: 182, zh: "刺杀", spells: &["eviscerate","rupture","garrote"], milestones: [
-        Milestone { name: ("Deadly Poison", "致命毒药"), effect: ("Direct attacks poison enemies for 3s.", "每次直接攻击附加持续3秒的毒药。") },
+        Milestone { name: ("Deadly Poison", "致命毒药"), effect: ("Stack fast poison. Eviscerate detonates it into a 4s pool.", "每秒跳 3 次的剧毒可叠加。剔骨引爆剧毒，留下 4 秒毒池。") },
         Milestone { name: ("Mutilate", "毁伤"), effect: ("Deal 60% more damage to targets with periodic damage.", "命中带有持续伤害的目标时额外造成60%伤害。") },
         Milestone { name: ("Venom Bloom", "剧毒绽放"), effect: ("Every 4s poisoned foes erupt, hitting others within 3 yards.", "每4秒引爆附近中毒的敌人，波及其周围3码。") },
     ]},
     Branch { spec: Spec::Combat, tab: 181, zh: "战斗", spells: &["blade_flurry","sinister_strike","backstab","kick"], milestones: [
         Milestone { name: ("Blade Flurry", "剑刃乱舞"), effect: ("Melee hits cleave foes within 3 yards.", "近战击中时溅射周围3码的敌人。") },
         Milestone { name: ("Adrenaline Rush", "冲动"), effect: ("Every 14s gain 35% haste for 6s.", "每14秒急速提高35%，持续6秒。") },
-        Milestone { name: ("Killing Spree", "杀戮盛筵"), effect: ("Every 8s cut down up to five foes and evade for 1s.", "每8秒连斩附近最多5个敌人，同时闪避1秒。") },
+        Milestone { name: ("Killing Spree", "杀戮盛筵"), effect: ("Every 8s cut up to five foes, send a blade wave and evade for 1s.", "每 8 秒连斩至多 5 个敌人，挥出剑气波并闪避 1 秒。") },
     ]},
     Branch { spec: Spec::Subtlety, tab: 183, zh: "敏锐", spells: &["gouge","kidney_shot","ambush","hemorrhage"], milestones: [
         Milestone { name: ("Cheat Death", "欺诈死亡"), effect: ("Once per run survive a fatal hit at 20% health with 3s immunity.", "致命伤害改为保留20%生命并免疫3秒，每局一次。") },
@@ -131,7 +131,7 @@ pub(super) const TREES: &[Branch; 27] = &[
     ]},
     Branch { spec: Spec::Shadow, tab: 203, zh: "暗影", spells: &["shadow_word_pain","mind_blast","mind_flay","devouring_plague"], milestones: [
         Milestone { name: ("Shadow Weaving", "暗影之波"), effect: ("Shadow attacks expose foes for 5s, increasing damage taken by 20%.", "暗影攻击使敌人易伤5秒，承受伤害提高20%。") },
-        Milestone { name: ("Shadowy Apparition", "暗影幻灵"), effect: ("A ghost follows you, striking foes with Mind Blast.", "幻灵跟随你并向敌人施放心灵震爆。") },
+        Milestone { name: ("Shadowy Apparition", "暗影幻灵"), effect: ("Pain crits launch homing apparitions. +15% crit and +30% tick speed.", "痛的暴击召唤高速幻灵。暴击率提高 15%，持续伤害跳速提高 30%。") },
         Milestone { name: ("Shadowform", "暗影形态"), effect: ("Shadow spells gain 50% power. Drain 4% of all direct damage.", "暗影技能强度提高50%，所有直接伤害吸血4%。") },
     ]},
     Branch { spec: Spec::Elemental, tab: 261, zh: "元素", spells: &["lightning_bolt","chain_lightning","flame_shock","fire_nova_totem"], milestones: [
@@ -147,17 +147,17 @@ pub(super) const TREES: &[Branch; 27] = &[
     Branch { spec: Spec::Tides, tab: 262, zh: "恢复", spells: &["searing_totem","magma_totem","chain_heal"], milestones: [
         Milestone { name: ("Call of Elements", "元素召唤"), effect: ("Summon a fire elemental. Totems last 35% longer.", "召唤火元素协助战斗，图腾持续时间提高35%。") },
         Milestone { name: ("Reincarnation", "复生"), effect: ("Once per run return at 50% health with 3s immunity.", "每局首次致命伤害时恢复50%生命并免疫3秒。") },
-        Milestone { name: ("Totemic Wrath", "图腾之怒"), effect: ("Totems attack twice as fast. Summon an earth elemental.", "图腾攻击频率翻倍，额外召唤一个地元素。") },
+        Milestone { name: ("Totemic Wrath", "图腾之怒"), effect: ("Double totem speed. Earth and fire sentries chain area bursts.", "图腾射速翻倍。地火守卫驻留在阵地并触发连环爆炸。") },
     ]},
     Branch { spec: Spec::Affliction, tab: 302, zh: "痛苦", spells: &["corruption","curse_of_agony","death_coil","drain_life"], milestones: [
         Milestone { name: ("Nightfall", "夜幕"), effect: ("Every third Affliction cast fires an empowered Shadow Bolt.", "每3次痛苦法术免费施放一发强化暗影箭。") },
         Milestone { name: ("Contagion", "传染"), effect: ("Affliction spells spread to foes within 3 yards.", "痛苦法术向附近3码的敌人传播。") },
-        Milestone { name: ("Seed of Corruption", "腐蚀之种"), effect: ("Enemies that die with periodic damage explode within 5 yards.", "带有持续伤害的敌人死亡时爆炸，波及周围5码。") },
+        Milestone { name: ("Seed of Corruption", "腐蚀之种"), effect: ("Periodic damage can crit. Infected foes explode on death and spread corruption within 8 yards.", "持续伤害可暴击，感染的敌人死亡时爆炸，向 8 码内传播腐蚀。") },
     ]},
     Branch { spec: Spec::Demon, tab: 303, zh: "恶魔", spells: &["shadow_bolt","hellfire","fear"], milestones: [
-        Milestone { name: ("Soul Link", "灵魂吞噬者"), effect: ("Summon a voidwalker to absorb 20% of incoming damage and drain life.", "召唤虚空行者，分担20%伤害并吸取生命。") },
-        Milestone { name: ("Legion Gate", "军团之门"), effect: ("Open the gate and summon an imp and a felguard.", "开启军团之门，额外召唤小鬼与恶魔卫士。") },
-        Milestone { name: ("Nathrezim Pact", "纳斯雷兹姆契约"), effect: ("A dreadlord joins you. Demons deal 60% more damage.", "恐惧魔王参战，所有恶魔伤害提高60%。") },
+        Milestone { name: ("Soul Link", "灵魂链接"), effect: ("Summon a voidwalker to absorb 20% of incoming damage and drain life.", "召唤虚空行者，分担20%伤害并吸取生命。") },
+        Milestone { name: ("Legion Gate", "军团之门"), effect: ("Summon a felguard and drop a heavy infernal from the sky.", "召唤恶魔卫士。地狱火从天而降，砸晕附近敌人。") },
+        Milestone { name: ("Nathrezim Pact", "纳斯雷兹姆契约"), effect: ("A doomguard descends. Demons deal 60% more damage.", "末日守卫从天而降，所有恶魔伤害提高 60%。") },
     ]},
     Branch { spec: Spec::Destruction, tab: 301, zh: "毁灭", spells: &["immolate","rain_of_fire","searing_pain","shadowburn","conflagrate"], milestones: [
         Milestone { name: ("Shadow Cleave", "暗影顺劈"), effect: ("Shadow Bolt and direct Destruction hits cleave within 4 yards.", "暗影箭与毁灭系直接攻击溅射周围4码。") },
@@ -166,7 +166,7 @@ pub(super) const TREES: &[Branch; 27] = &[
     ]},
     Branch { spec: Spec::Balance, tab: 283, zh: "平衡", spells: &["wrath","moonfire","starfire","hurricane"], milestones: [
         Milestone { name: ("Omen of Clarity", "清晰预兆"), effect: ("Every fourth cast resets the longest cooldown.", "每第4次施法刷新最久的冷却。") },
-        Milestone { name: ("Starfall", "星辰坠落"), effect: ("Every 6s call down Starfire on up to eight enemies.", "每6秒召唤星火打击最多8个敌人。") },
+        Milestone { name: ("Starfall", "星辰坠落"), effect: ("Call down Starfire every 6s. Moonfire ticks on swarmed foes trigger extra Starfall.", "每 6 秒降下星火。虫群削弱目标，双持续伤害叠加时月火额外触发星落。") },
         Milestone { name: ("Force of Nature", "自然之力"), effect: ("Three treants follow you and attack nearby enemies.", "召唤3个树人跟随并攻击附近敌人。") },
     ]},
     Branch { spec: Spec::Feral, tab: 281, zh: "野性", spells: &["thorns","entangling_roots","ferocious_bite","swipe","rake"], milestones: [

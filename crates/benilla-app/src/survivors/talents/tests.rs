@@ -372,7 +372,9 @@ fn all_twenty_seven_specializations_drive_their_combat_mechanics() {
                 (Holy, 20) => enemy.dots.len() > 1,
                 (Holy, 30) => deals(14914),
                 (Shadow, 10) => enemy.exposed_until > 0.,
-                (Shadow, 20) => allies == 1,
+                (Shadow, 20) => {
+                    allies == 0 && stats.combat.pain_crit && stats.combat.periodic_speed >= 0.3
+                }
                 (Shadow, 30) => params.dmg == 15. && r.hp > 65.,
                 (Elemental, 10) => deals(403),
                 (Elemental, 20) => hit.damage >= 14.,

@@ -52,6 +52,30 @@ impl Hit {
 #[derive(Resource, Default)]
 pub(super) struct PendingHits(pub Vec<(f32, Hit)>);
 
+/// Eviscerate spends the remaining poison stacks and leaves a pool at the victim.
+fn poison_pool(cmd: &mut Commands, r: &mut Run, fx: &Fx, pos: Vec3, power: f32) {
+    let radius = 4. * r.stats().area;
+    let e = if fx.enabled() {
+        units::spawn_area_object(cmd, r.guid(), 28158, radius, pos)
+    } else {
+        cmd.spawn((RunEntity, Transform::from_translation(pos)))
+            .id()
+    };
+    cmd.entity(e).insert(GroundArea {
+        spell: 28158,
+        damage: power * 0.12,
+        dot: 0.,
+        dot_dur: 0.,
+        radius,
+        left: 4.,
+        every: 0.5,
+        next_tick: 0.25,
+        effect: Effect::Slow(0.7, 1.),
+        mark: 0,
+        impact: 0,
+    });
+}
+
 /// A ground spell's area, ticking on whatever stands in it.
 #[derive(Component)]
 pub(super) struct GroundArea {
@@ -840,6 +864,9 @@ pub(super) fn apply_hits(
         all.push(Hit { splash: 0.0, ..h });
     }
 
+    use super::{styles, talents::Spec};
+    let mut triggers = Vec::new();
+    let primary = run.primary();
     let mut kill =
         |commands: &mut Commands, run: &mut Run, e: Entity, pos: Vec3, en: &mut Enemy| {
             en.dead = true;
@@ -852,7 +879,10 @@ pub(super) fn apply_hits(
                     false,
                 );
                 burst.secondary = true;
-                burst.splash = 5.;
+                // Death carries the infection on to the next group. Each victim dies once.
+                burst.splash = 8. * stats.area;
+                burst.dot = 8. * stats.might;
+                burst.dot_dur = 5.;
                 pending.0.push((run.elapsed, burst));
             }
             en.dots.clear();
@@ -881,20 +911,49 @@ pub(super) fn apply_hits(
         if en.dead {
             continue;
         }
-        super::talents::impact(
-            &mut run,
-            &mut h,
-            &mut en,
-            hero::reach(player, tf.translation),
-            &mut rng,
-        );
-        super::gear::impact(
-            &mut run,
-            &mut h,
-            &mut en,
-            hero::reach(player, tf.translation),
-        );
-        let mut dmg = h.damage * stats.combat.against(en.elite || en.boss);
+        if h.spell != styles::SHADE {
+            if primary == Spec::Assassin && h.spell == 2098 && !h.secondary {
+                let stored: f32 = en
+                    .dots
+                    .iter()
+                    .filter(|d| d.spell == styles::POISON)
+                    .map(|d| d.dps * d.left * 3.)
+                    .sum();
+                if stored > 0. {
+                    en.dots.retain(|d| d.spell != styles::POISON);
+                    h.damage += stored;
+                    poison_pool(&mut commands, &mut run, &fx, tf.translation, stored);
+                }
+            }
+            if primary == Spec::Fire && h.spell == 2136 && !h.secondary {
+                if let Some(d) = en.dots.iter().find(|d| d.spell == styles::IGNITE) {
+                    let mut spread = Hit::direct(styles::IGNITE, e, 0., false);
+                    spread.secondary = true;
+                    spread.dot = d.dps;
+                    spread.dot_dur = d.left.max(2.);
+                    spread.splash = 8. * stats.area;
+                    triggers.push((now, spread));
+                }
+            }
+            super::talents::impact(
+                &mut run,
+                &mut h,
+                &mut en,
+                hero::reach(player, tf.translation),
+                &mut rng,
+            );
+            super::gear::impact(
+                &mut run,
+                &mut h,
+                &mut en,
+                hero::reach(player, tf.translation),
+            );
+        }
+        let mut dmg = if h.spell == styles::SHADE {
+            h.damage
+        } else {
+            h.damage * stats.combat.against(en.elite || en.boss)
+        };
         if let Effect::Execute(threshold) = h.effect {
             if !en.boss && en.hp / en.max_hp <= threshold {
                 dmg = dmg.max(en.hp);
@@ -925,6 +984,10 @@ pub(super) fn apply_hits(
                 left: h.dot_dur,
                 tick: stats.combat.period(),
             });
+        }
+        if primary == Spec::Balance && h.spell == 5570 {
+            en.weaken = 0.72;
+            en.weaken_t = h.dot_dur.max(4.);
         }
         let boss = en.boss;
         match h.effect {
@@ -962,13 +1025,30 @@ pub(super) fn apply_hits(
         let hp = en.hp;
         let elite = stats.combat.against(en.elite || en.boss);
         let mut critical = false;
+        let eclipse = primary == Spec::Balance
+            && en.dots.iter().any(|d| d.spell == 5570)
+            && en.dots.iter().any(|d| d.spell == 8921);
+        let mut star = false;
         for d in &mut en.dots {
             d.tick -= dt.min(d.left);
             d.left -= dt;
             while d.tick <= 0.0001 && dealt < hp {
-                d.tick += stats.combat.period();
+                d.tick += stats.combat.period() / if d.spell == styles::POISON { 3. } else { 1. };
                 let (power, crit) = periodic(&mut rng, &stats, d.spell, d.dps * elite);
                 run.record_damage(d.spell, power.min(hp - dealt), crit);
+                if primary == Spec::Shadow {
+                    if let Some(power) = run.shadow.release(d.spell, crit) {
+                        run.projections.push((e, power));
+                    }
+                }
+                if eclipse && !star && d.spell == 8921 {
+                    star = true;
+                    fx.impact(e, 2912);
+                    let mut starfall = Hit::direct(2912, e, 32. * stats.might, false);
+                    starfall.secondary = true;
+                    starfall.splash = 4. * stats.area;
+                    triggers.push((now + 0.15, starfall));
+                }
                 dealt += power;
                 critical |= crit;
             }
@@ -990,6 +1070,7 @@ pub(super) fn apply_hits(
             }
         }
     }
+    pending.0.extend(triggers);
 }
 
 /// Render limits are independent of the damage ledger. A new run rewinds the clock.

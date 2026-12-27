@@ -1201,13 +1201,14 @@ pub(super) fn offer_title(
     let level = run
         .level
         .saturating_sub(run.pending_levels.saturating_sub(1));
+    let style = run.style().name;
     let (t, s) = match offer.kind {
         OfferKind::LevelUp => (
             lang.text("LEVEL UP", "等级提升"),
             if lang.zh() {
-                format!("等级 {level} · 选择一项强化")
+                format!("{} · 等级 {level} · 选择一项强化", style.1)
             } else {
-                format!("Level {level} · Choose your power")
+                format!("{} · Level {level} · Choose your power", style.0)
             },
         ),
         OfferKind::BossChest => (

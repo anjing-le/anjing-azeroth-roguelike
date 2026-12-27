@@ -1,0 +1,147 @@
+//! Shadow Word: Pain sends an independent, player-rigged projection to the victim.
+use super::{
+    abilities::{Hit, PendingHits},
+    enemies::Enemy,
+    hero::Hero,
+    styles::SHADE,
+    units::{self, Fx},
+    Run, RunEntity,
+};
+use crate::{
+    aura_visual::AuraNodes,
+    creature_anim::{MovementState, SpellVisuals},
+    net::{Guid, NetEntity, ObjectStore, ScriptedFacing},
+    ui_action::Spells,
+};
+use benilla_protocol::messages::ObjectFields;
+use benilla_world::model_fade::APPEAR_FADE_SECS;
+use bevy::prelude::*;
+
+#[derive(Component, Clone, Copy)]
+pub(super) struct Flight {
+    pub target: Entity,
+    pub power: f32,
+    pub expires: f32,
+}
+
+fn shadowform(
+    catalog: &benilla_formats::SpellCatalog,
+    visuals: &benilla_formats::SpellVisualCatalog,
+    now: f32,
+) -> Option<AuraNodes> {
+    let state = visuals.stages(catalog.get(SHADE)?.visual)?.state;
+    Some(AuraNodes::settled(SHADE, visuals.kit(state)?, now))
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn travel(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut run: ResMut<Run>,
+    mut pending: ResMut<PendingHits>,
+    spells: Option<Res<Spells>>,
+    visuals: Option<Res<SpellVisuals>>,
+    player: Query<(&Transform, &ObjectStore, &units::GearDisplays), (With<Hero>, Without<Flight>)>,
+    enemies: Query<(Entity, &Transform, &Enemy), Without<Flight>>,
+    mut flights: Query<(Entity, &mut Flight, &mut Transform)>,
+    mut fx: Fx,
+) {
+    if run.dead_t.is_some() || (run.projections.is_empty() && flights.is_empty()) {
+        return;
+    }
+    let Ok((origin, store, appearance)) = player.single() else {
+        return;
+    };
+    let now = run.elapsed;
+    let secs = time.elapsed_secs();
+    for (target, power) in std::mem::take(&mut run.projections) {
+        let serial = run.guid();
+        let mut clone = store.clone();
+        // Preserve the player's equipment and appearance, never their mount or buffs.
+        let mut pairs = vec![
+            (0, serial as u32),
+            (1, (serial >> 32) as u32),
+            (133, 0),
+            (47, SHADE),
+            (95, 3),
+        ];
+        pairs.extend((48..55).map(|slot| (slot, 0)));
+        clone.0.merge(ObjectFields::from_pairs(&pairs));
+        let pos = origin.translation;
+        let facing = enemies.get(target).map_or(origin.rotation, |(_, tf, _)| {
+            Quat::from_rotation_y(units::yaw_toward(tf.translation - pos))
+        });
+        let mut ghost = commands.spawn((
+            RunEntity,
+            Guid(serial),
+            NetEntity {
+                kind: benilla_protocol::EntityKind::Player,
+                display_id: Some(appearance.body),
+                scale: 1.,
+            },
+            clone,
+            ScriptedFacing,
+            MovementState::default(),
+            Transform::from_translation(pos).with_rotation(facing),
+            Visibility::default(),
+            crate::entities::Arrival(secs - APPEAR_FADE_SECS - 0.05),
+            Flight {
+                target,
+                power,
+                expires: now + 1.5,
+            },
+        ));
+        if let (Some(sp), Some(v)) = (&spells, &visuals) {
+            if let Some(nodes) = shadowform(&sp.catalog, &v.0, secs) {
+                ghost.insert(nodes);
+            }
+        }
+    }
+    for (id, mut f, mut body) in &mut flights {
+        let destination = enemies
+            .get(f.target)
+            .ok()
+            .filter(|a| !a.2.dead)
+            .or_else(|| {
+                enemies
+                    .iter()
+                    .filter(|a| !a.2.dead && !a.2.orb())
+                    .min_by_key(|a| {
+                        (a.1.translation.distance_squared(body.translation) * 10.) as u32
+                    })
+            });
+        let Some((target, tf, en)) = destination else {
+            commands.entity(id).try_despawn();
+            continue;
+        };
+        f.target = target;
+        let offset = tf.translation - body.translation;
+        let step = 44. * time.delta_secs();
+        if offset.length() <= step + en.radius || now >= f.expires {
+            let mut h = Hit::direct(SHADE, target, f.power, false);
+            h.secondary = true;
+            h.color = units::COLOR_SPELL;
+            pending.0.push((now, h));
+            fx.impact(target, 8092);
+            commands.entity(id).try_despawn();
+        } else {
+            body.translation += offset.normalize_or_zero() * step;
+            body.rotation = Quat::from_rotation_y(units::yaw_toward(offset));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_shadowform_starts_with_native_tint_and_alpha() {
+        let p = benilla_formats::wow_data_or_skip!();
+        let mut c = benilla_formats::open_chain(&p).unwrap();
+        let s = benilla_formats::load_spell_catalog(&mut c).unwrap();
+        let v = benilla_formats::load_spell_visual_catalog(&mut c).unwrap();
+        let n = shadowform(&s, &v, 0.1).unwrap();
+        assert_eq!(n.head_tint(), Some([39, 0, 66]));
+        assert!((crate::aura_visual::root_alpha(Some(&n)) - 0.65).abs() < 0.001);
+    }
+}

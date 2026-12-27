@@ -233,7 +233,8 @@ fn draw(
             })
             .unwrap_or(specs[0])
     });
-    let best = route(&ts.catalog, guide, specs[(guide as usize + 1) % 3], LIMIT);
+    let suggested = &crate::survivors::styles::STYLES[guide as usize];
+    let best = route(&ts.catalog, suggested.main, suggested.off, LIMIT);
     let budget = account.shared_talent_points;
     let left = budget.saturating_sub(spent(book));
     let page=cmds.spawn((Page,at(0.,0.,w,H))).with_children(|p|{
@@ -327,7 +328,7 @@ fn draw(
             });
         }
         p.spawn(frame(at(w-side,0.,side,H),EDGE,DARK)).with_children(|b|{
-            t.center(b,at(0.,7.,side,30.),t.t("Talent loadout","天赋方案"),20.,GOLD);
+            t.center(b,at(0.,7.,side,30.),t.t(suggested.name.0,suggested.name.1),20.,GOLD);
             for i in 0..3 {t.button(b,at(8.+63.*i as f32,44.,58.,34.),Action::Plan(i),["I","II","III"][i],hero.active_loadout==i);}
             t.label(b,at(14.,89.,side-28.,24.),format!("{}   {left} / {budget}",t.t("Available","可用点数")),16.,GREEN);
             t.label(b,at(14.,117.,side-28.,22.),format!("{}   {budget} / 51",t.t("Account","账号点数")),15.,PALE);

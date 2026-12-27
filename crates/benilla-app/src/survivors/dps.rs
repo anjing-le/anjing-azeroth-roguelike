@@ -184,7 +184,17 @@ fn paint(
             .iter()
             .find(|d| d.spell == row.spell)
             .map(|d| hud::ability_name(d, spells, t.lang))
-            .unwrap_or_else(|| t.t("Other", "其他").into());
+            .unwrap_or_else(|| {
+                match row.spell {
+                    15473 => t.t("Shadowy Apparition", "暗影幻灵"),
+                    2818 => t.t("Deadly Poison", "致命毒药"),
+                    28158 => t.t("Venom Pool", "剧毒之池"),
+                    12654 => t.t("Ignite", "点燃"),
+                    23056 => t.t("Infernal", "地狱火"),
+                    _ => t.t("Other", "其他"),
+                }
+                .into()
+            });
         let col = hud::rgb(COLORS[i % COLORS.len()]).with_alpha(0.75);
         ui.spawn((
             rect(8., y, width - 18., pitch - 3.),

@@ -5,6 +5,7 @@
 //! off ([`crate::run_mode::CaptureMode`]).
 
 mod abilities;
+mod apparitions;
 mod auto;
 mod cards;
 mod chest;
@@ -28,6 +29,7 @@ mod panel;
 mod perks;
 mod profile;
 mod settings;
+mod styles;
 mod talents;
 mod units;
 mod zones;
@@ -116,7 +118,7 @@ impl Plugin for SurvivorsPlugin {
                     enemies::spawn_enemies,
                     enemies::move_enemies,
                     (zones::combat::wind_up, zones::combat::resolve).chain(),
-                    abilities::cast_abilities,
+                    (apparitions::travel, abilities::cast_abilities).chain(),
                     talents::pulse,
                     talents::summon_tick,
                     abilities::tick_areas,
@@ -479,6 +481,8 @@ pub(super) struct Run {
     /// Seconds since the hero fell, while the death plays out.
     pub dead_t: Option<f32>,
     pub next_guid: u64,
+    shadow: styles::Shadow,
+    projections: Vec<(Entity, f32)>,
     pub damage_done: f64,
     pub by_spell: std::collections::HashMap<u32, DamageStat>,
     pub bonuses: RunBonuses,
@@ -527,6 +531,8 @@ impl Default for Run {
             won: false,
             dead_t: None,
             next_guid: 1,
+            shadow: default(),
+            projections: default(),
             damage_done: 0.0,
             by_spell: default(),
             bonuses: default(),
@@ -546,6 +552,9 @@ impl Run {
             self.class.start,
             &self.bonuses.talents.points,
         )
+    }
+    fn style(&self) -> &'static styles::Style {
+        styles::for_spec(self.primary(), &self.bonuses.talents.points)
     }
     fn pool(&self) -> &'static [&'static str; 8] {
         draft::pool(self.primary())
@@ -601,6 +610,10 @@ impl Run {
         }
         self.bonuses.talents.stats(&mut s, self.elapsed, self.hp);
         s.combat.pain_crit |= self.primary() == talents::Spec::Shadow;
+        if styles::frostfire(&self.bonuses.talents.points) {
+            s.combat.periodic_crit = true;
+            s.combat.periodic_speed += 0.25;
+        }
         s.might *= (1.0 + self.blessing_damage) * (1. + s.combat.independent);
         s.max_hp *= 1.0 + self.blessing_health;
         s
@@ -609,6 +622,9 @@ impl Run {
     fn record_damage(&mut self, spell: u32, amount: f32, crit: bool) {
         if amount <= 0. {
             return;
+        }
+        if self.class.id == 5 && self.primary() == talents::Spec::Shadow {
+            self.shadow.absorb(spell, amount);
         }
         let hit = self.by_spell.entry(spell).or_default();
         hit.total += f64::from(amount);
