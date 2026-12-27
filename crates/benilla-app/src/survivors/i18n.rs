@@ -146,6 +146,11 @@ impl Locale {
             Notice::Explosive => self
                 .text("Destroy the explosive orb!", "易爆！击破火球！")
                 .into(),
+            Notice::Mount(i) => format!(
+                "{}  ·  {}",
+                self.text("New mount", "获得新坐骑"),
+                super::mounts::name(i, self)
+            ),
             Notice::Achievement(i) => format!(
                 "{}  ·  {}",
                 self.text("Achievement", "达成成就"),

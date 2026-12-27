@@ -131,6 +131,7 @@ pub(super) struct AccountSave {
     pub achievements: HashSet<String>,
     pub perks: HashMap<String, u8>,
     pub companions: CompanionSave,
+    pub mounts: super::mounts::Stable,
     pub unlocked_cosmetics: HashSet<String>,
     pub gear_misses: HashMap<String, u32>,
     pub codex_discovered: HashSet<String>,
@@ -153,6 +154,7 @@ impl Default for AccountSave {
             achievements: default(),
             perks: default(),
             companions: default(),
+            mounts: default(),
             unlocked_cosmetics: default(),
             gear_misses: default(),
             codex_discovered: default(),
@@ -216,6 +218,7 @@ impl AccountSave {
             }
         }
         super::companion::normalize(&mut self.companions);
+        self.mounts.normalize();
         super::perks::normalize(self);
         self.shared_talent_points = self.shared_talent_points.min(51);
         self.max_heroic_by_zone

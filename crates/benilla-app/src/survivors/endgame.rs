@@ -132,6 +132,7 @@ fn opened(r: &mut Run, a: &mut AccountSave, event: &BossChestOpened) {
     r.journey.regions += 1;
     r.won = true;
     zones::clear(a, z, r.difficulty);
+    super::mounts::reward(r, a, z);
     info!(
         "survivors: cleared {} at {} ({})",
         ZONES[z].key,

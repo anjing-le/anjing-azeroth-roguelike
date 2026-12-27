@@ -318,6 +318,7 @@ fn preview(
         lobby.tab,
         Some(ArmoryTab::Character | ArmoryTab::Collection)
     );
+    let mounted = lobby.tab == Some(ArmoryTab::Mounts);
     let scale = match account.hero().race {
         3 => 0.78,
         6 => 1.32,
@@ -325,10 +326,21 @@ fn preview(
         4 | 8 => 1.1,
         _ => 1.,
     };
+    let scale = if mounted {
+        1.0_f32.max(scale * 0.86)
+    } else {
+        scale
+    };
     let aspect = (window.width() / window.height().max(1.) * 768. / 1100.).clamp(0.25, 1.);
-    let (dist, lift) = if fitting { (4.67, 0.94) } else { (6.96, 0.285) };
+    let (dist, lift) = if mounted {
+        (9.8, 1.72)
+    } else if fitting {
+        (4.67, 0.94)
+    } else {
+        (6.96, 0.285)
+    };
     let pos = actor.translation;
-    let eye = pos + Vec3::new(0., 1.65, -dist / aspect) * scale;
+    let eye = pos + Vec3::new(0., if mounted { 3.05 } else { 1.65 }, -dist / aspect) * scale;
     let look = pos + Vec3::Y * lift * scale;
     for mut cam in &mut cameras {
         *cam = Transform::from_translation(eye).looking_at(look, Vec3::Y);

@@ -364,7 +364,10 @@ pub(super) fn drive_hero(
                 }
                 if let Some(target) = *destination {
                     let delta = flat(target - tf.translation);
-                    if delta.length() <= 0.4f32.max(run.stats().speed * run.haste_mult() * dt) {
+                    if delta.length()
+                        <= 0.4f32
+                            .max(run.stats().speed * run.haste_mult() * run.ride.multiplier() * dt)
+                    {
                         *destination = None;
                     } else {
                         dir = delta;
@@ -396,7 +399,7 @@ pub(super) fn drive_hero(
             }
             if dir != Vec3::ZERO && dt > 0.0 {
                 let dir = dir.normalize();
-                let speed = run.stats().speed * run.haste_mult();
+                let speed = run.stats().speed * run.haste_mult() * run.ride.multiplier();
                 pos += dir * speed * dt;
                 mv.speed = speed;
                 mv.flags = match face {
@@ -546,7 +549,7 @@ pub(super) fn place_camera(
         } else {
             (1. - (rig.dist - 3.) / 6.).clamp(0., 1.) * 0.48
         };
-        let look = focus + Vec3::Y * 1.4 + Vec3::new(cy, 0., -sy) * shoulder;
+        let look = focus + Vec3::Y * (1.4 + run.ride.lift()) + Vec3::new(cy, 0., -sy) * shoulder;
         let eye = look + Vec3::new(cp * sy, sp, cp * cy) * rig.dist;
         (lifted(look, eye, |p| world.terrain_height_under(p)), look)
     };
@@ -575,6 +578,9 @@ pub(super) fn place_camera(
 pub(super) fn hurt_hero(run: &mut Run, source: Entity, raw: f32) -> f32 {
     if run.immune_t > 0.0 || run.dead_t.is_some() {
         return 0.0;
+    }
+    if raw > 0. {
+        run.ride.interrupt(run.elapsed);
     }
     let stats = run.stats();
     let (mut dmg, excess) = stats.combat.mitigate(

@@ -48,9 +48,10 @@ pub(super) enum ArmoryTab {
     Talents,
     Achievements,
     Rewards,
+    Mounts,
 }
 impl ArmoryTab {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Character,
         Self::Collection,
         Self::Drops,
@@ -58,6 +59,7 @@ impl ArmoryTab {
         Self::Talents,
         Self::Achievements,
         Self::Rewards,
+        Self::Mounts,
     ];
     fn label(self, lang: Locale) -> &'static str {
         match self {
@@ -68,6 +70,7 @@ impl ArmoryTab {
             Self::Talents => lang.text("Talents", "天赋"),
             Self::Achievements => lang.text("Achievements", "成就"),
             Self::Rewards => lang.text("Rewards", "奖励"),
+            Self::Mounts => lang.text("Mounts", "坐骑"),
         }
     }
 }
@@ -753,7 +756,7 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby) {
                         PALE,
                     );
                 });
-            let step = (w - 36. - 180. - 212.) / 7.;
+            let step = (w - 36. - 180. - 212.) / ArmoryTab::ALL.len() as f32;
             for (i, tab) in ArmoryTab::ALL.into_iter().enumerate() {
                 let x = 175. + step * i as f32;
                 let selected = lobby.tab == Some(tab);
@@ -767,7 +770,9 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby) {
                     if t.lang.zh() {
                         16.
                     } else if tab == ArmoryTab::Achievements && step < 119. {
-                        11.
+                        (step * 0.115).clamp(9., 12.)
+                    } else if step < 100. {
+                        12.
                     } else {
                         14.
                     },
@@ -1326,7 +1331,7 @@ fn fallback(body: &mut ChildSpawnerCommands, t: Theme, tab: ArmoryTab, a: &Accou
             t.t("Gold", "金币"),
             a.gold,
         ),
-        ArmoryTab::Character => return,
+        ArmoryTab::Character | ArmoryTab::Mounts => return,
     };
     body.spawn((EmptyTab, frame(rect(0., 0., SIDE, PANEL_H))))
         .with_children(|b| {

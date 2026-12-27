@@ -27,6 +27,7 @@ mod math;
 mod menu;
 mod minimap;
 mod mobility;
+mod mounts;
 mod panel;
 mod perks;
 mod privacy;
@@ -74,6 +75,7 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(training::plugin)
             .add_plugins(resume::plugin)
             .add_plugins(privacy::plugin)
+            .add_plugins(mounts::plugin)
             .add_systems(PostUpdate, cues::drain)
             .add_systems(
                 Update,
@@ -123,6 +125,7 @@ impl Plugin for SurvivorsPlugin {
                     hero::aim_cursor,
                     mobility::cast_mobility,
                     hero::drive_hero,
+                    mounts::travel,
                     hero::place_camera,
                     hero::clear_sight,
                 )
@@ -374,6 +377,7 @@ pub(super) enum Notice {
     Frenzy,
     Explosive,
     Achievement(usize),
+    Mount(usize),
     Slain(&'static str),
     Learn(&'static str),
     Opened(&'static str),
@@ -513,6 +517,8 @@ pub(super) struct Run {
     #[serde(skip)]
     returning: Vec<(Entity, f32, Vec3, f32)>,
     events: events::State,
+    #[serde(default)]
+    ride: mounts::Ride,
     #[serde(skip)]
     sounds: cues::Feedback,
     #[serde(skip)]
@@ -577,6 +583,7 @@ impl Default for Run {
             projections: default(),
             returning: default(),
             events: default(),
+            ride: default(),
             sounds: default(),
             training: false,
             avatar: None,
