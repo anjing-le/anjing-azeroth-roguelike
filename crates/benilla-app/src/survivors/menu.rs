@@ -7,6 +7,7 @@ pub(super) use armory_ui::Room;
 mod dps;
 #[path = "options_ui.rs"]
 mod options_ui;
+pub(super) use options_ui::Options;
 
 use super::{
     data::{self, ClassDef},

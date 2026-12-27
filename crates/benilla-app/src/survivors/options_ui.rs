@@ -43,22 +43,29 @@ enum Page {
 enum Binding {
     Reroll,
     Levels,
+    Privacy,
 }
 impl Binding {
-    const ALL: [Self; 2] = [Self::Reroll, Self::Levels];
-    fn value(self, s: &SurvivorsSettings) -> char {
+    const ALL: [Self; 3] = [Self::Reroll, Self::Levels, Self::Privacy];
+    fn value(self, s: &SurvivorsSettings) -> String {
         match self {
-            Self::Reroll => s.key_reroll,
-            Self::Levels => s.key_banked_levelup,
+            Self::Reroll => s.key_reroll.to_string(),
+            Self::Levels => s.key_banked_levelup.to_string(),
+            Self::Privacy => s.key_privacy.clone(),
         }
     }
     fn set(self, s: &mut SurvivorsSettings, k: char) -> bool {
-        if !settings::bindable(k) || Self::ALL.iter().any(|b| *b != self && b.value(s) == k) {
+        if !settings::bindable(k)
+            || Self::ALL
+                .iter()
+                .any(|b| *b != self && b.value(s) == k.to_string())
+        {
             return false;
         }
         match self {
             Self::Reroll => s.key_reroll = k,
             Self::Levels => s.key_banked_levelup = k,
+            Self::Privacy => s.key_privacy = k.to_string(),
         }
         true
     }
@@ -278,6 +285,11 @@ impl Page {
                     &[
                         ("Reroll choices", "重抽选项", Key(Binding::Reroll)),
                         ("Use banked levels", "展开保留的升级", Key(Binding::Levels)),
+                        (
+                            "Boss key (pause, mute and hide)",
+                            "老板键（暂停、静音、黑屏）",
+                            Key(Binding::Privacy),
+                        ),
                     ]
                 }
             }
@@ -314,8 +326,8 @@ impl Page {
                 "各声道音量同时受主音量控制。",
             ),
             Self::Keys => t.t(
-                "Click a binding, then press a letter. W A S D C G are reserved.",
-                "点击按键后按下字母键。W A S D C G 为保留键。",
+                "Choose a letter, or F1–F12 for the boss key. W A S D C G M P are reserved.",
+                "点击后按字母键，老板键也支持 F1–F12。W A S D C G M P 为保留键。",
             ),
             Self::Account => t.t(
                 "Export and import use the same local JSON file.",
@@ -354,13 +366,16 @@ struct Value;
 struct Badge;
 
 #[derive(Resource, Default)]
-pub(super) struct Options {
+pub(in crate::survivors) struct Options {
     page: Page,
     binding: Option<Binding>,
     confirm: Option<Source>,
     feedback: Option<(&'static str, &'static str, bool)>,
 }
 impl Options {
+    pub(in crate::survivors) fn rebinding(&self) -> bool {
+        self.binding.is_some()
+    }
     pub(super) fn open(&mut self, focus: &mut UiFocus) {
         self.reset();
         focus.modal = true;
@@ -504,6 +519,17 @@ fn handle(
         return;
     }
     if let Some(k) = state.binding {
+        if k == Binding::Privacy {
+            if let Some((name, _)) = settings::FUNCTION_KEYS
+                .into_iter()
+                .find(|(_, code)| keys.just_pressed(*code))
+            {
+                settings.key_privacy = name.to_string();
+                state.reset();
+                state.feedback = Some(("Binding saved.", "按键已更新。", true));
+                return;
+            }
+        }
         if let Some(letter) = ('A'..='Z').find(|c| keys.just_pressed(settings::key(*c))) {
             if k.set(&mut settings, letter) {
                 state.reset();
@@ -709,9 +735,15 @@ fn preferences(
                 .into(),
                 false,
             ),
-            Field::Key(k) if state.binding == Some(k) => {
-                (t.t("Press a letter", "按下新按键").into(), true)
-            }
+            Field::Key(k) if state.binding == Some(k) => (
+                if k == Binding::Privacy {
+                    t.t("A–Z / F1–F12", "字母 / F1–F12")
+                } else {
+                    t.t("Press a letter", "按下新按键")
+                }
+                .into(),
+                true,
+            ),
             Field::Key(k) => (format!("[ {} ]", k.value(s)), false),
             Field::Bar(bar) => {
                 slider(ui, t, y, bar, s);
@@ -1107,8 +1139,10 @@ mod tests {
     #[test]
     fn controls_cover_saved_settings_without_clobbering_other_keys() {
         let mut s = SurvivorsSettings::default();
-        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 27);
-        for key in ['W', 'G', 'C', 'R', '1'] {
+        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 29);
+        assert_eq!(s.key_privacy, "F9");
+        assert!(Binding::Privacy.set(&mut s, 'Z'));
+        for key in ['W', 'G', 'C', 'R', '1', 'P', 'M', 'Z'] {
             assert!(!Binding::Levels.set(&mut s, key));
         }
         assert_eq!(s.key_banked_levelup, 'L');

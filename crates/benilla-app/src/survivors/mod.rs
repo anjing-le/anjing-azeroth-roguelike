@@ -28,6 +28,7 @@ mod minimap;
 mod mobility;
 mod panel;
 mod perks;
+mod privacy;
 mod profile;
 mod resume;
 mod settings;
@@ -71,6 +72,7 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(endgame::plugin)
             .add_plugins(training::plugin)
             .add_plugins(resume::plugin)
+            .add_plugins(privacy::plugin)
             .add_systems(
                 Update,
                 events::buffs
@@ -123,6 +125,7 @@ impl Plugin for SurvivorsPlugin {
                     hero::clear_sight,
                 )
                     .chain()
+                    .run_if(privacy::visible)
                     .in_set(WorldStage::Input),
             )
             .add_systems(
@@ -156,6 +159,7 @@ impl Plugin for SurvivorsPlugin {
                     .after(WorldStage::Input)
                     .run_if(in_state(Phase::Playing))
                     .run_if(|r: Res<Run>| !r.training_panel)
+                    .run_if(privacy::visible)
                     // Entering a battleground raises its loading screen: the run waits behind it.
                     .run_if(|l: Res<crate::loading_screen::LoadingScreen>| !l.covering()),
             )
@@ -174,7 +178,7 @@ impl Plugin for SurvivorsPlugin {
                     hud::offer_title,
                     (cards::deal_cards, cards::controls),
                     cards::choose_card,
-                    cards::animate_cards,
+                    cards::animate_cards.run_if(privacy::visible),
                     hud::refresh_hud,
                     zones::ui::refresh,
                     hud::refresh_results,

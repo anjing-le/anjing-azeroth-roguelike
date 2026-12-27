@@ -81,6 +81,7 @@ pub(super) fn plugin(app: &mut App) {
                     .after(hero::hero_vitals)
                     .after(super::cards::animate_cards),
                 travel
+                    .run_if(super::privacy::visible)
                     .after(hero::drive_hero)
                     .before(hero::follow_map)
                     .run_if(in_state(Phase::Portal)),

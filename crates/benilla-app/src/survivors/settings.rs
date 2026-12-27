@@ -60,6 +60,7 @@ pub(super) struct SurvivorsSettings {
     pub sound_in_background: bool,
     pub key_reroll: char,
     pub key_banked_levelup: char,
+    pub key_privacy: String,
 }
 
 impl Default for SurvivorsSettings {
@@ -93,6 +94,7 @@ impl Default for SurvivorsSettings {
             sound_in_background: false,
             key_reroll: 'R',
             key_banked_levelup: 'L',
+            key_privacy: "F9".into(),
         }
     }
 }
@@ -109,6 +111,34 @@ pub(super) fn key(c: char) -> KeyCode {
         .get((c as usize).saturating_sub('A' as usize))
         .copied()
         .unwrap_or(KeyCode::KeyF)
+}
+
+pub(super) const FUNCTION_KEYS: [(&str, KeyCode); 12] = [
+    ("F1", KeyCode::F1),
+    ("F2", KeyCode::F2),
+    ("F3", KeyCode::F3),
+    ("F4", KeyCode::F4),
+    ("F5", KeyCode::F5),
+    ("F6", KeyCode::F6),
+    ("F7", KeyCode::F7),
+    ("F8", KeyCode::F8),
+    ("F9", KeyCode::F9),
+    ("F10", KeyCode::F10),
+    ("F11", KeyCode::F11),
+    ("F12", KeyCode::F12),
+];
+pub(super) fn privacy_key(label: &str) -> Option<KeyCode> {
+    FUNCTION_KEYS
+        .iter()
+        .find(|(name, _)| *name == label)
+        .map(|(_, code)| *code)
+        .or_else(|| {
+            label
+                .chars()
+                .next()
+                .filter(|c| label.len() == 1 && bindable(*c))
+                .map(key)
+        })
 }
 
 pub(super) fn bindable(c: char) -> bool {
@@ -135,6 +165,12 @@ impl SurvivorsSettings {
         } else {
             ('R', 'L')
         };
+        self.key_privacy.make_ascii_uppercase();
+        if privacy_key(&self.key_privacy)
+            .is_none_or(|k| k == key(self.key_reroll) || k == key(self.key_banked_levelup))
+        {
+            self.key_privacy = "F9".into();
+        }
     }
 
     pub fn load() -> Self {
