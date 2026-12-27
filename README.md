@@ -2,115 +2,117 @@
 
 <div align="center">
 
-# Azeroth Survivors
+# Anjing Azeroth Roguelike
 
-**A free fan-made WoW roguelike by [Aethus](https://wow.aethus.pl/), run locally on a
-from-scratch WoW 1.12.1 client engine (Rust + [Bevy](https://bevy.org)).**
+**基于 Rust + [Bevy](https://bevy.org) 与 WoW 1.12.1 原生客户端引擎打造的深度艾泽拉斯 3D 肉鸽（Roguelike）迭代版**
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](LICENSE-MIT)
 
 </div>
 
-> **Not an original project.** *Azeroth Survivors* is a free, fan-made WoW roguelike by
-> **Aethus** — play the original in the browser at **[wow.aethus.pl](https://wow.aethus.pl/)**
-> ([r/wowservers announcement](https://www.reddit.com/r/wowservers/comments/1x0yidl/azeroth_survivors_roguelike_wow_singleplayer_game/)
-> · [Discord](https://discord.gg/UzxaZuSAk)). This repository is a from-source local build of the
-> game, running on the [benilla](#how-its-built) / [wenilla](#how-its-built) engine, for personal use.
+> **致谢与声明**：本项目基于开源项目 [OutThisLife/azeroth-survivors-re](https://github.com/OutThisLife/azeroth-survivors-re) 二次开发，玩法灵感源自 **Aethus** 创作的免费粉丝游戏 *Azeroth Survivors*（[wow.aethus.pl](https://wow.aethus.pl/)），底层运行于 `benilla` / `wenilla` 开源 WoW 1.12.1 引擎之上。
+> **本仓库不包含任何暴雪（Blizzard）版权美术、模型、音频、地图或 MPQ 文件**，所有原版游戏资源均在本地运行时由用户自行提供（`wow-data/Data/` 已严格 `.gitignore`）。
 
-Pick a class and a battleground, then survive: WASD to move, your abilities cast themselves,
-enemies swarm in waves, you level up and pick upgrades, and a boss shows up every couple of
-minutes. **No server, no login, no account** — fully offline and self-contained.
+---
+
+## 项目定位：为什么要做这个迭代版？
+
+原版开源工程已经提供了极佳的 **原生 3D Metal/WebGPU 渲染性能** 与 **完整的 WoW 1.12.1 资产解析能力**（16 张真实 3D 艾泽拉斯区域、9 大职业、10,500+ 生物外观、29,600+ 装备模型、1,450+ 附魔光效、全套技能特效与音效），但在**长线肉鸽可玩性与正反馈**上仍有很大打磨空间。
+
+本项目旨在保留原版极致流畅手感的基础上，按模块逐步迭代出真正耐玩的深度艾泽拉斯肉鸽体验：
+
+| 迭代模块 | 核心目标 | 优先级 / 节奏 |
+| :--- | :--- | :--- |
+| **1. Boss 击杀正反馈** | 改掉「Boss 只掉回血球」设定 → **击杀 Boss 必触发升级 + 掉落魔兽宝箱**（开出神器词条、连升或经典装备） | 第一批优先落地 |
+| **2. 中英文双语切换** | 完整界面、职业、区域、技能与升级卡牌中文化，支持中/英一键切换（解决英文客户端字体缺中文问题） | 第一批优先落地 |
+| **3. 职业天赋树 & 套装效果** | **逐个职业耐心共创**：结合游戏实测与历代《魔兽世界》经典设计思路，打磨 9 职业三系天赋树与经典 2/4/6 件套装效果（含武器/套装外观实时换装） | 核心长期匠心模块 |
+| **4. 技能抽卡优化 & 双技能超武** | 升级三选一支持刷新（Reroll）/ 禁用（Banish）；**在严格核验 1.12.1 现有 MPQ 法术特效 ID 可支撑的前提下**设计双技能合成终极形态 | 资产核验后推进 |
+| **5. 远征连战 & 高难度无尽模式** | 串联 16 张经典艾泽拉斯区域（击杀当前区域 Boss 开传送门推进下一张图），通关后可进入**高难度无尽模式**检验终极构筑极限 | 进阶玩法核心 |
+
+> 📋 完整的工程拆解、源码入口映射、1.12.1 素材核验清单与多 Agent 协作规范，请阅读 **[docs/ITERATION_PLAN.md](docs/ITERATION_PLAN.md)**。
+
+---
+
+## 画面预览
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/menu.jpg" alt="The pick screen: race, gender and class on the left, sixteen zones on the right, the hero in between"></td>
-    <td width="50%"><img src="docs/screenshots/combat.jpg" alt="A Mage holding off Elwynn Forest's wolves with frost, fire and arcane"></td>
+    <td width="50%"><img src="docs/screenshots/menu.jpg" alt="角色与16张区域选择界面"></td>
+    <td width="50%"><img src="docs/screenshots/combat.jpg" alt="艾尔文森林3D实战画面"></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/level-up.jpg" alt="Level up: three spell cards, coloured by rarity, each showing exactly what its next rank changes"></td>
-    <td><img src="docs/screenshots/results.jpg" alt="The results screen after a death in Redridge Mountains"></td>
+    <td><img src="docs/screenshots/level-up.jpg" alt="品质分级三选一技能卡"></td>
+    <td><img src="docs/screenshots/results.jpg" alt="战斗结算画面"></td>
   </tr>
 </table>
 
-### In this build
+---
 
-- **A character-create pick screen** built from the client's own glue art: eight races, both
-  genders, every class the race can be, and **sixteen zones**, from the starting zones to
-  Naxxramas and the Gates of Ahn'Qiraj. Each zone fights with its own creatures and bosses, taken
-  from the zone's real spawns. Your pick is remembered across reloads.
-- **Level-up cards** that deal in, tilt toward the cursor and lift on hover. Their WoW item-quality
-  colour says how strong a pick is, and each card lists exactly what changes, like
-  `Damage 20 » 26` or `Targets 2 » 3`.
-- **A class movement spell on F** from level 5, aimed at the cursor: Blink, Charge, Sprint, Dash,
-  Fade, Ghost Wolf, Aspect of the Cheetah, Blessing of Freedom, Howl of Terror.
-- **A camera you can free:** locked top-down by default with the hero facing the cursor. **C**
-  unlocks it to swing and tilt, and the wheel zooms from over the shoulder out to 70 yards.
-- A light sharpen-and-colour pass over the picture (**G** toggles it).
+## 快速开始（macOS 原生推荐 & 浏览器版）
 
-## Play it
+### 前置依赖
+- [Rust](https://rustup.rs/)（项目通过 `rust-toolchain.toml` 自动锁定 `1.98.1`）
+- `make`、`curl`、`unzip`（macOS / Linux 自带；Windows 需使用 Git Bash）
+- 本地 WoW 1.12.1 (build 5875) 的 `Data/*.MPQ`（`make fetch-data` 会自动拉取并解压到 git-ignored 的 `wow-data/Data/`，约 5.5 GB；若本机已有客户端，可直接通过 `WOW_DATA=/path/to/Data` 指定）
+
+### 方式一：macOS 原生 Metal 3D 客户端（最流畅，推荐）
 
 ```bash
-git clone https://github.com/OutThisLife/azeroth-survivors-re
-cd azeroth-survivors-re
-make build     # fetch game data + install toolchain + build the wasm (~5.5 GB download)
-make start     # → open http://127.0.0.1:8090/
+git clone https://github.com/anjing-le/anjing-azeroth-roguelike.git
+cd anjing-azeroth-roguelike
+
+# 一键拉取 1.12.1 本地素材 + 编译 Apple Silicon 原生 Release 版 + 生成双击应用包
+make macos-app
+open "Azeroth Survivors.app"
 ```
 
-`make build` chains three re-runnable scripts, each skipping what's already done:
-
-| Step | What it does |
-| --- | --- |
-| `scripts/fetch-data.sh` | downloads the WoW 1.12.1 client and extracts its MPQs |
-| `scripts/web-setup.sh` | installs the wasm toolchain (wasi-sdk, wasm-bindgen, binaryen) |
-| `scripts/web-build.sh` | builds the client into `web/dist/` |
-
-**Prerequisites:** [Rust](https://rustup.rs/), `make`, `curl`, `unzip`, and a bash shell. On Windows, run everything from Git Bash; PowerShell and cmd can't run the scripts.
-
-Run `make` (or `make help`) to list every target.
-
-## Controls
-
-See [CONTROLS.md](CONTROLS.md). The short version: **WASD** to move, **Space** to jump, **F**
-for your class's movement spell, the **mouse wheel** to zoom, **C** to unlock the camera, **Esc**
-to pause, **1/2/3** to pick a level-up card.
-
-## The game data (not in this repo)
-
-This repo ships **no Blizzard content** — no art, models, sounds, maps, MPQ contents, or
-FrameXML. The game reads a WoW 1.12.1 client's `Data` folder at runtime, which you supply.
-
-`make build` (via `scripts/fetch-data.sh`) downloads the **English WoW 1.12.1 (build 5875)**
-client from [archive.org](https://archive.org/details/WoW_1.12.1-5875) (~5.5 GB) and extracts the
-MPQs into `wow-data/Data/` (git-ignored, resumable, skipped when already present). Or point at a
-client you already have with `--data` / `WOW_DATA`.
-
-### Changing the download source
-
-If the archive.org item moves or you have your own mirror, override the URL without editing
-anything:
+或者直接命令行编译并运行：
 
 ```bash
-make build WOW_DATA_URL=https://your-mirror.example/client.zip
+make native
+# 或指向本机已有的 1.12.1 Data 目录
+WOW_DATA=/path/to/WoW/Data cargo run --release -p warcraft-survivors
 ```
 
-Or set it permanently by editing the single clearly-marked `DEFAULT_DATA_URL` line at the top of
-`scripts/fetch-data.sh`. Either way the URL must be a direct link to a zip holding the client's
-`Data/*.MPQ` files.
+### 方式二：本地浏览器 WASM 版
 
-## How it's built
+```bash
+make build     # 拉取素材 + 安装 wasm 工具链 + 编译 web/dist/
+make start     # 启动本地服务 → 浏览器打开 http://127.0.0.1:8090/
+```
 
-The survivors mode is `crates/benilla-app/src/survivors/`, running on two upstream projects:
+---
 
-- [benilla](https://github.com/samwhosung/benilla) — a from-scratch WoW 1.12.1 client.
-- [wenilla](https://github.com/Arnesen/wenilla) — benilla compiled to WebAssembly, with a local
-  host and realm service.
+## 操作说明
 
-## Legal
+详见 [CONTROLS.md](CONTROLS.md)。常用快捷键：
+- **WASD**：移动 · **Space**：跳跃 · **F**：职业位移技（5 级解锁）
+- **1 / 2 / 3**：选择升级技能卡 · **Esc**：暂停
+- **C**：解锁/锁定自由视角 · **鼠标滚轮**：镜头缩放 · **G**：画面锐化滤镜开关
 
-*Azeroth Survivors* is a free fan game by **Aethus**, not affiliated with or endorsed by
-Blizzard Entertainment, and it ships no Blizzard game files. The screenshots in `docs/screenshots/`
-show World of Warcraft art rendered from a user-supplied client; that art is © Blizzard
-Entertainment. World of Warcraft is a trademark of Blizzard Entertainment, Inc. The engine code in
-this repository is licensed under
-[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option; the vendored components under
-`third_party/` keep their own upstream licenses.
+---
+
+## 核心代码目录速览（面向开发者与 AI Agent）
+
+整个肉鸽玩法主要集中在 `crates/benilla-app/src/survivors/`（共 14 个核心文件，约 9,400 行 Rust），底层引擎已提供完备的 WoW 1.12.1 资源读取与渲染支持：
+
+| 路径 | 职责说明 |
+| :--- | :--- |
+| `crates/benilla-app/src/survivors/data.rs` | 9 大职业、技能表、10 种被动、16 张区域与怪物/Boss 编组、波次与时间常量 |
+| `crates/benilla-app/src/survivors/enemies.rs` | 刷怪循环、Boss 刷新、怪物 AI、受击与战利品掉落（Boss 宝箱改造主入口） |
+| `crates/benilla-app/src/survivors/abilities.rs` | 16 种技能释放形态、弹道/范围/DoT/图腾结算与 1.12.1 特效触发 |
+| `crates/benilla-app/src/survivors/cards.rs` | 升级三选一卡牌生成、品质色判定、翻转动画与选中结算 |
+| `crates/benilla-app/src/survivors/hud.rs` | 战斗 HUD、血条/经验条、技能栏与结算界面 |
+| `crates/benilla-app/src/survivors/menu.rs` | 角色创建选人界面、16 区域选择与本地配置持久化 |
+| `crates/benilla-app/src/survivors/hero.rs` | 英雄移动、相机控制、装备外观与基础属性 |
+| `crates/benilla-app/src/survivors/mobility.rs` | F 键各职业专属位移技能 |
+| `crates/benilla-formats/src/talents.rs` | 底层现成的 WoW `Talent.dbc` 天赋树解析模块 |
+| `crates/benilla-app/src/ui_talent.rs` | 底层现成的天赋面板 UI 底座 |
+| `crates/warcraft-survivors/src/main.rs` | 原生桌面客户端启动入口 |
+
+---
+
+## 协议与法律声明
+
+- 本仓库中的引擎与玩法代码延续上游采用 **[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE)** 双开源协议；`third_party/` 下各子模块保留各自原开源协议。
+- 本项目与暴雪娱乐（Blizzard Entertainment）无任何隶属或赞助关系，**仓库内不托管、不分发行任何暴雪版权数据文件**。*World of Warcraft* 为 Blizzard Entertainment, Inc. 注册商标。
