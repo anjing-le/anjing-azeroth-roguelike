@@ -117,7 +117,7 @@ impl Locale {
             },
         )
     }
-    pub fn notice(self, n: Notice, key: char, click: bool) -> String {
+    pub fn notice(self, n: Notice, click: bool) -> String {
         match n {
             Notice::Approaching(name) => {
                 if self.zh() {
@@ -159,9 +159,9 @@ impl Locale {
             },
             Notice::Learn(m) => {
                 if self.zh() {
-                    format!("已学会{}！按 {key} 施放", mobility(m).0)
+                    format!("已学会{}！遇险自动施放", mobility(m).0)
                 } else {
-                    format!("You learned {m}! Press {key}.")
+                    format!("You learned {m}! Activates automatically in danger.")
                 }
             }
             Notice::Talent(n) => {
@@ -287,7 +287,7 @@ fn cjk_font() -> Option<Font> {
 
 pub(super) fn mobility(name: &str) -> (&'static str, &'static str) {
     match name {
-        "Charge" => ("冲锋", "冲向 25 码内最近的敌人，使其昏迷 1.5 秒。"),
+        "Concussion Blow" => ("震荡猛击", "使 6 码内最近的敌人昏迷 1.5 秒。"),
         "Blessing of Freedom" => ("自由祝福", "移动速度提高 60%，持续 5 秒。"),
         "Aspect of the Cheetah" => ("猎豹守护", "移动速度提高 70%，持续 4 秒。"),
         "Sprint" => ("疾跑", "移动速度提高 80%，持续 4 秒。"),
@@ -296,7 +296,7 @@ pub(super) fn mobility(name: &str) -> (&'static str, &'static str) {
             "让普通敌人失去目标，移动速度提高 40%，持续 4 秒。",
         ),
         "Ghost Wolf" => ("幽魂之狼", "化为幽魂之狼，移动速度提高 60%，持续 6 秒。"),
-        "Blink" => ("闪现术", "向前传送 18 码。"),
+        "Frost Nova" => ("冰霜新星", "冻结 8 码内的敌人 2.5 秒。"),
         "Howl of Terror" => ("恐惧嚎叫", "恐惧 12 码内的敌人，持续 4 秒。"),
         "Dash" => ("急奔", "移动速度提高 80%，持续 4 秒。"),
         _ => ("位移技能", "快速移动。"),

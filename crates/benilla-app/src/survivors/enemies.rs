@@ -414,6 +414,7 @@ pub(super) fn spawn_enemies(
 #[allow(clippy::type_complexity)]
 pub(super) fn move_enemies(
     time: Res<Time>,
+    mut rng: ResMut<Rng>,
     mut run: ResMut<Run>,
     world: WorldPoint,
     hero: Query<(Entity, &Transform), (With<Hero>, Without<Enemy>)>,
@@ -560,6 +561,9 @@ pub(super) fn move_enemies(
             && !hero_down
         {
             e.attack_cd = if e.boss { 1.0 } else { 1.3 };
+            if run.bonuses.defense.dodge > 0. && rng.f32() < run.bonuses.defense.dodge {
+                continue;
+            }
             let raw = e.damage * e.weaken;
             let taken = hero::hurt_hero(&mut run, ent, raw);
             fx.swing(ent, hero_e, taken);
@@ -573,6 +577,24 @@ pub(super) fn move_enemies(
                     run.thorns * run.stats().might,
                     false,
                 ));
+            }
+        }
+    }
+    if std::mem::take(&mut run.bonuses.defense.repel) {
+        fx.impact(hero_e, 642);
+        for (_, mut tf, mut en, _) in &mut enemies {
+            let off = flat(tf.translation - hpos);
+            if en.dead || off.length_squared() > 9. * 9. {
+                continue;
+            }
+            let step = if en.boss { 1.5 } else { 6. };
+            let pushed = confine(
+                selection.map_def(),
+                tf.translation + off.normalize_or(Vec3::X) * step,
+            );
+            tf.translation = ground(&world, pushed, tf.translation.y);
+            if !en.boss {
+                en.stun_t = en.stun_t.max(1.5);
             }
         }
     }

@@ -467,7 +467,7 @@ pub(super) fn setup_hud(
                 },
             ))
             .with_children(|col| {
-                col.spawn((MobilityKey, centered(f, "F", 18.0, Color::WHITE)));
+                col.spawn((MobilityKey, centered(f, "", 12.0, Color::WHITE)));
                 col.spawn((
                     Node {
                         width: Val::Px(MOBILITY_SIZE),
@@ -1646,7 +1646,7 @@ pub(super) fn refresh_hud(
                 }
                 _ => GOLD,
             };
-            banner = lang.notice(*notice, settings.key_mobility, settings.click_to_open_chest);
+            banner = lang.notice(*notice, settings.click_to_open_chest);
             *t -= time.delta_secs();
             if *t <= 0.0 {
                 run.banners.pop_front();
@@ -1789,7 +1789,7 @@ pub(super) fn fill_icons(
 /// The mobility button: shown once learned, its icon the class's spell, its sweep the cooldown.
 #[allow(clippy::type_complexity)]
 pub(super) fn refresh_mobility(
-    settings: Res<SurvivorsSettings>,
+    lang: Res<Locale>,
     mut key: Query<&mut Text, With<MobilityKey>>,
     run: Res<Run>,
     mut commands: Commands,
@@ -1798,9 +1798,10 @@ pub(super) fn refresh_mobility(
     sweep: Query<&MobilitySweep>,
     mut mats: ResMut<Assets<SweepUiMaterial>>,
 ) {
-    if settings.is_changed() {
-        if let Ok(mut text) = key.single_mut() {
-            text.0 = settings.key_mobility.to_string();
+    if let Ok(mut text) = key.single_mut() {
+        let label = lang.text("Auto", "自动");
+        if text.0 != label {
+            text.0 = label.into();
         }
     }
     let def = run.mobility();
@@ -2610,7 +2611,7 @@ pub(super) fn icon_tooltip(
                 )
                 .header(),
                 TipLine::new(
-                    format!("{} {}", lang.text("Press", "按"), settings.key_mobility),
+                    lang.text("Automatic when threatened", "遇险自动触发"),
                     Color::WHITE,
                 )
                 .right(

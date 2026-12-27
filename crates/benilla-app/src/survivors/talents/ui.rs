@@ -19,6 +19,9 @@ enum Action {
     Node(u32, u32),
     Mile(u32, usize),
     Plan(usize),
+    Utility(usize, bool),
+    Aim(Spec, bool),
+    Guide(Spec),
     Reset,
 }
 #[derive(Component)]
@@ -30,6 +33,8 @@ enum Detail {
 struct Focus {
     selected: Option<Action>,
     error: Option<Rejected>,
+    guide: Option<Spec>,
+    redraw: bool,
 }
 
 pub(super) fn plugin(app: &mut App) {
@@ -61,7 +66,13 @@ fn interact(
         let hover = *i != Interaction::None;
         let click = clicks.hit(e);
         let undo = hover && mouse.just_pressed(MouseButton::Right);
-        if hover && matches!(a, Action::Mile(..) | Action::Node(..)) && view.selected != Some(*a) {
+        if hover
+            && matches!(
+                a,
+                Action::Mile(..) | Action::Node(..) | Action::Utility(..) | Action::Aim(..)
+            )
+            && view.selected != Some(*a)
+        {
             view.selected = Some(*a);
             view.error = None;
         }
@@ -78,8 +89,20 @@ fn interact(
                 h.active_loadout = n;
                 view.selected = None;
             }
+            Action::Utility(row, right) if click => {
+                h.choices[h.active_loadout].utility[row] = right
+            }
+            Action::Aim(spec, single) if click => {
+                h.choices[h.active_loadout].single[spec as usize % 3] = single
+            }
+            Action::Guide(spec) if click => {
+                view.guide = Some(spec);
+                view.redraw = true;
+            }
             Action::Reset if click => {
                 book.clear();
+                h.choices[h.active_loadout] = default();
+                view.guide = None;
                 view.selected = None;
             }
             Action::Node(tab, id) => {
@@ -89,6 +112,50 @@ fn interact(
         }
         break;
     }
+}
+/// Intersection of a square and its 45-degree rotation is a regular octagon.
+fn octagon(
+    p: &mut ChildSpawnerCommands,
+    x: f32,
+    y: f32,
+    size: f32,
+    icon: u32,
+    action: Action,
+    active: bool,
+) {
+    let clip = |n: Node| Node {
+        overflow: Overflow::clip(),
+        ..n
+    };
+    p.spawn((Button, action, clip(at(x, y, size, size))))
+        .with_children(|c| {
+            for (inset, col) in [(0., if active { GOLD } else { EDGE }), (2., DARK)] {
+                let w = size - inset * 2.;
+                c.spawn((clip(at(inset, inset, w, w)), FocusPolicy::Pass))
+                    .with_children(|s| {
+                        s.spawn((
+                            at(0., 0., w, w),
+                            UiTransform::from_rotation(Rot2::degrees(45.)),
+                            BackgroundColor(col),
+                            FocusPolicy::Pass,
+                        ));
+                    });
+            }
+            let edge = size * 0.18;
+            c.spawn((
+                at(edge, edge, size - edge * 2., size - edge * 2.),
+                ImageNode::default(),
+                SpellIcon(icon),
+                FocusPolicy::Pass,
+            ));
+            if !active {
+                line(
+                    c,
+                    at(edge, edge, size - edge * 2., size - edge * 2.),
+                    Color::srgba(0., 0., 0., 0.58),
+                );
+            }
+        });
 }
 fn tint(lit: bool, deep: bool) -> Color {
     if lit {
@@ -127,7 +194,12 @@ fn draw(
     let (Some(ts), Some(mut assets)) = (talents, assets) else {
         return;
     };
-    if !pages.is_empty() && !account.is_changed() && !lang.is_changed() && !ts.is_added() {
+    if !pages.is_empty()
+        && !view.redraw
+        && !account.is_changed()
+        && !lang.is_changed()
+        && !ts.is_added()
+    {
         return;
     }
     for page in &pages {
@@ -141,19 +213,57 @@ fn draw(
     let book = &hero.talent_loadouts[hero.active_loadout];
     let t = Theme::new(*lang, &fonts);
     let w = width(n);
-    let side = 248.;
-    let cw = (w - side - 24.) / 3.;
+    if view.redraw {
+        view.redraw = false;
+    }
+    let side = 205.;
+    let common = 198.;
+    let cw = (w - common - side - 32.) / 3.;
+    let choices = hero.choices[hero.active_loadout];
+    let specs = crate::survivors::draft::branches(class.id);
+    let guide = view.guide.filter(|s| specs.contains(s)).unwrap_or_else(|| {
+        specs
+            .into_iter()
+            .max_by_key(|s| {
+                let info = &TREES[*s as usize];
+                (
+                    branch_points(ts.catalog.talents_in_tab(info.tab), book),
+                    crate::survivors::draft::pool(*s)[0] == class.start,
+                )
+            })
+            .unwrap_or(specs[0])
+    });
+    let best = route(&ts.catalog, guide, specs[(guide as usize + 1) % 3], LIMIT);
     let budget = account.shared_talent_points;
     let left = budget.saturating_sub(spent(book));
     let page=cmds.spawn((Page,at(0.,0.,w,H))).with_children(|p|{
+        p.spawn(frame(at(0.,0.,common,H),EDGE,DARK)).with_children(|b|{
+            t.center(b,at(0.,5.,common,30.),t.t("Class passives","通用天赋"),19.,GOLD);
+            t.center(b,at(0.,36.,common,20.),t.t("Choose one per row","每层二选一 · 自动生效"),13.,MUTE);
+            for row in 0..4 {
+                let y=70.+row as f32*119.;
+                line(b,at(26.,y+26.,common-52.,2.),EDGE);
+                if row<3 {line(b,at(98.,y+50.,2.,93.),EDGE);}
+                for j in 0..2 {
+                    let right=j==1;
+                    let chosen=choices.utility[row]==right;
+                    let x=4.+j as f32*94.;
+                    let opt=forks::OPTIONS[row][j];
+                    octagon(b,x+18.,y,54.,opt.icon,Action::Utility(row,right),chosen);
+                    t.center(b,at(x,y+59.,90.,36.),t.t(opt.name.0,opt.name.1),14.,if chosen {GOLD}else{MUTE});
+                }
+            }
+            t.center(b,at(8.,534.,common-16.,40.),t.t("Free · Saved per preset","免费切换 · 随方案保存"),13.,GREEN);
+        });
         for (i,tab) in ts.catalog.tabs_for_class(hero.race,class.id).into_iter().take(3).enumerate(){
             let Some(info)=branch(tab.id)else{continue};
             let nodes=ts.catalog.talents_in_tab(tab.id);
             let total=branch_points(nodes,book);
-            let x=i as f32*(cw+8.);
-            p.spawn(frame(at(x,0.,cw,H),EDGE,DARK)).with_children(|b|{
+            let x=common+8.+i as f32*(cw+8.);
+            let guiding=info.spec==guide;
+            p.spawn(frame(at(x,0.,cw,H),if guiding{GOLD}else{EDGE},DARK)).with_children(|b|{
                 let name=t.t(&tab.name,info.zh);
-                t.center(b,at(0.,3.,cw,32.),format!("{name}   ·   {total}"),19.,GOLD);
+                t.button(b,at(3.,2.,cw-8.,32.),Action::Guide(info.spec),format!("{name}   ·   {total}"),guiding);
                 let inner=cw-6.;
                 // The four quadrants cover the 300 × 331 TalentFrame background.
                 for (q,suffix) in ["TopLeft","TopRight","BottomLeft","BottomRight"].iter().enumerate(){
@@ -162,12 +272,12 @@ fn draw(
                     let x=if q%2==0{0.}else{256.};
                     let y=if q<2{0.}else{256.};
                     let sw=if x==0.{256.}else{44.};let sh=if y==0.{256.}else{75.};
-                    b.spawn((at(2.+inner*x/300.,37.+404.*y/331.,inner*sw/300.+0.5,404.*sh/331.+0.5),
+                    b.spawn((at(2.+inner*x/300.,37.+350.*y/331.,inner*sw/300.+0.5,350.*sh/331.+0.5),
                         ImageNode{image:img,rect:Some(Rect::new(0.,0.,sw,sh)),color:Color::srgba(0.72,0.72,0.72,0.73),..default()},FocusPolicy::Pass));
                 }
-                line(b,at(2.,37.,22.,404.),Color::srgba(0.,0.,0.,0.62));
+                line(b,at(2.,37.,22.,350.),Color::srgba(0.,0.,0.,0.62));
                 let cx=|col:u32|24.+(cw-30.)*(col as f32+0.5)/4.;
-                let cy=|row:u32|66.+57.5*row as f32;
+                let cy=|row:u32|60.+50.*row as f32;
                 for j in 0..7 {
                     t.center(b,at(1.,cy(j)-11.,24.,22.),format!("{}",j*5),12.,tint(total>=j*5,false));
                 }
@@ -185,6 +295,10 @@ fn draw(
                     let full=u32::from(r)==max;
                     let unlocked=eligible(nodes,n,book);
                     let col=if full{GOLD}else if r>0 || unlocked&&left>0 {GREEN}else if !unlocked && n.prereq_talent!=0 {RED}else{MUTE};
+                    let suggested=rank(&best,n.id);
+                    if suggested>r {
+                        line(b,at(cx(n.col)-23.,cy(n.row)-24.,47.,47.),if unlocked{hud::rgb(0x5cc8ef)}else{hud::rgb(0x32637e)});
+                    }
                     b.spawn((Button,Action::Node(tab.id,n.id),frame(at(cx(n.col)-21.,cy(n.row)-22.,43.,43.),col,DARK)))
                     .with_children(|cell|{
                         cell.spawn((at(1.,1.,39.,39.),ImageNode::default(),SpellIcon(n.ranks[usize::from(r.saturating_sub(1))]),FocusPolicy::Pass));
@@ -192,6 +306,13 @@ fn draw(
                         line(cell,at(15.,29.,32.,17.),Color::BLACK);
                         t.center(cell,at(15.,29.,32.,17.),format!("{r}/{max}"),13.,col);
                     });
+                }
+                for j in 0..2 {
+                    let opt=forks::OPTIONS[4][j];
+                    let x=6.+j as f32*cw*0.5;
+                    let active=choices.single[info.spec as usize%3]==(j==1);
+                    octagon(b,x,397.,38.,opt.icon,Action::Aim(info.spec,j==1),active);
+                    t.center(b,at(x+38.,393.,cw*0.5-46.,45.),t.t(opt.name.0,opt.name.1),13.,if active&&total>=10{GREEN}else{MUTE});
                 }
                 for (i,m) in info.milestones.iter().enumerate(){
                     let need=(i+1) as u32*10;
@@ -207,7 +328,7 @@ fn draw(
         }
         p.spawn(frame(at(w-side,0.,side,H),EDGE,DARK)).with_children(|b|{
             t.center(b,at(0.,7.,side,30.),t.t("Talent loadout","天赋方案"),20.,GOLD);
-            for i in 0..3 {t.button(b,at(12.+75.*i as f32,44.,70.,34.),Action::Plan(i),["I","II","III"][i],hero.active_loadout==i);}
+            for i in 0..3 {t.button(b,at(8.+63.*i as f32,44.,58.,34.),Action::Plan(i),["I","II","III"][i],hero.active_loadout==i);}
             t.label(b,at(14.,89.,side-28.,24.),format!("{}   {left} / {budget}",t.t("Available","可用点数")),16.,GREEN);
             t.label(b,at(14.,117.,side-28.,22.),format!("{}   {budget} / 51",t.t("Account","账号点数")),15.,PALE);
             let xp=if budget==LIMIT{COST}else{account.talent_xp.min(COST)};
@@ -222,7 +343,7 @@ fn draw(
                 });
             }
             line(b,at(13.,480.,side-26.,1.),EDGE);
-            t.label(b,at(15.,486.,side-30.,90.),t.t("Left click to learn. Right click to refund. Invest 5 points per row. Your leading tree draws more often.","左键加点，右键退点。每投入 5 点解锁下一层。投入最多的专精提高对应技能抽取权重。"),14.,MUTE);
+            t.label(b,at(13.,486.,side-26.,90.),t.t("Click a tree header for its blue route. Left: learn. Right: refund. Five points per row.","点树名切换推荐流派。蓝框标出路线。左键加点，右键退点，每 5 点解锁一层。"),14.,hud::rgb(0x89cbe8));
         });
     }).id();
     cmds.entity(parent).add_child(page);
@@ -262,6 +383,16 @@ fn describe(
         }
     };
     match view.selected {
+        Some(a @ (Action::Utility(..) | Action::Aim(..))) => {
+            let (row, right) = match a {
+                Action::Utility(x, r) => (x, r),
+                Action::Aim(_, r) => (4, r),
+                _ => unreachable!(),
+            };
+            let opt = forks::OPTIONS[row][usize::from(right)];
+            title = lang.text(opt.name.0, opt.name.1).into();
+            body = lang.text(opt.effect.0, opt.effect.1).into();
+        }
         Some(Action::Mile(tab, i)) => {
             let Some(tree) = branch(tab) else { return };
             let m = &tree.milestones[i];

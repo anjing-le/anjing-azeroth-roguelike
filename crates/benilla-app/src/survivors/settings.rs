@@ -58,7 +58,6 @@ pub(super) struct SurvivorsSettings {
     pub sound_in_background: bool,
     pub key_reroll: char,
     pub key_banked_levelup: char,
-    pub key_mobility: char,
 }
 
 impl Default for SurvivorsSettings {
@@ -91,7 +90,6 @@ impl Default for SurvivorsSettings {
             sound_in_background: false,
             key_reroll: 'R',
             key_banked_levelup: 'L',
-            key_mobility: 'F',
         }
     }
 }
@@ -128,14 +126,12 @@ impl SurvivorsSettings {
         ] {
             *v = v.clamp(0.0, 1.0);
         }
-        let [a, b, c] = [self.key_reroll, self.key_banked_levelup, self.key_mobility]
-            .map(|k| k.to_ascii_uppercase());
-        (self.key_reroll, self.key_banked_levelup, self.key_mobility) =
-            if [a, b, c].into_iter().all(bindable) && a != b && a != c && b != c {
-                (a, b, c)
-            } else {
-                ('R', 'L', 'F')
-            };
+        let [a, b] = [self.key_reroll, self.key_banked_levelup].map(|k| k.to_ascii_uppercase());
+        (self.key_reroll, self.key_banked_levelup) = if bindable(a) && bindable(b) && a != b {
+            (a, b)
+        } else {
+            ('R', 'L')
+        };
     }
 
     pub fn load() -> Self {
@@ -190,7 +186,7 @@ mod tests {
         let mut p: SurvivorsSettings =
             serde_json::from_str(r#"{"key_mobility":"L","hud_scale":9}"#).unwrap();
         p.normalize();
-        assert_eq!(p.key_mobility, 'F');
+        assert_eq!(p.key_banked_levelup, 'L');
         assert_eq!(p.hud_scale, 1.4);
         assert!(p.show_timer);
         assert_eq!(

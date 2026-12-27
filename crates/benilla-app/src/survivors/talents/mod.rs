@@ -1,6 +1,8 @@
 //! The original grid is read from the player's MPQ. Points are an account-wide budget:
 //! spending one in a loadout consumes nothing in any other loadout or class.
 mod effects;
+mod forks;
+pub(super) use forks::{rescue, route, ward, Choices, Defense};
 mod nodes;
 mod trees;
 mod ui;
@@ -195,6 +197,7 @@ fn equip(mut run: ResMut<Run>, a: Res<AccountSave>, talents: Option<Res<Talents>
         a.shared_talent_points,
         &h.talent_loadouts[h.active_loadout],
     );
+    forks::equip(&mut run.bonuses, class, h.choices[h.active_loadout]);
 }
 
 pub(super) fn weight(b: &RunBonuses, key: &str) -> f32 {

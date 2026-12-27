@@ -69,6 +69,7 @@ pub(super) struct HeroProfile {
     pub sex: u8,
     pub appearance: Appearance,
     pub talent_loadouts: [HashMap<String, u8>; 3],
+    pub choices: [super::talents::Choices; 3],
     pub active_loadout: usize,
     pub collected_gear: HashSet<String>,
     pub equipped_gear: [Option<String>; 10],

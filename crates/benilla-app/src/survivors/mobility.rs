@@ -1,22 +1,18 @@
-//! The class's mobility spell: learned at [`LEARN_LEVEL`], cast only on `F`, never by itself. Each
-//! is the class's own signature escape: a mage blinks, a rogue sprints, a warrior charges.
+//! Class defenses activate automatically under pressure, without steering the hero.
 
 use bevy::prelude::*;
 
 use super::enemies::Enemy;
 use super::hero::{self, Hero};
-use super::units::{flat, Fx};
+use super::units::Fx;
 use super::{Phase, Run};
-use benilla_world::world_point::WorldPoint;
 
 pub(super) const LEARN_LEVEL: u32 = 5;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Move {
-    /// Jump this many yards along the way the hero faces.
-    Blink(f32),
-    /// Rush at the nearest enemy within this many yards, stunning it; else lunge that far.
-    Charge(f32),
+    Stun(f32),
+    Freeze(f32),
     /// Run faster by this factor for `secs`.
     Haste(f32),
     /// Haste, and enemies lose the hero (they stop chasing) for `secs`.
@@ -43,12 +39,12 @@ static MOBILITY: &[(u8, Mobility)] = &[
     (
         1,
         Mobility {
-            spell: 100,
-            name: "Charge",
-            kind: Move::Charge(25.0),
+            spell: 12809,
+            name: "Concussion Blow",
+            kind: Move::Stun(6.0),
             cooldown: 8.0,
             secs: 1.5,
-            desc: "Charge the nearest enemy within 25 yards, stunning it.",
+            desc: "Stun the closest attacker within 6 yards for 1.5 sec.",
         },
     ),
     (
@@ -109,12 +105,12 @@ static MOBILITY: &[(u8, Mobility)] = &[
     (
         8,
         Mobility {
-            spell: 1953,
-            name: "Blink",
-            kind: Move::Blink(18.0),
+            spell: 122,
+            name: "Frost Nova",
+            kind: Move::Freeze(8.0),
             cooldown: 10.0,
-            secs: 0.0,
-            desc: "Teleport 18 yards forward.",
+            secs: 2.5,
+            desc: "Freeze enemies within 8 yards for 2.5 sec.",
         },
     ),
     (
@@ -168,94 +164,69 @@ impl Run {
     }
 }
 
-/// `F`: cast the mobility if it is learned and ready; ticks the cooldown and the running effect.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn cast_mobility(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    prefs: Res<super::settings::SurvivorsSettings>,
     phase: Res<State<Phase>>,
     mut run: ResMut<Run>,
-    world: WorldPoint,
-    mut hero: Query<(Entity, &mut Transform), With<Hero>>,
+    hero: Query<(Entity, &Transform), With<Hero>>,
     mut enemies: Query<(Entity, &Transform, &mut Enemy), Without<Hero>>,
-    selection: Res<super::Selection>,
-    aim: Res<hero::AimPoint>,
     mut fx: Fx,
 ) {
+    if *phase.get() != Phase::Playing || run.dead_t.is_some() || time.delta_secs() <= 0. {
+        return;
+    }
     let dt = time.delta_secs();
     let m = &mut run.mobile;
     m.cd = (m.cd - dt).max(0.0);
     m.haste_t = (m.haste_t - dt).max(0.0);
     m.vanish_t = (m.vanish_t - dt).max(0.0);
-    if *phase.get() != Phase::Playing
-        || run.dead_t.is_some()
-        || !keys.just_pressed(super::settings::key(prefs.key_mobility))
-    {
-        return;
-    }
     let Some(def) = run.mobility() else { return };
-    if run.mobile.cd > 0.0 {
+    if run.mobile.cd > 0. {
         return;
     }
-    let Ok((me, mut tf)) = hero.single_mut() else {
-        return;
-    };
+    let Ok((me, tf)) = hero.single() else { return };
     let pos = tf.translation;
-    let facing = tf.rotation * Vec3::NEG_Z;
-    let facing = flat(facing).normalize_or(Vec3::NEG_Z);
-    // Aimed at the cursor where there is one, else straight ahead.
-    let cursor = aim.0.filter(|a| flat(*a - pos).length() > 0.5);
-    let toward = cursor.map_or(facing, |a| flat(a - pos).normalize());
-    // Keep any jump inside the battleground's leash.
-    let map = selection.map_def();
-    let center = hero::arena(map);
-    let leash = |p: Vec3| {
-        let off = flat(p - center);
-        if off.length() > map.leash {
-            center + off.normalize() * map.leash
-        } else {
-            p
+    let mut near = 0;
+    let mut closest = None;
+    let mut dist = f32::MAX;
+    for (id, t, en) in &enemies {
+        if en.dead || en.orb() {
+            continue;
         }
-    };
-    let ground = |p: Vec3| world.terrain_height_under(p).unwrap_or(p.y);
+        let d = hero::reach(pos, t.translation);
+        if d <= 6. {
+            near += 1;
+        }
+        if d < dist {
+            dist = d;
+            closest = Some(id);
+        }
+    }
+    if near < 3 && dist > 2.5 && !(dist < 6. && run.hp < run.stats().max_hp * 0.50) {
+        return;
+    }
     match def.kind {
-        Move::Blink(yd) => {
-            fx.cast(me, def.spell, &[me], None);
-            // To the cursor, or as far as the spell reaches toward it.
-            let far = cursor.map_or(yd, |a| flat(a - pos).length().min(yd));
-            tf.rotation = Quat::from_rotation_y(super::units::yaw_toward(toward));
-            let mut to = leash(pos + toward * far);
-            to.y = ground(to);
-            tf.translation = to;
+        Move::Stun(reach) => {
+            if dist > reach {
+                return;
+            }
+            let Some(target) = closest else { return };
+            if let Ok((_, _, mut en)) = enemies.get_mut(target) {
+                en.stun_t = en
+                    .stun_t
+                    .max(if en.boss { def.secs * 0.3 } else { def.secs });
+                fx.cast(me, def.spell, &[target], None);
+            }
         }
-        Move::Charge(yd) => {
-            // The enemy in reach nearest the cursor (or the hero, with none).
-            let mark = cursor.unwrap_or(pos);
-            let target = enemies
-                .iter()
-                .filter(|(_, t, e)| !e.dead && hero::reach(pos, t.translation) <= yd)
-                .map(|(e, t, _)| (e, t.translation, hero::reach(mark, t.translation)))
-                .min_by(|a, b| a.2.total_cmp(&b.2));
-            let to = match target {
-                Some((e, at, _)) => {
-                    if let Ok((_, _, mut en)) = enemies.get_mut(e) {
-                        en.stun_t = en.stun_t.max(def.secs);
-                    }
-                    let dir = flat(at - pos).normalize_or(facing);
-                    tf.rotation = Quat::from_rotation_y(super::units::yaw_toward(dir));
-                    fx.cast(me, def.spell, &[e], None);
-                    at - dir * 1.5
+        Move::Freeze(radius) => {
+            fx.cast(me, def.spell, &[], Some(pos));
+            for (_, t, mut en) in &mut enemies {
+                if !en.dead && hero::reach(pos, t.translation) <= radius {
+                    en.root_t = en
+                        .root_t
+                        .max(if en.boss { def.secs * 0.3 } else { def.secs });
                 }
-                None => {
-                    fx.cast(me, def.spell, &[me], None);
-                    tf.rotation = Quat::from_rotation_y(super::units::yaw_toward(toward));
-                    pos + toward * yd * 0.5
-                }
-            };
-            let mut to = leash(to);
-            to.y = ground(to);
-            tf.translation = to;
+            }
         }
         Move::Haste(x) => {
             fx.cast(me, def.spell, &[me], None);

@@ -41,15 +41,13 @@ enum Page {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Binding {
-    Mobility,
     Reroll,
     Levels,
 }
 impl Binding {
-    const ALL: [Self; 3] = [Self::Mobility, Self::Reroll, Self::Levels];
+    const ALL: [Self; 2] = [Self::Reroll, Self::Levels];
     fn value(self, s: &SurvivorsSettings) -> char {
         match self {
-            Self::Mobility => s.key_mobility,
             Self::Reroll => s.key_reroll,
             Self::Levels => s.key_banked_levelup,
         }
@@ -59,7 +57,6 @@ impl Binding {
             return false;
         }
         match self {
-            Self::Mobility => s.key_mobility = k,
             Self::Reroll => s.key_reroll = k,
             Self::Levels => s.key_banked_levelup = k,
         }
@@ -274,7 +271,6 @@ impl Page {
             Self::Keys => {
                 const {
                     &[
-                        ("Mobility skill", "位移技能", Key(Binding::Mobility)),
                         ("Reroll choices", "重抽选项", Key(Binding::Reroll)),
                         ("Use banked levels", "展开保留的升级", Key(Binding::Levels)),
                     ]
@@ -1102,7 +1098,7 @@ mod tests {
     #[test]
     fn controls_cover_saved_settings_without_clobbering_other_keys() {
         let mut s = SurvivorsSettings::default();
-        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 28);
+        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 27);
         for key in ['W', 'G', 'C', 'R', '1'] {
             assert!(!Binding::Levels.set(&mut s, key));
         }

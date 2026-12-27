@@ -584,6 +584,7 @@ pub(super) fn hurt_hero(run: &mut Run, source: Entity, raw: f32) -> f32 {
     }
     run.hp -= dmg;
     super::talents::on_wound(run, dmg, ward && run.shield <= 0.);
+    super::talents::rescue(run);
     dmg
 }
 
@@ -613,6 +614,7 @@ pub(super) fn hero_vitals(
     for t in [&mut r.shield_t, &mut r.immune_t, &mut r.thorns_t] {
         *t = (*t - dt).max(0.0);
     }
+    super::talents::ward(r, stats.max_hp);
     let mut heal = stats.regen * dt;
     if run.heal_t > 0.0 {
         heal += run.heal_rate * dt.min(run.heal_t);

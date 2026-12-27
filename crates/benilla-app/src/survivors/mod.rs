@@ -364,6 +364,7 @@ pub(super) enum Notice {
 pub(super) struct RunBonuses {
     combat: math::Combat,
     talents: talents::Build,
+    defense: talents::Defense,
     gear: gear::Loadout,
     pub might: f32,
     pub max_hp: f32,
