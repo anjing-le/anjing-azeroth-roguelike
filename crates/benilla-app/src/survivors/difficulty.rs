@@ -165,12 +165,12 @@ pub(super) struct Rules {
 
 pub(super) fn setup(
     mut r: ResMut<Run>,
-    a: Res<AccountSave>,
+    mut a: ResMut<AccountSave>,
     pick: Res<DifficultyPick>,
     sel: Res<Selection>,
     mut time: ResMut<Time<Virtual>>,
 ) {
-    let z = zones::index(sel.map).unwrap_or_default();
+    let z = zones::progress_zone(sel.map).unwrap_or_default();
     let d = Difficulty::from_key(&pick.0);
     let d = if d.playable(&a, z) {
         d
@@ -179,6 +179,11 @@ pub(super) fn setup(
     };
     r.journey.zone = z;
     r.difficulty = d;
+    if zones::hall(sel.map) && zones::halls_open(&a) {
+        r.journey.hall = Some(sel.map);
+        r.journey.cleared = true;
+        super::endgame::next_floor(&mut r, &mut a);
+    }
     time.set_relative_speed(d.speed());
     for k in ["gear_drop", "talent_xp"] {
         r.bonuses.nums.insert(k.into(), d.drops());

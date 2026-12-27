@@ -1005,7 +1005,9 @@ fn zone_panel(
                     justify_content: JustifyContent::FlexEnd,
                     ..rect(191., 0., 65., 30.)
                 },
-                if z.unlocked {
+                if super::zones::hall(z.map) && z.unlocked {
+                    t.t("Endless", "无尽").into()
+                } else if z.unlocked {
                     format!("{lo}-{hi}")
                 } else {
                     t.t("Locked", "未解锁").into()
@@ -1068,7 +1070,18 @@ fn zone_panel(
         12.,
         MUTE,
     );
-    if let Some(zone) = rows.iter().find(|z| z.map == sel.map) {
+    if super::zones::hall(sel.map) {
+        let boss = data::roster(sel.map).bosses.last().unwrap();
+        label(
+            ui,
+            t,
+            rect(20., 414., SIDE - 36., 31.),
+            t.t(boss.name, i18n::boss(boss.name)),
+            17.,
+            GOLD,
+        );
+        label(ui,t,rect(20.,450.,SIDE-38.,106.),t.t("Endless hall. Start at floor 1. Clear a round in 90s or survive the timer. Double bosses from floor 3. ESC extracts with all rewards.","终局无尽殿堂，从第 1 层开始。击杀首领或坚持 90 秒进层，第 3 层起挑战双首领。按 Esc 撤离，保留全部收益。"),15.,PALE);
+    } else if let Some(zone) = rows.iter().find(|z| z.map == sel.map) {
         let pitch = (155. / zone.timeline.len().max(1) as f32).min(29.);
         for (i, &(sec, name)) in zone.timeline.iter().enumerate() {
             let y = 412. + i as f32 * pitch;
@@ -1431,9 +1444,13 @@ mod tests {
     fn default_lobby_matches_all_real_spawn_schedules() {
         let catalog = super::super::zones::catalog(&AccountSave::default(), 5);
         let zones = catalog.rows();
-        assert_eq!(zones.len(), 13);
+        assert_eq!(zones.len(), 15);
         for (z, row) in zones.into_iter().enumerate() {
             assert_eq!(catalog.available(row.map), z == 0);
+            if super::super::zones::hall(row.map) {
+                assert!(row.timeline.is_empty());
+                continue;
+            }
             let roster = data::roster(row.map);
             assert_eq!(row.timeline.len(), roster.bosses.len());
             for (i, &(seconds, key)) in row.timeline.iter().enumerate() {

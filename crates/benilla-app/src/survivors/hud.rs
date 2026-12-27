@@ -945,7 +945,7 @@ pub(super) fn menu_preview(
         ),
         With<Hero>,
     >,
-    world: benilla_world::world_point::WorldPoint,
+    world: crate::survivors::zones::ground::Ground,
     mut shown: Local<Option<(usize, u32, super::profile::Appearance, usize)>>,
 ) {
     if !heroes.is_empty() && !selection.is_changed() && !account.is_changed() && !gear.is_changed()

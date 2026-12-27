@@ -8,6 +8,7 @@ use super::{
     *,
 };
 use crate::creature_anim::{move_flags, MovementState};
+use crate::survivors::zones::ground::Ground;
 use crate::survivors::{
     abilities::{Hit, Params, PendingHits},
     data::{AbilityDef, Effect, Kind},
@@ -16,7 +17,6 @@ use crate::survivors::{
     units::{self, flat, Fx, UnitSpec},
     Rng, Stats,
 };
-use benilla_world::world_point::WorldPoint;
 
 #[derive(Debug, Default, Clone)]
 pub(in crate::survivors) struct Build {
@@ -816,7 +816,7 @@ pub(in crate::survivors) fn pulse(
 pub(in crate::survivors) fn summon_tick(
     time: Res<Time>,
     r: Res<Run>,
-    world: WorldPoint,
+    world: Ground,
     hero: Query<&Transform, (With<Hero>, Without<Ally>)>,
     enemies: Query<(Entity, &Transform, &Enemy), Without<Ally>>,
     mut allies: Query<(Entity, &mut Ally, &mut Transform, &mut MovementState)>,

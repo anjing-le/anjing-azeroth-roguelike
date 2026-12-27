@@ -185,6 +185,36 @@ impl AccountSave {
     }
 
     fn normalize(&mut self) {
+        for (old, new) in [
+            ("ungoro_crater", "zulfarrak"),
+            ("feralas", "azshara"),
+            ("scholomance", "stratholme"),
+        ] {
+            for key in &mut self.unlocked_zones {
+                if key == old {
+                    *key = new.into();
+                }
+            }
+            if let Some(value) = self.max_heroic_by_zone.remove(old) {
+                let n = self.max_heroic_by_zone.entry(new.into()).or_default();
+                *n = (*n).max(value);
+            }
+            let prefix = format!("{old}:");
+            let previous: Vec<_> = self
+                .gear_misses
+                .keys()
+                .filter(|k| k.starts_with(&prefix))
+                .cloned()
+                .collect();
+            for key in previous {
+                let misses = self.gear_misses.remove(&key).unwrap_or_default();
+                let n = self
+                    .gear_misses
+                    .entry(key.replacen(old, new, 1))
+                    .or_default();
+                *n = (*n).max(misses);
+            }
+        }
         super::companion::normalize(&mut self.companions);
         super::perks::normalize(self);
         self.shared_talent_points = self.shared_talent_points.min(51);

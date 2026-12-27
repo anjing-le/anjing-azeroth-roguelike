@@ -9,7 +9,7 @@ use super::{
     Run,
 };
 use crate::creature_anim::{move_flags, MovementState};
-use benilla_world::world_point::WorldPoint;
+use crate::survivors::zones::ground::Ground;
 use bevy::prelude::*;
 
 pub(super) struct Companion {
@@ -90,7 +90,7 @@ pub(super) fn fetch(
     time: Res<Time>,
     mut run: ResMut<Run>,
     a: Res<AccountSave>,
-    world: WorldPoint,
+    world: Ground,
     hero: Query<&Transform, (With<Hero>, Without<Pet>)>,
     mut pets: Query<(&Pet, &mut Transform, &mut MovementState)>,
     mut gems: Query<(Entity, &Transform, &mut Gem), Without<Pet>>,

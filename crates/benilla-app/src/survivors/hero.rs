@@ -1,7 +1,7 @@
 //! The hero: its body, WASD movement over the terrain, the chase camera, and its health.
 
+use crate::survivors::zones::ground::Ground;
 use benilla_world::view::WorldCamera;
-use benilla_world::world_point::WorldPoint;
 use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
@@ -127,7 +127,7 @@ pub(super) fn aim_cursor(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cams: Query<(&Camera, &Transform), With<WorldCamera>>,
     hero: Query<&Transform, CameraSubject>,
-    world: WorldPoint,
+    world: Ground,
     mut aim: ResMut<AimPoint>,
 ) {
     let point = (|| {
@@ -296,7 +296,7 @@ pub(super) fn drive_hero(
     aim: Res<AimPoint>,
     prefs: Res<SurvivorsSettings>,
     mut destination: Local<Option<Vec3>>,
-    world: WorldPoint,
+    world: Ground,
     auto: Option<Res<super::auto::Auto>>,
     loading: Res<crate::loading_screen::LoadingScreen>,
     mut player: ResMut<crate::player::Player>,
@@ -500,7 +500,7 @@ pub(super) fn place_camera(
     phase: Res<State<Phase>>,
     mut rig: ResMut<CamRig>,
     player: Res<crate::player::Player>,
-    world: WorldPoint,
+    world: Ground,
     hero: Query<(&Transform, &MovementState), CameraSubject>,
     mut cams: Query<&mut Transform, With<WorldCamera>>,
 ) {

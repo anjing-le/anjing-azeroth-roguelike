@@ -60,6 +60,8 @@ impl Plugin for SurvivorsPlugin {
             .init_resource::<Rng>()
             .insert_resource(i18n::Locale::load())
             .init_resource::<Selection>()
+            .init_resource::<zones::ground::Street>()
+            .add_systems(PreUpdate, zones::ground::prepare)
             .insert_resource(profile::AccountSave::load())
             .add_plugins(gear::plugin)
             .add_plugins(perks::plugin)

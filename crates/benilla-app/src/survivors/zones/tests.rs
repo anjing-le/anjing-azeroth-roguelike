@@ -11,7 +11,7 @@ use std::collections::HashSet;
 fn one_campaign_drives_menu_timing_enemies_and_drops() {
     let a = AccountSave::default();
     let lobby = catalog(&a, map(0));
-    assert_eq!(lobby.zones.len(), 13);
+    assert_eq!(lobby.zones.len(), 15);
     assert!(lobby.zones[0].unlocked);
     assert!(lobby.zones[1..].iter().all(|z| !z.unlocked));
     assert_eq!(TIMES, [90, 210, 330, 450, 600]);
@@ -27,7 +27,7 @@ fn one_campaign_drives_menu_timing_enemies_and_drops() {
     assert_eq!(rings(600.), 5);
     let mut ids = HashSet::new();
     let mut minutes = HashSet::new();
-    for (i, row) in lobby.zones.iter().enumerate() {
+    for (i, row) in lobby.zones.iter().take(ZONES.len()).enumerate() {
         assert_eq!(index(row.map), Some(i));
         let roster = data::roster(row.map);
         assert!(ids.insert(row.map));
@@ -115,7 +115,7 @@ fn outdoor_ground_and_every_mob_are_present_in_the_local_client() {
     let path = benilla_formats::wow_data_or_skip!();
     let mut c = open_chain(&path).unwrap();
     let areas = [
-        87, 799, 3277, 490, 3358, 357, 2177, 85, 3057, 254, 2298, 2737, 2277,
+        87, 799, 3277, 1176, 3358, 1225, 2177, 85, 3057, 254, 2017, 2737, 2277,
     ];
     let maps = load_map_catalog(&mut c).unwrap();
     let creatures = load_creature_catalog(&mut c).unwrap();
@@ -124,6 +124,9 @@ fn outdoor_ground_and_every_mob_are_present_in_the_local_client() {
         let def = &data::MAPS[map(i)];
         let [x, y, h] = def.center;
         let tiles = load_tiles_around(&mut c, maps.directory(def.map).unwrap(), x, y, 1).unwrap();
+        let street = (def.map == 329).then(|| {
+            super::ground::Street::from_mpq(&mut c, crate::survivors::hero::arena(def)).unwrap()
+        });
         let ground = |p: [f32; 3]| {
             let k = world_to_tile(p[0], p[1]);
             let tile = &tiles.iter().find(|(pos, _)| *pos == k).unwrap().1;
@@ -134,7 +137,10 @@ fn outdoor_ground_and_every_mob_are_present_in_the_local_client() {
                 def.name
             );
             (
-                terrain_height_at(&tile.chunks, p).unwrap(),
+                street.as_ref().map_or_else(
+                    || terrain_height_at(&tile.chunks, p).unwrap(),
+                    |s| s.height(benilla_assets::coords::wow_to_bevy(p)),
+                ),
                 area_id_at(&tile.chunks, p).unwrap(),
             )
         };

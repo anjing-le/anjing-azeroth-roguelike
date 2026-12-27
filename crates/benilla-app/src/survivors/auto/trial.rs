@@ -68,7 +68,7 @@ pub(in crate::survivors) fn stage(
     hero: Query<&Transform, (With<Hero>, Without<Enemy>)>,
     mut bosses: Query<(Entity, &mut Transform, &mut Enemy, &zones::combat::Boss)>,
     caches: Query<&Transform, (With<BossChest>, Without<Enemy>)>,
-    world: benilla_world::world_point::WorldPoint,
+    world: crate::survivors::zones::ground::Ground,
     current: Res<benilla_world::world_map::CurrentMap>,
     loading: Res<crate::loading_screen::LoadingScreen>,
     mut hits: MessageWriter<Hit>,

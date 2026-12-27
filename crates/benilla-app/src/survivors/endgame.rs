@@ -18,7 +18,7 @@ use super::{
     zones, Notice, Phase, Run, RunEntity, Selection,
 };
 use crate::glue::GlueClicks;
-use benilla_world::world_point::WorldPoint;
+use crate::survivors::zones::ground::Ground;
 use bevy::prelude::*;
 
 /// COT_portal01: an upright, two-sided animated portal with stone surround.
@@ -28,6 +28,7 @@ pub(super) const FLOOR_SECONDS: f32 = 90.;
 #[derive(Debug, Default)]
 pub(super) struct Journey {
     pub zone: usize,
+    pub hall: Option<usize>,
     pub began: f32,
     pub kill_start: u32,
     pub boss_start: u32,
@@ -45,6 +46,11 @@ pub(super) struct Journey {
     pub packs: u32,
 }
 impl Run {
+    pub fn arena_index(&self) -> usize {
+        self.journey
+            .hall
+            .unwrap_or_else(|| zones::map(self.journey.zone))
+    }
     pub fn clock(&self) -> f32 {
         (self.elapsed - self.journey.began).max(0.)
     }
@@ -107,6 +113,11 @@ fn extract(
 
 fn opened(r: &mut Run, a: &mut AccountSave, event: &BossChestOpened) {
     let z = r.journey.zone;
+    if r.journey.hall == Some(event.map) {
+        r.earn_marks(a, 12);
+        r.coins(a, 55);
+        return;
+    }
     if zones::index(event.map) != Some(z) {
         return;
     }
@@ -145,7 +156,7 @@ pub(super) fn after_offers(r: &Run) -> Phase {
     }
 }
 
-fn next_floor(r: &mut Run, a: &mut AccountSave) {
+pub(super) fn next_floor(r: &mut Run, a: &mut AccountSave) {
     let f = r.journey.floor;
     if f > 0 {
         let xp = ((120. + 20. * f as f32) * r.difficulty.drops()).round() as u32;
@@ -393,7 +404,7 @@ fn open_gate(
     mut commands: Commands,
     mut r: ResMut<Run>,
     hero: Query<&Transform, With<Hero>>,
-    world: WorldPoint,
+    world: Ground,
     lang: Res<Locale>,
     fonts: Res<HudFont>,
     rig: Res<hero::CamRig>,

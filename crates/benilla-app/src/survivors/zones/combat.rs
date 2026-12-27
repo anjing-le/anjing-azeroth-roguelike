@@ -1,6 +1,7 @@
 //! Boss telegraphs, attacks and affixes. Every warning owns its local MPQ effect.
 //! All deadlines use the run clock, so cards, menus and loading screens stop them.
 use super::{skills, Skill};
+use crate::survivors::zones::ground::Ground;
 use crate::survivors::{
     data,
     enemies::{self, Enemy, Loot, Rank, Spawner},
@@ -11,7 +12,6 @@ use crate::survivors::{
 use benilla_world::{
     instance_tint::{self, InstanceTints},
     rig_palette::RigSkin,
-    world_point::WorldPoint,
 };
 use bevy::prelude::*;
 
@@ -72,7 +72,11 @@ impl Boss {
         let count = if r.rules().advanced { 2 } else { 1 };
         let i = (self.turns + usize::from(self.secondary)) % count;
         self.turns += 1;
-        skills(r.journey.zone)[i]
+        match r.journey.hall {
+            Some(1) => [Skill::Rain, Skill::Guard][i],
+            Some(14) => [Skill::Charge, Skill::Rift][i],
+            _ => skills(r.journey.zone)[i],
+        }
     }
 }
 
@@ -111,7 +115,7 @@ fn in_path(a: Vec3, b: Vec3, p: Vec3, r: f32) -> bool {
 
 // A charge uses the same capsule as its swept hit test. The outline follows terrain
 // even if the centre and the rim are at different elevations.
-fn outline(world: &WorldPoint, from: Vec3, at: Vec3, kind: Skill, radius: f32) -> Vec<Vec3> {
+fn outline(world: &Ground, from: Vec3, at: Vec3, kind: Skill, radius: f32) -> Vec<Vec3> {
     let origin = if kind == Skill::Charge { from } else { at };
     let mut dir = flat(at - origin).normalize_or_zero();
     if dir == Vec3::ZERO {
@@ -149,7 +153,7 @@ pub(in crate::survivors) fn wind_up(
     mut r: ResMut<Run>,
     time: Res<Time>,
     mut fx: Fx,
-    world: WorldPoint,
+    world: Ground,
     hero: Query<&Transform, (With<Hero>, Without<Enemy>)>,
     mut bosses: Query<(Entity, &mut Transform, &mut Enemy, &mut Boss), Without<Dash>>,
 ) {
@@ -186,8 +190,14 @@ pub(in crate::survivors) fn wind_up(
         }
         let kind = boss.select(&r);
         let lead = kind.warning() * if rules.pressure { 0.88 } else { 1. };
-        let radius = kind.radius() * rules.area;
-        let center = player.translation;
+        let arena = &data::MAPS[r.arena_index()];
+        let radius = kind.radius() * rules.area * (arena.leash / 40.).clamp(0.68, 1.);
+        let origin = hero::arena(arena);
+        let inside = |p: Vec3| {
+            let off = flat(p - origin).clamp_length_max((arena.leash - radius).max(1.));
+            Vec3::new(origin.x + off.x, p.y, origin.z + off.z)
+        };
+        let center = inside(player.translation);
         let from = tf.translation;
         let fire_at = now + lead;
         let delay = if boss.frenzy { 5.1 } else { 7.4 };
@@ -207,7 +217,7 @@ pub(in crate::survivors) fn wind_up(
                 2 => Vec3::new(-radius, 0., -radius * 0.7),
                 _ => Vec3::ZERO,
             };
-            let p = enemies::ground(&world, center + off, center.y);
+            let p = enemies::ground(&world, inside(center + off), center.y);
             let stamp = ring(&mut commands, &mut r, p, radius, kind == Skill::Rift);
             commands.entity(stamp).insert(Warning {
                 owner: id,
@@ -257,7 +267,7 @@ pub(in crate::survivors) fn resolve(
     mut commands: Commands,
     mut r: ResMut<Run>,
     mut fx: Fx,
-    world: WorldPoint,
+    world: Ground,
     sel: Res<Selection>,
     hero: Query<(Entity, &Transform), (With<Hero>, Without<Enemy>)>,
     mut bosses: Query<(&mut Transform, &mut Enemy, Option<&mut Dash>), With<Boss>>,
@@ -410,7 +420,7 @@ pub(in crate::survivors) fn explosive(
     mut r: ResMut<Run>,
     mut spawner: ResMut<Spawner>,
     mut rng: ResMut<Rng>,
-    world: WorldPoint,
+    world: Ground,
     sel: Res<Selection>,
     mut fx: Fx,
     hero: Query<(Entity, &Transform), With<Hero>>,

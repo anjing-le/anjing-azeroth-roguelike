@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
+use crate::survivors::zones::ground::Ground;
 use benilla_world::rig_anim::GlobalSeqDrive;
-use benilla_world::world_point::WorldPoint;
 use bevy::prelude::*;
 
 use super::abilities::Hit;
@@ -228,13 +228,18 @@ pub(super) fn spawn_enemy(
         commands.entity(e).insert(super::zones::combat::Boss::new(
             rank == Rank::Lord,
             run.journey.floor,
-            def.name == super::gear::loot_table::ZONES[run.journey.zone].bosses[3].0,
+            data::roster(run.arena_index())
+                .bosses
+                .iter()
+                .rev()
+                .nth(1)
+                .is_some_and(|b| b.name == def.name),
         ));
     }
     e
 }
 
-pub(super) fn ground(world: &WorldPoint, mut p: Vec3, fallback: f32) -> Vec3 {
+pub(super) fn ground(world: &Ground, mut p: Vec3, fallback: f32) -> Vec3 {
     p.y = world.terrain_height_under(p).unwrap_or(fallback);
     p
 }
@@ -251,21 +256,16 @@ fn confine(arena: &data::MapDef, mut p: Vec3) -> Vec3 {
 
 /// Rotate a blocked approach around the player. In a small arena a 34 yard spawn
 /// could land behind the stands or in the lake.
-pub(super) fn around(
-    world: &WorldPoint,
-    arena: &data::MapDef,
-    h: Vec3,
-    angle: f32,
-    r: f32,
-) -> Vec3 {
+pub(super) fn around(world: &Ground, arena: &data::MapDef, h: Vec3, angle: f32, r: f32) -> Vec3 {
     let center = hero::arena(arena);
-    let distance = r.min(arena.leash * 0.89);
+    let distance = (r * (arena.leash / 39.).clamp(0.60, 1.)).min(arena.leash * 0.85);
     let mut best = h;
     let mut loss = f32::MAX;
     for k in [0., 1., -1., 2., -2., 3., -3., 4.] {
         let a = angle + k * std::f32::consts::FRAC_PI_4;
-        let p = ground(world, h + Vec3::new(a.cos(), 0., a.sin()) * distance, h.y);
-        let cost = (p.y - h.y).abs() + ((flat(p - center).length() - arena.leash).max(0.) * 3.);
+        let raw = h + Vec3::new(a.cos(), 0., a.sin()) * distance;
+        let p = ground(world, confine(arena, raw), h.y);
+        let cost = (p.y - h.y).abs() + ((flat(raw - center).length() - arena.leash).max(0.) * 3.);
         if cost < loss {
             best = p;
             loss = cost;
@@ -298,7 +298,7 @@ pub(super) fn spawn_enemies(
     selection: Res<Selection>,
     hero: Query<&Transform, With<Hero>>,
     enemies: Query<&Enemy>,
-    world: WorldPoint,
+    world: Ground,
 ) {
     let Ok(h) = hero.single() else { return };
     if run.dead_t.is_some() {
@@ -329,9 +329,10 @@ pub(super) fn spawn_enemies(
     if floor > 0 {
         if !run.journey.sent && run.elapsed - run.journey.floor_began >= 1. {
             let a = rng.range(0., std::f32::consts::TAU);
-            announce(4, a, true, &mut run);
+            let last = roster.bosses.len() - 1;
+            announce(last, a, true, &mut run);
             if floor >= 3 {
-                announce(3, a + std::f32::consts::PI, true, &mut run);
+                announce(last - 1, a + std::f32::consts::PI, true, &mut run);
             }
             run.journey.sent = true;
         }
@@ -351,7 +352,11 @@ pub(super) fn spawn_enemies(
     let due = super::zones::rings(elapsed);
     if floor == 0 && run.rings < due {
         run.rings = due;
-        let n = 26 + (data::progress(elapsed) * 46.) as usize;
+        let n = if arena.map == 209 && due == 4 {
+            100
+        } else {
+            26 + (data::progress(elapsed) * 46.) as usize
+        };
         for i in 0..n {
             let p = at(i as f32 / n as f32 * std::f32::consts::TAU, 23.);
             spawn_enemy(
@@ -397,7 +402,8 @@ pub(super) fn spawn_enemies(
     }
     spawner.timer = (spawner.timer + 0.08).max(0.);
     let alive = enemies.iter().filter(|e| !e.dead).count();
-    let deficit = target(&run).saturating_sub(alive);
+    let capacity = (target(&run) as f32 * (arena.leash / 39.).clamp(0.72, 1.)).ceil() as usize;
+    let deficit = capacity.saturating_sub(alive);
     let n = deficit.min(8);
     for _ in 0..n {
         let def = &roster.enemies[pool[rng.index(pool.len())]];
@@ -418,7 +424,7 @@ pub(super) fn move_enemies(
     time: Res<Time>,
     mut rng: ResMut<Rng>,
     mut run: ResMut<Run>,
-    world: WorldPoint,
+    world: Ground,
     hero: Query<(Entity, &Transform), (With<Hero>, Without<Enemy>)>,
     mut enemies: Query<(Entity, &mut Transform, &mut Enemy, &mut MovementState), Without<Hero>>,
     selection: Res<Selection>,
@@ -651,7 +657,7 @@ const MAX_GEMS: usize = 350;
 pub(super) fn drop_loot(
     mut commands: Commands,
     mut drops: MessageReader<Loot>,
-    world: WorldPoint,
+    world: Ground,
     mut rng: ResMut<Rng>,
     mut run: ResMut<Run>,
     mut gems: Query<&mut Gem>,
@@ -683,7 +689,7 @@ pub(super) fn drop_loot(
                 .retain(|(n, _)| *n != Notice::Approaching(d.name));
             run.banners.push_front((Notice::Slain(d.name), 2.5));
             run.level_up();
-            let arena = &data::MAPS[super::zones::map(run.journey.zone)];
+            let arena = &data::MAPS[run.arena_index()];
             chest::spawn(
                 &mut commands,
                 &mut run,
