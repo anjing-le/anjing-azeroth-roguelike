@@ -1,67 +1,43 @@
-//! The run's pick screen, laid out like the 1.12 character create and select glue screens and built
-//! from their own widgets and art ([`crate::glue`]): the race, gender and class tower on the left,
-//! the zone list in the character-select frame on the right, Enter World at the bottom.
-//!
-//! The survivors HUD lays out on the 768-unit canvas through `UiScale`, so every glue builder here
-//! takes a unit scale.
+//! The Survivors lobby. The page body and data adapters are the boundary with progression plugins.
+//! Keep the normal in-world player and camera for both the lobby and the dressing room.
+#[path = "armory_ui.rs"]
+mod armory_ui;
+#[path = "dps.rs"]
+mod dps;
+#[path = "options_ui.rs"]
+mod options_ui;
 
-use bevy::prelude::*;
-use bevy::ui_render::ui_material::MaterialNode;
-
-use super::hud::{looks_for, rgb, start_run, HudFont, MenuRoot};
-use super::i18n::Locale;
-use super::{data, Phase, Rng, Run, Selection};
-use crate::glue::art::{class_tc, race_tc, tc_rect, GlueArt, DIM, GOLD, NAME_EDGE};
-use crate::glue::backdrop::{backdrop_border, tiled_bg_node};
-use crate::glue::widgets::{
-    abs, glue_button, icon_button, outlined_text, GlueBtnKind, GlueDisabled, GlueText, Hilight,
-    HoverLabel, LockHighlight,
+use super::{
+    data::{self, ClassDef},
+    hero::Hero,
+    hud::{self, MenuRoot, SpellIcon, UiArt},
+    i18n::{self, HudFont, Locale},
+    profile::{AccountSave, HeroProfile},
+    settings::{SurvivorsSettings, UiFocus},
+    units::{GearDisplays, GEAR_SLOTS},
+    Phase, Rng, Run, Selection,
 };
-use crate::glue::GlueClicks;
+use crate::glue::{
+    art::{class_tc, race_tc, tc_rect, GlueArt},
+    backdrop::backdrop_border,
+    widgets::{abs, glue_button, GlueBtnKind},
+    GlueClicks,
+};
+use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 
-/// The create screen's two race columns.
-const ALLIANCE: [u8; 4] = [1, 3, 4, 7];
-const HORDE: [u8; 4] = [2, 5, 6, 8];
+const GOLD: Color = Color::srgb(1., 0.82, 0.32);
+const PALE: Color = Color::srgb(1., 0.929, 0.77);
+const MUTE: Color = Color::srgb(0.72, 0.68, 0.58);
+const EDGE: Color = Color::srgb(0.50, 0.364, 0.175);
+const DARK: Color = Color::srgba(0.034, 0.026, 0.022, 0.95);
+const LINE: Color = Color::srgba(0.61, 0.44, 0.19, 0.55);
+const GREEN: Color = Color::srgb(0.45, 0.9, 0.47);
+const RED: Color = Color::srgb(1., 0.44, 0.29);
+const PAGE: usize = 8;
+const SIDE: f32 = 298.;
+const PANEL_H: f32 = 586.;
 
-/// `CharacterSelectCharacterFrame`'s border and fill tints.
-const FRAME_BORDER: Color = Color::srgb(0.8, 0.8, 0.8);
-const FRAME_FILL: Color = Color::srgba(0.09, 0.09, 0.09, 0.85);
-
-/// The tower ends under the class grid and Randomize, where the create screen's appearance dials
-/// would start: there is nothing to customise here.
-const TOWER_H: f32 = 590.0;
-
-/// The zone rows: the character-select row, compacted so every zone fits the 642-tall frame.
-const ROW_TOP: f32 = 44.0;
-const ROW_PITCH: f32 = 36.0;
-const ROW_H: f32 = 34.0;
-const ROW_W: f32 = 228.0;
-
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum MenuAction {
-    Race(u8),
-    Sex(u8),
-    Class(usize),
-    Map(usize),
-    Language,
-    Randomize,
-    Enter,
-}
-
-/// On [`MenuRoot`] once the glue art is in and the screen is built.
-#[derive(Component)]
-pub(super) struct MenuBuilt;
-
-/// A race button's face, re-cropped to the picked gender.
-#[derive(Component)]
-pub(super) struct RaceFace(u8);
-
-#[derive(Component)]
-pub(super) struct PickName;
-
-/// Public mounting points shared by the lobby, talents, collection and progression modules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[allow(dead_code)]
 pub(super) enum ArmoryTab {
     Character,
     Collection,
@@ -71,715 +47,1452 @@ pub(super) enum ArmoryTab {
     Achievements,
     Rewards,
 }
-#[derive(Component, Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct ArmoryTabBody(pub ArmoryTab);
-
-pub(super) fn plugin(app: &mut App) {
-    app.add_systems(
-        Update,
-        (
-            restore_pick,
-            language_changed,
-            build_menu,
-            menu_clicks,
-            refresh_menu_ui.before(crate::glue::GlueVisuals),
-        )
-            .chain()
-            .after(super::hud::refresh_menu)
-            .before(super::hud::menu_preview),
-    );
+impl ArmoryTab {
+    const ALL: [Self; 7] = [
+        Self::Character,
+        Self::Collection,
+        Self::Drops,
+        Self::Codex,
+        Self::Talents,
+        Self::Achievements,
+        Self::Rewards,
+    ];
+    fn label(self, lang: Locale) -> &'static str {
+        match self {
+            Self::Character => lang.text("Character", "角色"),
+            Self::Collection => lang.text("Collection", "收藏"),
+            Self::Drops => lang.text("Loot table", "掉落表"),
+            Self::Codex => lang.text("Codex", "图鉴"),
+            Self::Talents => lang.text("Talents", "天赋"),
+            Self::Achievements => lang.text("Achievements", "成就"),
+            Self::Rewards => lang.text("Rewards", "奖励"),
+        }
+    }
 }
 
-/// The save is authoritative. The old four-field pick is migrated once by AccountSave.
-pub(super) fn restore_pick(
+/// Listen for Added<ArmoryTabBody>. Children are disposed together when the active tab changes.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct ArmoryTabBody(pub ArmoryTab);
+#[derive(Component)]
+struct EmptyTab;
+#[derive(Component)]
+pub(super) struct RegionList;
+
+/// Supplied by the zone plugin. An empty catalog leaves the original maps available for free play.
+#[derive(Clone, Debug)]
+pub(super) struct LobbyZone {
+    pub map: usize,
+    pub unlocked: bool,
+    /// Seconds from run start and an English roster key.
+    pub timeline: Vec<(u32, &'static str)>,
+}
+#[derive(Clone, Debug)]
+pub(super) struct LobbyDifficulty {
+    pub key: String,
+    pub en: String,
+    pub zh: String,
+    pub unlocked: bool,
+}
+#[derive(Resource, Default)]
+pub(super) struct LobbyCatalog {
+    pub zones: Vec<LobbyZone>,
+    pub difficulties: Vec<LobbyDifficulty>,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct DifficultyPick(pub String);
+impl LobbyCatalog {
+    fn rows(&self) -> Vec<LobbyZone> {
+        if !self.zones.is_empty() {
+            return self
+                .zones
+                .iter()
+                .filter(|z| z.map < data::MAPS.len())
+                .cloned()
+                .collect();
+        }
+        let mut rows = Vec::new();
+        for map in 0..data::MAPS.len() {
+            let timeline = data::roster(map)
+                .bosses
+                .iter()
+                .enumerate()
+                .map(|(i, b)| ((i + 1) as u32 * data::BOSS_EVERY_SECS as u32, b.name))
+                .collect();
+            rows.push(LobbyZone {
+                map,
+                unlocked: true,
+                timeline,
+            });
+        }
+        rows.sort_by_key(|z| level_range(z.map));
+        rows
+    }
+    /// Return a playable zone and its page. If every row is locked, keep the current
+    /// selection for inspection and let both entry controls remain disabled.
+    fn resolve_map(&self, wanted: usize) -> (usize, usize) {
+        let rows = self.rows();
+        let index = rows
+            .iter()
+            .position(|z| z.map == wanted && z.unlocked)
+            .or_else(|| rows.iter().position(|z| z.unlocked))
+            .or_else(|| rows.iter().position(|z| z.map == wanted));
+        index.map_or((wanted, 0), |i| (rows[i].map, i / PAGE))
+    }
+    fn available(&self, map: usize) -> bool {
+        map < data::MAPS.len()
+            && (self.difficulties.is_empty() || self.difficulties.iter().any(|d| d.unlocked))
+            && (self.zones.is_empty() || self.zones.iter().any(|z| z.map == map && z.unlocked))
+    }
+}
+fn level_range(map: usize) -> (u32, u32) {
+    let r = data::roster(map);
+    let mut levels = r.enemies.iter().chain(&r.bosses).map(|e| e.level);
+    let first = levels.next().unwrap_or(1);
+    levels.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v)))
+}
+
+#[derive(Resource, Default)]
+struct Lobby {
+    tab: Option<ArmoryTab>,
+    page: usize,
+    difficulty_open: bool,
+}
+#[derive(Resource, Default)]
+struct OutfitIcons([Option<Handle<Image>>; 9]);
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum MenuAction {
+    Race(u8),
+    Sex(u8),
+    Class(usize),
+    Map(usize),
+    Language,
+    Randomize,
+    Enter,
+    Home,
+    Tab(ArmoryTab),
+    Page(bool),
+    Rotate(i8),
+    Dial(usize, i8),
+    Name,
+    RandomName,
+    Options,
+    Difficulty,
+    ChooseDifficulty(usize),
+}
+#[derive(Component)]
+struct Hot(Color);
+#[derive(Component)]
+struct HoverSpell(&'static data::AbilityDef);
+#[derive(Component)]
+struct PoolTip;
+#[derive(Component)]
+struct DragPreview;
+#[derive(Component)]
+struct EditLabel;
+#[derive(Component)]
+struct MenuBuilt;
+
+pub(super) fn plugin(app: &mut App) {
+    app.init_resource::<Lobby>()
+        .init_resource::<LobbyCatalog>()
+        .init_resource::<OutfitIcons>()
+        .insert_resource(DifficultyPick("normal".into()))
+        .add_plugins((armory_ui::plugin, options_ui::plugin, dps::plugin))
+        .add_systems(
+            Update,
+            (restore_pick, menu_clicks)
+                .chain()
+                .after(hud::refresh_menu)
+                .before(hud::menu_preview),
+        )
+        .add_systems(
+            Update,
+            (ready_art, outfit_icons, build_menu)
+                .chain()
+                .after(hud::menu_preview)
+                .before(hud::fill_icons),
+        )
+        .add_systems(
+            Update,
+            (highlights, empty_tabs, pool_tooltip).after(build_menu),
+        );
+}
+
+/// AccountSave migrates a legacy pick. A new run never changes a different class's appearance.
+fn restore_pick(
     catalog: Option<Res<crate::entities::CharCreate>>,
-    mut account: ResMut<super::profile::AccountSave>,
+    mut account: ResMut<AccountSave>,
     mut selection: ResMut<Selection>,
+    zones: Res<LobbyCatalog>,
+    phase: Res<State<Phase>>,
+    mut lobby: ResMut<Lobby>,
     mut done: Local<bool>,
+    mut difficulty: ResMut<DifficultyPick>,
 ) {
-    if *done {
+    if *phase.get() != Phase::Menu {
         return;
     }
     let Some(catalog) = catalog else {
         return;
     };
-    account.validate_looks(&catalog.0);
-    selection.restore(&account, &catalog);
-    selection.stage = selection.map;
-    *done = true;
-}
-
-/// Every class's looks, `(display, race, sex)`, indexed like [`data::CLASSES`].
-fn all_looks(catalog: &crate::entities::CharCreate) -> Vec<Vec<(u32, u8, u8)>> {
-    data::CLASSES
-        .iter()
-        .map(|c| looks_for(c, catalog))
-        .collect()
-}
-
-fn find(looks: &[(u32, u8, u8)], race: Option<u8>, sex: Option<u8>) -> Option<usize> {
-    looks
-        .iter()
-        .position(|&(_, r, s)| race.is_none_or(|x| x == r) && sex.is_none_or(|x| x == s))
-}
-
-fn set(sel: &mut Selection, all: &[Vec<(u32, u8, u8)>], class: usize, look: usize) {
-    sel.class = Some(class);
-    sel.looks = all[class].clone();
-    sel.look = Some(look);
-    sel.version += 1;
-}
-
-pub(super) fn language_changed(
-    mut commands: Commands,
-    lang: Res<Locale>,
-    roots: Query<Entity, (With<MenuRoot>, With<MenuBuilt>)>,
-) {
-    if lang.is_changed() {
-        for root in &roots {
-            commands
-                .entity(root)
-                .despawn_related::<Children>()
-                .remove::<MenuBuilt>();
-        }
+    let entering = !*done || phase.is_changed();
+    if !*done {
+        account.validate_looks(&catalog.0);
+        selection.restore(&account, &catalog);
+        selection.stage = selection.map;
+        *done = true;
+    } else if !zones.is_changed() && !phase.is_changed() {
+        return;
     }
-}
-
-/// Build the screen into [`MenuRoot`] once the archives are readable, so the glue art is there.
-pub(super) fn build_menu(
-    mut commands: Commands,
-    roots: Query<Entity, (With<MenuRoot>, Without<MenuBuilt>)>,
-    assets: Option<ResMut<benilla_assets::WorldAssets>>,
-    mut art: ResMut<GlueArt>,
-    mut images: ResMut<Assets<Image>>,
-    mut add_mats: ResMut<Assets<crate::glue::add_material::AddUiMaterial>>,
-    font: Res<HudFont>,
-    lang: Res<Locale>,
-) {
-    let Ok(root) = roots.single() else { return };
-    let Some(mut assets) = assets else { return };
-    art.ensure_loaded(&mut assets, &mut images, &mut add_mats);
-    let f = font.get(*lang);
-    commands.entity(root).insert(MenuBuilt).with_children(|ui| {
-        tower(ui, &art, f, *lang);
-        ui.spawn(Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(18.),
-            width: Val::Percent(100.),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
-        .with_children(|slot| {
-            glue_button(
-                slot,
-                &art,
-                &font.zh,
-                MenuAction::Language,
-                font.toggle_text(),
-                184.,
-                34.,
-                GlueBtnKind::Small,
-                1.,
-            );
-        });
-        // `CharacterCreateWoWLogo`, 256×128 at TOPLEFT (3,-7), after the tower so it draws over
-        // the border art, as the create screen orders it.
-        if let Some(logo) = &art.logo {
-            ui.spawn((
-                ImageNode::new(logo.clone()),
-                abs(1.0, 3.0, 7.0, 256.0, 128.0),
-            ));
-        }
-        zone_frame(ui, &art, f, *lang);
-
-        // `CharSelectCharacterName`, GlueFontNormalHuge at BOTTOM (0,100).
-        ui.spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(100.0),
-            width: Val::Percent(100.0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
-        .with_children(|c| {
-            outlined_text(
-                c,
-                Node::default(),
-                (),
-                PickName,
-                GlueText {
-                    text: "",
-                    size: 22.0,
-                    color: GOLD,
-                    wrap: false,
-                },
-                f,
-                1.0,
-            );
-        });
-        // `CharSelectEnterWorldButton`, 200×60 at BOTTOM (0,30).
-        ui.spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(30.0),
-            width: Val::Percent(100.0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
-        .with_children(|c| {
-            glue_button(
-                c,
-                &art,
-                f,
-                MenuAction::Enter,
-                lang.text("Enter World", "进入艾泽拉斯"),
-                200.0,
-                60.0,
-                GlueBtnKind::Normal,
-                1.0,
-            );
-        });
-    });
-}
-
-/// `CharacterCreateConfigurationFrame`, 206×600 at TOPLEFT (28,-74): the race columns under the
-/// faction banners, the gender pair, the class grid, the class text and Randomize.
-fn tower(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>, lang: Locale) {
-    let px = Val::Px;
-    ui.spawn(Node {
-        position_type: PositionType::Absolute,
-        left: px(28.0),
-        top: px(74.0),
-        width: px(206.0),
-        height: px(TOWER_H),
-        ..default()
-    })
-    .with_children(|tower| {
-        if let Some(bg) = &art.tower_bg {
-            tower.spawn((
-                ImageNode::new(bg.clone()),
-                abs(1.0, -3.0, 0.0, 218.0, TOWER_H + 6.0),
-            ));
-        }
-        // The create tower's top piece, then its foot piece cut to end where the class grid does.
-        if let Some((border, size)) = &art.tower_border {
-            for (top, height, tc) in [
-                (0.0, 236.0, [0.0, 0.875, 0.0, 0.9375]),
-                (
-                    236.0,
-                    TOWER_H - 236.0 + 6.0,
-                    [
-                        0.0,
-                        0.875,
-                        1.0 - (TOWER_H - 236.0 + 6.0) / 256.0 * 0.8203125 / (210.0 / 256.0),
-                        1.0,
-                    ],
-                ),
-            ] {
-                tower.spawn((
-                    ImageNode {
-                        image: border.clone(),
-                        rect: Some(tc_rect(*size, tc)),
-                        ..default()
-                    },
-                    abs(1.0, -9.0, top, 224.0, height),
-                ));
-            }
-        }
-        if let Some(banners) = &art.banners {
-            tower.spawn((
-                ImageNode::new(banners.clone()),
-                abs(1.0, -27.0, 60.0, 256.0, 259.0),
-            ));
-        }
-        for (label, center) in [
-            (lang.text("Alliance", "联盟"), 51.0),
-            (lang.text("Horde", "部落"), 151.0),
-        ] {
-            outlined_text(
-                tower,
-                Node {
-                    justify_content: JustifyContent::Center,
-                    ..abs(1.0, center - 60.0, 40.0, 120.0, 17.0)
-                },
-                (),
-                (),
-                GlueText {
-                    text: label,
-                    size: 15.0,
-                    color: GOLD,
-                    wrap: false,
-                },
-                f,
-                1.0,
-            );
-        }
-
-        for (faction, left) in [(ALLIANCE, 33.0), (HORDE, 127.0)] {
-            tower
-                .spawn(Node {
-                    position_type: PositionType::Absolute,
-                    left: px(left),
-                    top: px(68.0),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(5.0),
-                    ..default()
-                })
-                .with_children(|col| {
-                    for race in faction {
-                        let face = art.races.as_ref().and_then(|(sheet, size)| {
-                            race_tc(race, 0).map(|tc| (sheet.clone(), tc_rect(*size, tc)))
-                        });
-                        icon_button(
-                            col,
-                            f,
-                            MenuAction::Race(race),
-                            Some(RaceFace(race)),
-                            face,
-                            None::<()>,
-                            lang.race(race),
-                            art,
-                            1.0,
-                        );
-                    }
-                });
-        }
-
-        tower
-            .spawn(Node {
-                position_type: PositionType::Absolute,
-                left: px(53.0),
-                top: px(303.0),
-                flex_direction: FlexDirection::Row,
-                column_gap: px(5.0),
-                ..default()
-            })
-            .with_children(|g| {
-                for (sex, label) in [
-                    (0u8, lang.text("Male", "男性")),
-                    (1u8, lang.text("Female", "女性")),
-                ] {
-                    let face = art.gender.as_ref().map(|(sheet, size)| {
-                        let half = if sex == 0 {
-                            [0.0, 0.5, 0.0, 1.0]
-                        } else {
-                            [0.5, 1.0, 0.0, 1.0]
-                        };
-                        (sheet.clone(), tc_rect(*size, half))
-                    });
-                    icon_button(
-                        g,
-                        f,
-                        MenuAction::Sex(sex),
-                        None::<()>,
-                        face,
-                        None::<()>,
-                        label,
-                        art,
-                        1.0,
-                    );
-                }
-            });
-
-        tower
-            .spawn(Node {
-                position_type: PositionType::Absolute,
-                // The gender pair's centre line: 53 + (2·48 + 5)/2 ≈ 103.
-                left: px(103.0 - (3.0 * 48.0 + 2.0 * 4.0) / 2.0),
-                width: px(3.0 * 48.0 + 2.0 * 4.0),
-                top: px(368.0),
-                flex_direction: FlexDirection::Row,
-                flex_wrap: FlexWrap::Wrap,
-                justify_content: JustifyContent::Center,
-                column_gap: px(4.0),
-                row_gap: px(4.0),
-                ..default()
-            })
-            .with_children(|grid| {
-                for (i, class) in data::CLASSES.iter().enumerate() {
-                    let face = art.classes.as_ref().and_then(|(sheet, size)| {
-                        class_tc(class.id).map(|tc| (sheet.clone(), tc_rect(*size, tc)))
-                    });
-                    icon_button(
-                        grid,
-                        f,
-                        MenuAction::Class(i),
-                        None::<()>,
-                        face,
-                        None::<()>,
-                        lang.class(class),
-                        art,
-                        1.0,
-                    );
-                }
-            });
-
-        tower
-            .spawn(Node {
-                position_type: PositionType::Absolute,
-                left: px(30.0),
-                top: px(TOWER_H - 46.0),
-                ..default()
-            })
-            .with_children(|r| {
-                glue_button(
-                    r,
-                    art,
-                    f,
-                    MenuAction::Randomize,
-                    lang.text("Randomize", "随机"),
-                    146.0,
-                    30.0,
-                    GlueBtnKind::Small,
-                    1.0,
-                );
-            });
-    });
-}
-
-/// The zone list in `CharacterSelectCharacterFrame` (260×642 at TOPRIGHT (-5,-15)), one
-/// character-row per zone, lowest level first.
-fn zone_frame(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>, lang: Locale) {
-    let px = Val::Px;
-    let mut order: Vec<(usize, u32, u32)> = (0..data::MAPS.len())
-        .map(|i| {
-            let levels = data::roster(i).enemies.iter().map(|e| e.level);
-            let lo = levels.clone().min().unwrap_or(1);
-            let hi = levels.max().unwrap_or(lo);
-            (i, lo, hi)
-        })
-        .collect();
-    order.sort_by_key(|&(i, lo, _)| (lo, data::MAPS[i].name));
-
-    ui.spawn(Node {
-        position_type: PositionType::Absolute,
-        right: px(5.0),
-        top: px(15.0),
-        width: px(260.0),
-        height: px(642.0),
-        ..default()
-    })
-    .with_children(|frame| {
-        if let (Some(bg), Some(border)) = (&art.tooltip_bg, &art.name_border) {
-            frame.spawn((
-                tiled_bg_node(bg.clone(), NAME_EDGE, 1.0, FRAME_FILL),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(10.0),
-                    right: px(5.0),
-                    top: px(4.0),
-                    bottom: px(9.0),
-                    ..default()
-                },
-            ));
-            backdrop_border(frame, border, NAME_EDGE, FRAME_BORDER);
-        } else {
-            frame.spawn((BackgroundColor(FRAME_FILL), crate::glue::widgets::overlay()));
-        }
-        outlined_text(
-            frame,
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(12.0),
-                width: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            (),
-            (),
-            GlueText {
-                text: lang.text("Choose a Zone", "选择区域"),
-                size: 18.0,
-                color: DIM,
-                wrap: false,
-            },
-            f,
-            1.0,
-        );
-        for (row, &(i, lo, hi)) in order.iter().enumerate() {
-            let map = &data::MAPS[i];
-            frame
-                .spawn((
-                    MenuAction::Map(i),
-                    Button,
-                    LockHighlight::default(),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(24.0),
-                        top: px(ROW_TOP + row as f32 * ROW_PITCH),
-                        width: px(ROW_W),
-                        height: px(ROW_H),
-                        ..default()
-                    },
-                ))
-                .with_children(|b| {
-                    if let Some(hi) = &art.select_highlight {
-                        b.spawn((
-                            Hilight,
-                            Visibility::Hidden,
-                            MaterialNode(hi.clone()),
-                            abs(1.0, -20.0, -6.0, ROW_W + 20.0, ROW_H + 12.0),
-                        ));
-                    }
-                    outlined_text(
-                        b,
-                        abs(1.0, 0.0, 2.0, ROW_W, 16.0),
-                        (),
-                        (),
-                        GlueText {
-                            text: lang.map(map),
-                            size: 15.0,
-                            color: GOLD,
-                            wrap: false,
-                        },
-                        f,
-                        1.0,
-                    );
-                    let levels = if lo == hi {
-                        format!("{} {lo}", lang.text("Level", "等级"))
-                    } else {
-                        format!("{} {lo}-{hi}", lang.text("Level", "等级"))
-                    };
-                    outlined_text(
-                        b,
-                        abs(1.0, 0.0, 19.0, ROW_W, 14.0),
-                        (),
-                        (),
-                        GlueText {
-                            text: &format!("{levels}  {}", lang.zone(map)),
-                            size: 12.0,
-                            color: Color::WHITE,
-                            wrap: false,
-                        },
-                        f,
-                        1.0,
-                    );
-                });
-        }
-    });
+    let (map, page) = zones.resolve_map(selection.map);
+    if map != selection.map {
+        selection.map = map;
+        account.active_map = map;
+        selection.version += 1;
+    }
+    let preferred = zones
+        .difficulties
+        .iter()
+        .find(|d| d.key == difficulty.0 && d.unlocked)
+        .or_else(|| zones.difficulties.iter().find(|d| d.unlocked))
+        .map_or("normal", |d| d.key.as_str());
+    if preferred != difficulty.0 {
+        difficulty.0 = preferred.into();
+    }
+    if entering || lobby.tab.is_none() {
+        lobby.page = page;
+        lobby.difficulty_open = false;
+    }
+    if entering {
+        lobby.tab = None;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn menu_clicks(
+fn menu_clicks(
     clicks: Res<GlueClicks>,
-    mut lang: ResMut<Locale>,
-    font: Res<HudFont>,
     actions: Query<(Entity, &MenuAction)>,
     phase: Res<State<Phase>>,
+    mut lang: ResMut<Locale>,
+    fonts: Res<HudFont>,
+    mut focus: ResMut<UiFocus>,
     catalog: Option<Res<crate::entities::CharCreate>>,
+    mut account: ResMut<AccountSave>,
     mut selection: ResMut<Selection>,
-    mut account: ResMut<super::profile::AccountSave>,
     mut run: ResMut<Run>,
     mut rng: ResMut<Rng>,
     mut next: ResMut<NextState<Phase>>,
+    mut lobby: ResMut<Lobby>,
+    zones: Res<LobbyCatalog>,
+    mut difficulty: ResMut<DifficultyPick>,
+    (mut room, mut options): (ResMut<armory_ui::Room>, ResMut<options_ui::Options>),
 ) {
-    if *phase.get() != Phase::Menu {
+    if *phase.get() != Phase::Menu || focus.modal {
         return;
     }
-    let Some(catalog) = catalog.as_deref() else {
-        return;
-    };
     let Some(action) = actions
         .iter()
-        .find(|(e, _)| clicks.hit(*e))
-        .map(|(_, a)| *a)
+        .find_map(|(e, a)| clicks.hit(e).then_some(*a))
     else {
         return;
     };
-    let all = all_looks(catalog);
-    let cur = selection
-        .look
-        .and_then(|i| selection.looks.get(i))
-        .map(|&(_, r, s)| (r, s));
-    let (race, sex) = (cur.map(|c| c.0), cur.map_or(0, |c| c.1));
+    let Some(catalog) = catalog else {
+        return;
+    };
+    if focus.typing && action != MenuAction::Name {
+        room.finish(&mut account, &mut focus, true);
+    }
+    if action != MenuAction::Difficulty && lobby.difficulty_open {
+        lobby.difficulty_open = false;
+    }
     match action {
-        MenuAction::Language => {
-            lang.toggle(&font);
-            return;
+        MenuAction::Language => lang.toggle(&fonts),
+        MenuAction::Options => options.open(&mut focus),
+        MenuAction::Tab(tab) => lobby.tab = (lobby.tab != Some(tab)).then_some(tab),
+        MenuAction::Home => lobby.tab = None,
+        MenuAction::Difficulty => lobby.difficulty_open = !lobby.difficulty_open,
+        MenuAction::ChooseDifficulty(i) => {
+            if let Some(d) = zones.difficulties.get(i).filter(|d| d.unlocked) {
+                difficulty.0 = d.key.clone();
+            }
+        }
+        MenuAction::Page(forward) => {
+            let pages = zones.rows().len().div_ceil(PAGE).max(1);
+            lobby.page = (lobby.page + if forward { 1 } else { pages - 1 }) % pages;
         }
         MenuAction::Map(i) => {
-            if selection.map != i {
+            if zones.available(i) && selection.map != i {
+                account.active_map = i;
                 selection.map = i;
                 selection.version += 1;
             }
         }
         MenuAction::Enter => {
-            if start_run(&mut run, &mut selection) {
+            if zones.available(selection.map) && hud::start_run(&mut run, &mut selection) {
                 next.set(Phase::Playing);
             }
         }
-        MenuAction::Randomize => {
-            let picks: Vec<(usize, usize)> = all
-                .iter()
-                .enumerate()
-                .flat_map(|(c, looks)| (0..looks.len()).map(move |l| (c, l)))
-                .collect();
-            if !picks.is_empty() {
-                let (c, l) = picks[rng.index(picks.len())];
-                set(&mut selection, &all, c, l);
+        MenuAction::Class(i) => {
+            if i < data::CLASSES.len() {
+                account.active_class = i;
+                selection.restore(&account, &catalog);
             }
         }
-        // The class keeps the race and gender where it can.
-        MenuAction::Class(c) => {
-            let looks = &all[c];
-            let profile = &account.heroes[c];
-            let l = find(looks, Some(profile.race), Some(profile.sex))
-                .or_else(|| find(looks, race, None))
-                .or_else(|| find(looks, None, Some(sex)))
-                .or_else(|| find(looks, None, None));
-            if let Some(l) = l {
-                set(&mut selection, &all, c, l);
-            }
-        }
-        // The race keeps the class where it can, else takes the first class it has.
-        MenuAction::Race(r) => {
-            let classes = selection.class.into_iter().chain(0..all.len());
-            for c in classes {
-                let l = find(&all[c], Some(r), Some(sex)).or_else(|| find(&all[c], Some(r), None));
-                if let Some(l) = l {
-                    set(&mut selection, &all, c, l);
-                    break;
-                }
-            }
-        }
-        MenuAction::Sex(s) => {
-            if let Some(c) = selection.class {
-                if let Some(l) = find(&all[c], race, Some(s)) {
-                    set(&mut selection, &all, c, l);
-                }
-            }
-        }
-    }
-    if let (Some(class), Some(&(_, race, sex))) = (
-        selection.class,
-        selection.look.and_then(|i| selection.looks.get(i)),
-    ) {
-        account.active_map = selection.map;
-        account.active_class = class;
-        let profile = account.hero_mut();
-        profile.race = race;
-        profile.sex = sex;
-        profile.clamp_appearance(&catalog.0);
+        other => room.edit(
+            other,
+            &mut account,
+            &mut selection,
+            &catalog,
+            &mut rng,
+            &mut focus,
+            *lang,
+        ),
     }
 }
 
-/// The screen's per-frame state: the locked highlights, hover labels, which races and classes
-/// the pick allows, the gender on the race faces, the name line and Enter World.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(super) fn refresh_menu_ui(
-    selection: Res<Selection>,
-    lang: Res<Locale>,
-    catalog: Option<Res<crate::entities::CharCreate>>,
-    art: Res<GlueArt>,
-    mut buttons: Query<(
-        &MenuAction,
-        &Interaction,
-        &Children,
-        Option<&mut LockHighlight>,
-        Option<&mut GlueDisabled>,
-        &mut Node,
-        &mut Visibility,
-    )>,
-    mut labels: Query<&mut Visibility, (With<HoverLabel>, Without<MenuAction>)>,
-    mut faces: Query<(&RaceFace, &mut ImageNode)>,
-    mut name: Query<(&mut Text, &mut TextColor), With<PickName>>,
-    mut cache: Local<(Option<u32>, bool, Vec<Vec<(u32, u8, u8)>>)>,
+/// A compact canvas keeps the three columns aligned on 4:3 and ultrawide displays alike.
+#[derive(Clone, Copy)]
+struct Theme<'a> {
+    art: &'a GlueArt,
+    lang: Locale,
+    fonts: &'a HudFont,
+}
+impl Theme<'_> {
+    fn t<'a>(&self, en: &'a str, zh: &'a str) -> &'a str {
+        self.lang.text(en, zh)
+    }
+    fn f(&self) -> &Handle<Font> {
+        self.fonts.get(self.lang)
+    }
+    fn font_for(&self, s: &str) -> &Handle<Font> {
+        if self.fonts.has_zh && s.chars().any(|c| c >= '\u{2e80}') {
+            &self.fonts.zh
+        } else {
+            self.f()
+        }
+    }
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Node {
+    abs(1., x, y, w, h)
+}
+fn center(mut node: Node) -> Node {
+    node.align_items = AlignItems::Center;
+    node.justify_content = JustifyContent::Center;
+    node
+}
+fn fill() -> Node {
+    crate::glue::widgets::overlay()
+}
+fn tint(t: Color, b: Color) -> BackgroundGradient {
+    BackgroundGradient::from(LinearGradient::to_bottom(vec![
+        ColorStop::percent(t, 0.),
+        ColorStop::percent(b, 100.),
+    ]))
+}
+fn frame(node: Node) -> impl Bundle {
+    (
+        Node {
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(5)),
+            ..node
+        },
+        BorderColor::all(EDGE),
+        BackgroundColor(DARK),
+        tint(
+            Color::srgba(0.17, 0.118, 0.067, 0.55),
+            Color::srgba(0.025, 0.018, 0.013, 0.66),
+        ),
+        BoxShadow::new(Color::srgba(0., 0., 0., 0.7), px(0), px(4), px(1), px(16)),
+    )
+}
+fn trim(ui: &mut ChildSpawnerCommands, t: Theme) {
+    if let Some(edges) = &t.art.name_border {
+        backdrop_border(ui, edges, 13., Color::srgb(0.90, 0.71, 0.40));
+    }
+}
+fn line(ui: &mut ChildSpawnerCommands, x: f32, y: f32, w: f32) {
+    ui.spawn((rect(x, y, w, 1.), BackgroundColor(LINE), FocusPolicy::Pass));
+}
+fn label(
+    ui: &mut ChildSpawnerCommands,
+    t: Theme,
+    node: Node,
+    s: impl Into<String>,
+    size: f32,
+    col: Color,
 ) {
-    let have = catalog.is_some();
-    if cache.0 != Some(selection.version) || cache.1 != have {
-        *cache = (
-            Some(selection.version),
-            have,
-            catalog.as_deref().map(all_looks).unwrap_or_default(),
+    let s = s.into();
+    let f = t.font_for(&s);
+    let centered = node.justify_content == JustifyContent::Center;
+    ui.spawn((
+        Node {
+            align_items: AlignItems::Center,
+            ..node
+        },
+        FocusPolicy::Pass,
+    ))
+    .with_children(|c| {
+        if centered {
+            c.spawn((hud::centered_bundle(f, s, size, col), FocusPolicy::Pass));
+        } else {
+            c.spawn((hud::text_bundle(f, s, size, col), FocusPolicy::Pass));
+        }
+    });
+}
+fn button<A: Component>(
+    ui: &mut ChildSpawnerCommands,
+    t: Theme,
+    node: Node,
+    a: A,
+    s: impl Into<String>,
+    active: bool,
+    size: f32,
+) {
+    let s = s.into();
+    let edge = if active { GOLD } else { EDGE };
+    let (top, base) = if active {
+        (
+            Color::srgba(0.60, 0.19, 0.08, 0.78),
+            Color::srgb(0.19, 0.036, 0.016),
+        )
+    } else {
+        (
+            Color::srgba(0.24, 0.176, 0.11, 0.65),
+            Color::srgb(0.073, 0.047, 0.026),
+        )
+    };
+    ui.spawn((
+        Button,
+        a,
+        Hot(edge),
+        center(Node {
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(3)),
+            ..node
+        }),
+        BackgroundColor(base),
+        tint(top, Color::srgba(0.03, 0.01, 0., 0.15)),
+        BorderColor::all(edge),
+    ))
+    .with_children(|c| {
+        c.spawn((
+            hud::centered_bundle(t.font_for(&s), s, size, if active { GOLD } else { PALE }),
+            FocusPolicy::Pass,
+        ));
+    });
+}
+fn highlights(mut q: Query<(&Interaction, &Hot, &mut BorderColor), Changed<Interaction>>) {
+    for (state, base, mut edge) in &mut q {
+        *edge = BorderColor::all(match state {
+            Interaction::Pressed => Color::WHITE,
+            Interaction::Hovered => GOLD,
+            Interaction::None => base.0,
+        });
+    }
+}
+fn icon(ui: &mut ChildSpawnerCommands, path: &'static str, node: Node) {
+    ui.spawn((
+        node,
+        ImageNode::default(),
+        UiArt::crop(path, [0., 1., 0., 1.]),
+        FocusPolicy::Pass,
+    ));
+}
+fn atlas(
+    ui: &mut ChildSpawnerCommands,
+    node: Node,
+    sheet: &Option<(Handle<Image>, Vec2)>,
+    tc: Option<[f32; 4]>,
+) {
+    if let (Some((image, size)), Some(tc)) = (sheet, tc) {
+        ui.spawn((
+            node,
+            ImageNode {
+                image: image.clone(),
+                rect: Some(tc_rect(*size, tc)),
+                ..default()
+            },
+            FocusPolicy::Pass,
+        ));
+    }
+}
+fn heading(ui: &mut ChildSpawnerCommands, t: Theme, title: &str) {
+    label(
+        ui,
+        t,
+        center(rect(12., 10., SIDE - 24., 33.)),
+        title,
+        21.,
+        GOLD,
+    );
+    line(ui, 17., 46., SIDE - 36.);
+}
+
+fn outfit_icons(
+    heroes: Query<Ref<GearDisplays>, With<Hero>>,
+    items: Res<crate::items::Items>,
+    displays: Option<Res<crate::entities::ItemDisplays>>,
+    assets: Option<ResMut<benilla_assets::WorldAssets>>,
+    mut images: ResMut<Assets<Image>>,
+    mut icons: ResMut<OutfitIcons>,
+) {
+    let (Ok(set), Some(displays), Some(mut assets)) = (heroes.single(), displays, assets) else {
+        return;
+    };
+    if !set.is_changed() {
+        return;
+    }
+    icons.0 = std::array::from_fn(|i| {
+        let entry = set.entries[GEAR_SLOTS[i] as usize];
+        let display = items.template_cached(entry)?.display_info_id;
+        let icon = displays.catalog.get(display)?.icon.as_ref()?;
+        assets.sprite_texture(&format!("{icon}.blp"), &mut images)
+    });
+}
+
+fn ready_art(
+    assets: Option<ResMut<benilla_assets::WorldAssets>>,
+    mut art: ResMut<GlueArt>,
+    mut images: ResMut<Assets<Image>>,
+    mut mats: ResMut<Assets<crate::glue::add_material::AddUiMaterial>>,
+    mut done: Local<bool>,
+) {
+    if *done {
+        return;
+    }
+    if let Some(mut assets) = assets {
+        art.ensure_loaded(&mut assets, &mut images, &mut mats);
+        *done = true;
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn build_menu(
+    mut commands: Commands,
+    roots: Query<(Entity, Has<MenuBuilt>), With<MenuRoot>>,
+    win: Query<&Window, With<PrimaryWindow>>,
+    phase: Res<State<Phase>>,
+    (lang, fonts, art): (Res<Locale>, Res<HudFont>, Res<GlueArt>),
+    selection: Res<Selection>,
+    account: Res<AccountSave>,
+    lobby: Res<Lobby>,
+    icons: Res<OutfitIcons>,
+    zones: Res<LobbyCatalog>,
+    difficulty: Res<DifficultyPick>,
+    catalog: Option<Res<crate::entities::CharCreate>>,
+    spells: Option<Res<crate::ui_action::Spells>>,
+    tabs: Query<(&ArmoryTabBody, &Children)>,
+    fallbacks: Query<(), With<EmptyTab>>,
+    mut old: Local<Option<(u32, u32, Option<ArmoryTab>)>>,
+) {
+    if *phase.get() != Phase::Menu {
+        return;
+    }
+    let (Ok((root, built)), Ok(window), Some(catalog), Some(class)) =
+        (roots.single(), win.single(), catalog, selection.class_def())
+    else {
+        return;
+    };
+    let layout = (window.physical_width(), window.physical_height(), lobby.tab);
+    if built
+        && *old == Some(layout)
+        && !phase.is_changed()
+        && !lang.is_changed()
+        && !art.is_changed()
+        && !lobby.is_changed()
+        && !selection.is_changed()
+    {
+        if !zones.is_changed()
+            && !difficulty.is_changed()
+            && !icons.is_changed()
+            && !account.is_changed()
+            && !spells.as_ref().is_some_and(|s| s.is_added())
+        {
+            return;
+        }
+        // Spending a point or equipping an item must not tear down the active extension's UI.
+        if tabs.iter().any(|(tab, children)| {
+            tab.0 != ArmoryTab::Character && children.iter().any(|e| !fallbacks.contains(e))
+        }) {
+            return;
+        }
+    }
+    *old = Some(layout);
+    let w = (window.width() / window.height().max(1.) * 768.).clamp(1100., 1500.);
+    let t = Theme {
+        lang: *lang,
+        fonts: &fonts,
+        art: &art,
+    };
+    let profile = &account.heroes[selection.class.unwrap_or(0)];
+    let mut root = commands.entity(root);
+    root.despawn_related::<Children>()
+        .insert(MenuBuilt)
+        .with_children(|full| {
+            full.spawn((
+                fill(),
+                BackgroundGradient::from(LinearGradient::to_right(vec![
+                    ColorStop::percent(Color::srgba(0., 0., 0., 0.75), 0.),
+                    ColorStop::percent(Color::srgba(0., 0., 0., 0.02), 36.),
+                    ColorStop::percent(Color::srgba(0., 0., 0., 0.02), 64.),
+                    ColorStop::percent(Color::srgba(0., 0., 0., 0.75), 100.),
+                ])),
+                FocusPolicy::Pass,
+            ));
+            full.spawn((center(fill()), FocusPolicy::Pass))
+                .with_children(|c| {
+                    c.spawn(Node {
+                        width: px(w),
+                        height: px(768),
+                        ..default()
+                    })
+                    .with_children(|ui| {
+                        navigation(ui, t, w, &lobby);
+                        match lobby.tab {
+                            None => {
+                                ui.spawn(frame(rect(18., 87., SIDE, PANEL_H)))
+                                    .with_children(|left| {
+                                        trim(left, t);
+                                        class_panel(
+                                            left,
+                                            t,
+                                            &selection,
+                                            class,
+                                            &zones,
+                                            spells.as_deref(),
+                                        );
+                                    });
+                                ui.spawn(rect(SIDE + 25., 87., w - 2. * (SIDE + 25.), PANEL_H))
+                                    .with_children(|mid| {
+                                        armory_ui::hero_panel(
+                                            mid,
+                                            t,
+                                            w - 2. * (SIDE + 25.),
+                                            profile,
+                                            class,
+                                            &account,
+                                            &icons,
+                                            false,
+                                        );
+                                    });
+                                ui.spawn((
+                                    RegionList,
+                                    frame(rect(w - SIDE - 18., 87., SIDE, PANEL_H)),
+                                ))
+                                .with_children(|right| {
+                                    trim(right, t);
+                                    zone_panel(right, t, &zones, &selection, lobby.page);
+                                });
+                            }
+                            Some(tab) => {
+                                ui.spawn((ArmoryTabBody(tab), rect(18., 87., w - 36., PANEL_H)))
+                                    .with_children(|body| {
+                                        if tab == ArmoryTab::Character {
+                                            armory_ui::appearance(
+                                                body,
+                                                t,
+                                                w - 36.,
+                                                &account,
+                                                &catalog.0,
+                                                &icons,
+                                            );
+                                        } else {
+                                            fallback(body, t, tab, &account);
+                                        }
+                                    });
+                            }
+                        }
+                        footer(ui, t, w, &selection, &lobby, &zones, &difficulty);
+                    });
+                });
+        });
+}
+
+fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby) {
+    ui.spawn(frame(rect(18., 12., w - 36., 62.)))
+        .with_children(|top| {
+            trim(top, t);
+            top.spawn((Button, MenuAction::Home, rect(10., 6., 160., 48.)))
+                .with_children(|brand| {
+                    label(
+                        brand,
+                        t,
+                        center(rect(0., 0., 156., 30.)),
+                        t.t("AZEROTH", "艾泽拉斯"),
+                        23.,
+                        GOLD,
+                    );
+                    label(
+                        brand,
+                        t,
+                        center(rect(0., 29., 156., 17.)),
+                        t.t("S U R V I V O R S", "幸 存 者"),
+                        12.,
+                        PALE,
+                    );
+                });
+            let step = (w - 36. - 180. - 212.) / 7.;
+            for (i, tab) in ArmoryTab::ALL.into_iter().enumerate() {
+                let x = 175. + step * i as f32;
+                let selected = lobby.tab == Some(tab);
+                button(
+                    top,
+                    t,
+                    rect(x, 12., step - 5., 36.),
+                    MenuAction::Tab(tab),
+                    tab.label(t.lang),
+                    selected,
+                    if t.lang.zh() {
+                        16.
+                    } else if tab == ArmoryTab::Achievements && step < 119. {
+                        11.
+                    } else {
+                        14.
+                    },
+                );
+                if selected {
+                    line(top, x + 4., 51., step - 13.);
+                }
+            }
+            let mut lang = t;
+            if t.fonts.has_zh {
+                lang.lang = Locale::Zh;
+            }
+            button(
+                top,
+                lang,
+                rect(w - 245., 12., 117., 36.),
+                MenuAction::Language,
+                t.fonts.toggle_text(),
+                false,
+                if t.fonts.has_zh { 14. } else { 11. },
+            );
+            button(
+                top,
+                t,
+                rect(w - 120., 12., 70., 36.),
+                MenuAction::Options,
+                t.t("Options", "选项"),
+                false,
+                14.,
+            );
+        });
+}
+
+fn class_intro(c: &ClassDef, lang: Locale) -> &'static str {
+    match c.id {
+        1 => lang.text(
+            "Cleave through the front line and retaliate against attackers.",
+            "以顺劈斩撕开前排，用反击风暴迎战围攻的敌人。",
+        ),
+        2 => lang.text(
+            "Stand your ground with holy magic, healing and protection.",
+            "以圣光守护自身，在奉献的范围内消灭敌人。",
+        ),
+        3 => lang.text(
+            "Kite enemies with traps and volleys of arrows.",
+            "用陷阱牵制追兵，在移动中向敌群倾泻箭雨。",
+        ),
+        4 => lang.text(
+            "Strike quickly, evade danger and bleed enemies dry.",
+            "以快速近战和流血消耗敌人，在包围中寻找脱身机会。",
+        ),
+        5 => lang.text(
+            "Drain life with shadow magic and ward yourself with shields.",
+            "以暗影汲取生命，用护盾与治疗抵御持续围攻。",
+        ),
+        7 => lang.text(
+            "Call down lightning and control the field with totems.",
+            "召唤闪电和图腾，封锁敌人接近你的路线。",
+        ),
+        8 => lang.text(
+            "Freeze the pack, then blast it with arcane magic and fire.",
+            "用寒冰控制追兵，以奥术和烈焰轰击密集的敌群。",
+        ),
+        9 => lang.text(
+            "Spread curses and drain life as damage builds over time.",
+            "散播诅咒与腐蚀，在持续伤害中汲取敌人的生命。",
+        ),
+        _ => lang.text(
+            "Root enemies and call down the power of the stars.",
+            "借助自然之力缠住追兵，召唤星火击溃敌人。",
+        ),
+    }
+}
+
+fn class_panel(
+    ui: &mut ChildSpawnerCommands,
+    t: Theme,
+    sel: &Selection,
+    class: &'static ClassDef,
+    zones: &LobbyCatalog,
+    spells: Option<&crate::ui_action::Spells>,
+) {
+    heading(ui, t, t.t("Choose a class", "选择职业"));
+    for (i, c) in data::CLASSES.iter().enumerate() {
+        let active = sel.class == Some(i);
+        let col = hud::rgb(c.color);
+        let edge = if active { GOLD } else { LINE };
+        ui.spawn((
+            Button,
+            MenuAction::Class(i),
+            Hot(edge),
+            Node {
+                border: UiRect::all(px(if active { 2. } else { 1. })),
+                border_radius: BorderRadius::all(px(4)),
+                ..rect(
+                    17. + (i % 3) as f32 * 89.,
+                    56. + (i / 3) as f32 * 75.,
+                    84.,
+                    70.,
+                )
+            },
+            BorderColor::all(edge),
+            BackgroundColor(if active {
+                col.with_alpha(0.23)
+            } else {
+                Color::srgba(0., 0., 0., 0.44)
+            }),
+        ))
+        .with_children(|b| {
+            atlas(b, rect(20., 3., 42., 42.), &t.art.classes, class_tc(c.id));
+            label(
+                b,
+                t,
+                center(rect(0., 46., 80., 19.)),
+                t.lang.class(c),
+                13.,
+                if active { GOLD } else { col },
+            );
+        });
+    }
+    let stats = Run { class, ..default() }.stats();
+    line(ui, 17., 287., SIDE - 36.);
+    label(
+        ui,
+        t,
+        rect(19., 293., 143., 30.),
+        t.lang.class(class),
+        21.,
+        hud::rgb(class.color),
+    );
+    label(
+        ui,
+        t,
+        Node {
+            justify_content: JustifyContent::FlexEnd,
+            ..rect(138., 294., 139., 28.)
+        },
+        format!("{}  {:.0}", t.t("Health", "生命值"), stats.max_hp),
+        15.,
+        GREEN,
+    );
+    label(
+        ui,
+        t,
+        rect(19., 327., SIDE - 40., 48.),
+        class_intro(class, t.lang),
+        14.,
+        PALE,
+    );
+    let first = data::ability(class.start);
+    label(
+        ui,
+        t,
+        rect(19., 377., SIDE - 38., 23.),
+        format!(
+            "{}  {}",
+            t.t("Starts with", "初始技能"),
+            hud::ability_name(first, spells, t.lang)
+        ),
+        14.,
+        GOLD,
+    );
+    let total = zones.rows().iter().filter(|r| r.unlocked).count();
+    label(
+        ui,
+        t,
+        rect(19., 402., SIDE - 38., 21.),
+        format!("{}  {total}", t.t("Open zones", "已开放区域")),
+        14.,
+        MUTE,
+    );
+    line(ui, 17., 432., SIDE - 36.);
+    label(
+        ui,
+        t,
+        rect(19., 436., SIDE - 40., 27.),
+        format!(
+            "{}   ·   {}",
+            t.t("Spellbook", "职业法术"),
+            class.pool.len()
+        ),
+        16.,
+        GOLD,
+    );
+    let cols = class.pool.len().div_ceil(2).max(5);
+    let pitch = 264. / cols as f32;
+    let d = pitch.min(46.) - 5.;
+    for (i, key) in class.pool.iter().enumerate() {
+        let def = data::ability(key);
+        let edge = if first.key == *key { GOLD } else { EDGE };
+        ui.spawn((
+            HoverSpell(def),
+            Interaction::default(),
+            Hot(edge),
+            BorderColor::all(edge),
+            BackgroundColor(Color::BLACK),
+            Node {
+                border: UiRect::all(px(1)),
+                ..rect(
+                    16. + (i % cols) as f32 * pitch + (pitch - d) * 0.5,
+                    469. + (i / cols) as f32 * 48.,
+                    d,
+                    d,
+                )
+            },
+        ))
+        .with_children(|b| {
+            b.spawn((
+                SpellIcon(def.spell),
+                ImageNode::default(),
+                fill(),
+                FocusPolicy::Pass,
+            ));
+        });
+    }
+}
+
+fn zone_panel(
+    ui: &mut ChildSpawnerCommands,
+    t: Theme,
+    catalog: &LobbyCatalog,
+    sel: &Selection,
+    page: usize,
+) {
+    heading(ui, t, t.t("Battlegrounds", "选择区域"));
+    let rows = catalog.rows();
+    let count = rows.len().div_ceil(PAGE).max(1);
+    for (i, z) in rows.iter().skip(page * PAGE).take(PAGE).enumerate() {
+        let cur = sel.map == z.map;
+        let edge = if cur { GOLD } else { Color::NONE };
+        let (lo, hi) = level_range(z.map);
+        let color = if !z.unlocked {
+            MUTE
+        } else if cur {
+            GOLD
+        } else {
+            PALE
+        };
+        ui.spawn((
+            Button,
+            MenuAction::Map(z.map),
+            Hot(edge),
+            BorderColor::all(edge),
+            Node {
+                border: UiRect::all(px(1)),
+                ..rect(14., 54. + i as f32 * 34., SIDE - 30., 32.)
+            },
+            BackgroundColor(if cur {
+                Color::srgba(0.49, 0.25, 0.06, 0.61)
+            } else {
+                Color::srgba(0., 0., 0., if i % 2 == 0 { 0.4 } else { 0.15 })
+            }),
+        ))
+        .with_children(|b| {
+            label(
+                b,
+                t,
+                rect(10., 0., 190., 30.),
+                t.lang.map(&data::MAPS[z.map]),
+                15.,
+                color,
+            );
+            label(
+                b,
+                t,
+                Node {
+                    justify_content: JustifyContent::FlexEnd,
+                    ..rect(191., 0., 65., 30.)
+                },
+                if z.unlocked {
+                    format!("{lo}-{hi}")
+                } else {
+                    t.t("Locked", "未解锁").into()
+                },
+                13.,
+                if z.unlocked { MUTE } else { RED },
+            );
+        });
+    }
+    if count > 1 {
+        button(
+            ui,
+            t,
+            rect(69., 332., 33., 26.),
+            MenuAction::Page(false),
+            "<",
+            false,
+            16.,
+        );
+        button(
+            ui,
+            t,
+            rect(195., 332., 33., 26.),
+            MenuAction::Page(true),
+            ">",
+            false,
+            16.,
+        );
+        label(
+            ui,
+            t,
+            center(rect(104., 332., 89., 26.)),
+            format!("{} / {count}", page + 1),
+            14.,
+            PALE,
         );
     }
-    let all = &cache.2;
-    let cur = selection
-        .look
-        .and_then(|i| selection.looks.get(i))
-        .map(|&(_, r, s)| (r, s));
-
-    for (action, interaction, children, lock, disabled, mut node, mut vis) in &mut buttons {
-        let selected = match *action {
-            MenuAction::Race(r) => cur.is_some_and(|c| c.0 == r),
-            MenuAction::Sex(s) => cur.is_some_and(|c| c.1 == s),
-            MenuAction::Class(i) => selection.class == Some(i),
-            MenuAction::Map(i) => selection.map == i,
-            MenuAction::Language | MenuAction::Randomize | MenuAction::Enter => false,
-        };
-        if let Some(mut lock) = lock {
-            if lock.0 != selected {
-                lock.0 = selected;
-            }
+    line(ui, 17., 369., SIDE - 36.);
+    icon(
+        ui,
+        r"Interface\Icons\INV_Misc_PocketWatch_01",
+        rect(18., 381., 23., 23.),
+    );
+    label(
+        ui,
+        t,
+        rect(48., 379., 110., 27.),
+        t.t("Boss timeline", "首领时间轴"),
+        16.,
+        GOLD,
+    );
+    label(
+        ui,
+        t,
+        Node {
+            justify_content: JustifyContent::FlexEnd,
+            ..rect(156., 379., 122., 27.)
+        },
+        t.lang.zone(sel.map_def()),
+        12.,
+        MUTE,
+    );
+    if let Some(zone) = rows.iter().find(|z| z.map == sel.map) {
+        let pitch = (155. / zone.timeline.len().max(1) as f32).min(29.);
+        for (i, &(sec, name)) in zone.timeline.iter().enumerate() {
+            let y = 412. + i as f32 * pitch;
+            label(
+                ui,
+                t,
+                rect(20., y, 55., pitch),
+                format!("{:02}:{:02}", sec / 60, sec % 60),
+                13.,
+                GOLD,
+            );
+            label(
+                ui,
+                t,
+                rect(78., y, 200., pitch),
+                t.t(name, i18n::boss(name)),
+                if t.lang.zh() { 14. } else { 13. },
+                PALE,
+            );
         }
-        if let Some(mut disabled) = disabled {
-            let off = *action == MenuAction::Enter && cur.is_none();
-            if disabled.0 != off {
-                disabled.0 = off;
+    }
+}
+fn footer(
+    ui: &mut ChildSpawnerCommands,
+    t: Theme,
+    w: f32,
+    sel: &Selection,
+    lobby: &Lobby,
+    catalog: &LobbyCatalog,
+    difficulty: &DifficultyPick,
+) {
+    let sub = lobby.tab.is_some();
+    ui.spawn(frame(rect(18., 686., w - 36., 68.)))
+        .with_children(|b| {
+            trim(b, t);
+            let dif = catalog.difficulties.iter().find(|d| d.key == difficulty.0);
+            let name = dif.map_or(t.t("Normal", "普通"), |d| t.t(&d.en, &d.zh));
+            if sub {
+                button(
+                    b,
+                    t,
+                    rect(18., 14., 177., 38.),
+                    MenuAction::Home,
+                    t.t("<  Back to lobby", "<  返回大厅"),
+                    false,
+                    16.,
+                );
+            } else {
+                button(
+                    b,
+                    t,
+                    rect(18., 14., 214., 38.),
+                    MenuAction::Difficulty,
+                    format!(
+                        "{}   ·   {}   {}",
+                        t.t("Difficulty", "难度"),
+                        name,
+                        if lobby.difficulty_open { "-" } else { "+" }
+                    ),
+                    false,
+                    15.,
+                );
             }
-        }
-        match *action {
-            // As on the create screen, a class the race cannot be leaves the grid.
-            MenuAction::Class(i) => {
-                let ok = cur.is_none_or(|(r, _)| {
-                    all.get(i).is_some_and(|l| find(l, Some(r), None).is_some())
+            let enabled = catalog.available(sel.map);
+            let caption = if !enabled {
+                t.t("Locked", "未解锁").to_owned()
+            } else if t.lang.zh() {
+                format!("进入 {}", t.lang.map(sel.map_def()))
+            } else {
+                format!("Enter {}", sel.map_def().name)
+            };
+            b.spawn(center(rect((w - 36.) / 2. - 195., 1., 390., 65.)))
+                .with_children(|host| {
+                    let enter = glue_button(
+                        host,
+                        t.art,
+                        t.f(),
+                        MenuAction::Enter,
+                        &caption,
+                        362.,
+                        58.,
+                        GlueBtnKind::Normal,
+                        1.,
+                    );
+                    if !enabled {
+                        host.commands()
+                            .entity(enter)
+                            .insert(crate::glue::widgets::GlueDisabled(true));
+                    }
                 });
-                let display = if ok { Display::Flex } else { Display::None };
+            label(
+                b,
+                t,
+                Node {
+                    justify_content: JustifyContent::FlexEnd,
+                    ..rect(w - 358., 8., 295., 48.)
+                },
+                if sub {
+                    t.t(
+                        "ESC   Return    ·    ENTER   Play",
+                        "ESC 返回     ·     ENTER 进入",
+                    )
+                } else {
+                    t.t(
+                        "ENTER   Play    ·    ESC   Options",
+                        "ENTER 进入     ·     ESC 选项",
+                    )
+                },
+                14.,
+                MUTE,
+            );
+        });
+    if lobby.difficulty_open && !sub {
+        let n = catalog.difficulties.len().max(1);
+        let h = n as f32 * 38. + 26.;
+        ui.spawn((frame(rect(36., 685. - h, 236., h)), ZIndex(9)))
+            .with_children(|b| {
+                if catalog.difficulties.is_empty() {
+                    button(
+                        b,
+                        t,
+                        rect(12., 12., 210., 36.),
+                        MenuAction::ChooseDifficulty(0),
+                        t.t("Normal", "普通"),
+                        true,
+                        16.,
+                    );
+                }
+                for (i, d) in catalog.difficulties.iter().enumerate() {
+                    let label = t.t(&d.en, &d.zh);
+                    let suffix = if d.unlocked {
+                        ""
+                    } else {
+                        t.t(" (Locked)", "（未解锁）")
+                    };
+                    button(
+                        b,
+                        t,
+                        rect(12., 12. + i as f32 * 38., 210., 35.),
+                        MenuAction::ChooseDifficulty(i),
+                        format!("{label}{suffix}"),
+                        d.key == difficulty.0,
+                        15.,
+                    );
+                }
+            });
+    }
+}
+
+/// Until a content plugin mounts, show the actual account summary, never fabricated gear or points.
+fn fallback(body: &mut ChildSpawnerCommands, t: Theme, tab: ArmoryTab, a: &AccountSave) {
+    let h = a.hero();
+    let (path, what, value) = match tab {
+        ArmoryTab::Collection => (
+            r"Interface\Icons\INV_Misc_ArmorKit_08",
+            t.t("Collected gear", "已收集装备"),
+            h.collected_gear.len() as u64,
+        ),
+        ArmoryTab::Drops => (
+            r"Interface\Icons\INV_Misc_OrnateBox",
+            t.t("Unlocked campaign zones", "已解锁战役区域"),
+            a.unlocked_zones.len() as u64,
+        ),
+        ArmoryTab::Codex => (
+            r"Interface\Icons\INV_Misc_Book_09",
+            t.t("Discovered relics", "已发现的藏品"),
+            a.codex_discovered.len() as u64,
+        ),
+        ArmoryTab::Talents => (
+            r"Interface\Icons\INV_Misc_Note_01",
+            t.t("Shared talent points", "账号天赋点"),
+            u64::from(a.shared_talent_points),
+        ),
+        ArmoryTab::Achievements => (
+            r"Interface\Icons\INV_Misc_Head_Dragon_01",
+            t.t("Achievement points", "成就点数"),
+            u64::from(a.achievement_points),
+        ),
+        ArmoryTab::Rewards => (
+            r"Interface\Icons\INV_Misc_Coin_02",
+            t.t("Gold", "金币"),
+            a.gold,
+        ),
+        ArmoryTab::Character => return,
+    };
+    body.spawn((EmptyTab, frame(rect(0., 0., SIDE, PANEL_H))))
+        .with_children(|b| {
+            trim(b, t);
+            heading(b, t, tab.label(t.lang));
+            icon(b, path, rect(117., 79., 64., 64.));
+            label(b, t, center(rect(16., 168., 265., 31.)), what, 16., PALE);
+            label(
+                b,
+                t,
+                center(rect(16., 208., 265., 60.)),
+                value.to_string(),
+                38.,
+                GOLD,
+            );
+            line(b, 22., 292., 252.);
+            label(
+                b,
+                t,
+                center(rect(18., 317., 262., 65.)),
+                t.t("This section is not available yet.", "此功能尚未开放。"),
+                15.,
+                MUTE,
+            );
+            button(
+                b,
+                t,
+                rect(48., 505., 200., 41.),
+                MenuAction::Home,
+                t.t("Back to lobby", "返回大厅"),
+                false,
+                16.,
+            );
+        });
+}
+fn empty_tabs(
+    tabs: Query<(&ArmoryTabBody, &Children)>,
+    mut fallback: Query<&mut Node, With<EmptyTab>>,
+) {
+    for (tab, children) in &tabs {
+        if tab.0 == ArmoryTab::Character {
+            continue;
+        }
+        for e in children.iter() {
+            if let Ok(mut node) = fallback.get_mut(e) {
+                let display = if children.len() == 1 {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
                 if node.display != display {
                     node.display = display;
                 }
             }
-            MenuAction::Race(r) => {
-                let ok = all.is_empty() || all.iter().any(|l| find(l, Some(r), None).is_some());
-                let want = if ok {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                };
-                if *vis != want {
-                    *vis = want;
-                }
-            }
-            _ => {}
         }
-        let show = selected || *interaction != Interaction::None || art.races.is_none();
-        for child in children {
-            if let Ok(mut label) = labels.get_mut(*child) {
-                let want = if show {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                };
-                if *label != want {
-                    *label = want;
-                }
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn pool_tooltip(
+    mut commands: Commands,
+    hovered: Query<(&Interaction, &HoverSpell, &UiGlobalTransform)>,
+    mut tips: Query<(Entity, &mut Node), With<PoolTip>>,
+    mut showing: Local<Option<(u32, Locale)>>,
+    win: Query<&Window, With<PrimaryWindow>>,
+    scale: Res<UiScale>,
+    phase: Res<State<Phase>>,
+    focus: Res<UiFocus>,
+    lang: Res<Locale>,
+    fonts: Res<HudFont>,
+    settings: Res<SurvivorsSettings>,
+    spells: Option<Res<crate::ui_action::Spells>>,
+    sel: Res<Selection>,
+) {
+    let Ok(win) = win.single() else {
+        return;
+    };
+    let active = hovered
+        .iter()
+        .find_map(|(i, h, tf)| (*i != Interaction::None).then_some((h.0, tf.translation)))
+        .filter(|_| !focus.modal && *phase.get() == Phase::Menu);
+    let (Some((def, at)), Some(class)) = (active, sel.class_def()) else {
+        if showing.take().is_some() {
+            for (e, _) in &tips {
+                commands.entity(e).despawn();
+            }
+        }
+        return;
+    };
+    // Anchor next to the icon wall so the tooltip never covers a neighboring spell.
+    let canvas = (win.width() / win.height().max(1.) * 768.).clamp(1100., 1500.);
+    let x = (win.width() / scale.0 - canvas) * 0.5 + SIDE + 26.;
+    let y = (at.y / (scale.0 * win.scale_factor()) - 20.).min(win.height() / scale.0 - 205.);
+    if *showing == Some((def.spell, *lang)) && !settings.is_changed() {
+        for (_, mut n) in &mut tips {
+            n.left = px(x);
+            n.top = px(y);
+        }
+        return;
+    }
+    *showing = Some((def.spell, *lang));
+    for (e, _) in &tips {
+        commands.entity(e).despawn();
+    }
+    let f = fonts.get(*lang);
+    commands
+        .spawn((
+            PoolTip,
+            GlobalZIndex(620),
+            FocusPolicy::Pass,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(x),
+                top: px(y),
+                width: px(310),
+                padding: UiRect::all(px(14)),
+                border: UiRect::all(px(2)),
+                border_radius: BorderRadius::all(px(6)),
+                row_gap: px(6),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            BorderColor::all(EDGE),
+            BackgroundColor(Color::srgba(0.035, 0.026, 0.07, 0.98)),
+        ))
+        .with_children(|b| {
+            b.spawn(hud::text_bundle(
+                f,
+                hud::ability_name(def, spells.as_deref(), *lang),
+                19.,
+                Color::WHITE,
+            ));
+            b.spawn(hud::text_bundle(
+                f,
+                format!(
+                    "{}    ·    {:.1} {}",
+                    lang.text("Rank 1", "等级 1"),
+                    def.cooldown,
+                    lang.text("sec cooldown", "秒冷却")
+                ),
+                14.,
+                MUTE,
+            ));
+            if settings.detailed_tooltips {
+                b.spawn(hud::text_bundle(
+                    f,
+                    hud::starting_desc(def, &Run { class, ..default() }, *lang),
+                    15.,
+                    GOLD,
+                ));
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn default_lobby_matches_all_real_spawn_schedules() {
+        let catalog = LobbyCatalog::default();
+        let zones = catalog.rows();
+        assert_eq!(zones.len(), data::MAPS.len());
+        assert!(zones
+            .windows(2)
+            .all(|w| level_range(w[0].map) <= level_range(w[1].map)));
+        for row in zones {
+            assert!(catalog.available(row.map));
+            let roster = data::roster(row.map);
+            assert_eq!(row.timeline.len(), roster.bosses.len());
+            for (i, &(seconds, key)) in row.timeline.iter().enumerate() {
+                assert_eq!(seconds, ((i + 1) as f32 * data::BOSS_EVERY_SECS) as u32);
+                assert_eq!(key, roster.bosses[i].name);
             }
         }
     }
-
-    if let (Some((_, size)), Some((_, sex))) = (&art.races, cur) {
-        for (face, mut img) in &mut faces {
-            if let Some(tc) = race_tc(face.0, sex) {
-                let rect = Some(tc_rect(*size, tc));
-                if img.rect != rect {
-                    img.rect = rect;
-                }
-            }
-        }
-    }
-
-    let class = selection.class_def();
-    if let Ok((mut t, mut color)) = name.single_mut() {
-        let want = match (class, cur) {
-            (Some(c), Some((r, _))) => format!("{} {}", lang.race(r), lang.class(c)),
-            _ => String::new(),
+    #[test]
+    fn campaign_controls_visibility_and_selection_without_changing_the_roster() {
+        let catalog = LobbyCatalog {
+            zones: vec![
+                LobbyZone {
+                    map: 3,
+                    unlocked: false,
+                    timeline: vec![],
+                },
+                LobbyZone {
+                    map: 5,
+                    unlocked: true,
+                    timeline: vec![],
+                },
+                LobbyZone {
+                    map: usize::MAX,
+                    unlocked: true,
+                    timeline: vec![],
+                },
+            ],
+            ..default()
         };
-        if t.0 != want {
-            t.0 = want;
-        }
-        // In the class's own colour, as the game's raid frames and chat show it.
-        let want = class.map_or(GOLD, |c| rgb(c.color));
-        if color.0 != want {
-            color.0 = want;
-        }
+        assert_eq!(catalog.rows().len(), 2);
+        assert!(catalog.available(5));
+        assert!(!catalog.available(0));
+        assert!(!catalog.available(3));
+        assert!(!catalog.available(usize::MAX));
+        assert_eq!(catalog.resolve_map(3), (5, 0));
+        assert_eq!(catalog.resolve_map(usize::MAX), (5, 0));
+    }
+    #[test]
+    fn addon_content_can_mount_and_unmount_without_losing_the_placeholder() {
+        let mut app = App::new();
+        app.add_systems(Update, empty_tabs);
+        let world = app.world_mut();
+        let placeholder = world.spawn((EmptyTab, Node::default())).id();
+        let content = world.spawn(Node::default()).id();
+        let root = world
+            .spawn(ArmoryTabBody(ArmoryTab::Talents))
+            .add_children(&[placeholder, content])
+            .id();
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(placeholder).unwrap().display,
+            Display::None
+        );
+        app.world_mut().despawn(content);
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(placeholder).unwrap().display,
+            Display::Flex
+        );
+        app.world_mut().despawn(root);
+        assert!(app.world().get_entity(placeholder).is_err());
     }
 }
