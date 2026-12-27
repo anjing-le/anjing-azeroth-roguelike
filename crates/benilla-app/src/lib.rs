@@ -261,6 +261,14 @@ fn launch(build: BuildId, extend: Option<Extension<'_>>) -> AppExit {
     // A dev build's install, state folder and probe identity resolve from the launcher's folder,
     // so a crate on top of benilla keeps them in its own and not in cargo's checkout of benilla.
     benilla_formats::set_project_folder(build.project_dir);
+    // Survivors selects a verified local install before the asset source, config
+    // paths, workers or winit are initialized. Other launchers retain their resolver.
+    #[cfg(not(target_arch = "wasm32"))]
+    if survivors::active() && std::env::var_os("WOW_CAPTURE").is_none() {
+        if let Some(exit) = survivors::install::prepare() {
+            return exit;
+        }
+    }
 
     // From here a panic leaves `benilla-config/Diagnostics/crash-<unix>.txt`; armed before the
     // `App` exists, so a panic while plugins build is reported too.

@@ -45,13 +45,14 @@
 | **传奇坐骑（T6.4）** | 8 只坐骑共享收藏，按职业选用 | 军械库可旋转预览，赶路自动上马 |
 | **银龙稀有（T6.5）** | 每个十分钟区域随机出现 1～2 只，大小地图用银星指路 | 击杀获得 250 金币和一张紫色或橙色强化卡 |
 | **每日挑战与战绩卡（T6.6）** | 依据本机日期固定区域、双词缀和随机种子，分日记录最佳成绩 | 从结算页查看角色、技能与配装，导出 PNG |
+| **本机目录引导与分发（T6.7）** | 无数据时可选目录或拖入客户端，校验后记住路径 | 独立 macOS 应用包与本地发布 ZIP 使用相同的无素材构建流程 |
 | **双技能超武** | 两项技能合成终极形态 | 后续方向，待核验可用的原版特效 |
 
 ### 开发约定（只维护本 README，不新增多余文档）
 1. **零暴雪素材入库**：`wow-data/`、`*.MPQ`、`*.app/` 绝不提交 Git；代码只引用 1.12.1 资产 ID。
 2. **先核验 1.12.1 素材再设计**：所有新技能、超武、宝箱、传送门与套装外观必须确认在本地 1.12.1（build 5875）MPQ/DBC 中真实存在。
 3. **代码尽量收口在 `survivors/`**：新增玩法模块优先放在 `crates/benilla-app/src/survivors/`，减少侵入底层引擎；不新建额外过程文档，进度直接更新本 `README.md`。
-4. 提交前执行 `cargo check -p warcraft-survivors`、`WOW_DATA="$PWD/wow-data/Data" cargo test --release -p benilla-app --lib survivors::`、`make macos-app` 和 `git status --short`。检查变更文件中没有 MPQ、客户端数据、应用包或额外文档。
+4. 分批开发时执行 `cargo check -p warcraft-survivors`。发布验收时执行 `WOW_DATA="$PWD/wow-data/Data" cargo test --release -p benilla-app --lib survivors::`、`make macos-app` 和 `git status --short`。检查变更文件中没有 MPQ、客户端数据、应用包或额外文档。
 
 ---
 
@@ -70,39 +71,55 @@
 
 ---
 
-## 快速开始（macOS 原生推荐 & 浏览器版）
+## 玩家安装
 
-### 前置依赖
-- [Rust](https://rustup.rs/)（项目通过 `rust-toolchain.toml` 自动锁定 `1.98.1`）
-- 用户自行提供的 WoW 1.12.1 (build 5875) 客户端 `Data/*.MPQ`。使用下列 Make 目标前，先将本地数据放在 Git 已忽略的 `wow-data/Data/`，确认包含 `terrain.MPQ` 和 `patch.MPQ`。从命令行运行时也可用 `WOW_DATA` 指向自己的 `Data` 目录。
-- `make`、`curl`、`unzip`（macOS / Linux 自带；Windows 需使用 Git Bash）
+### 从 GitHub Releases 安装 macOS 版
 
-### 方式一：macOS 原生 Metal 3D 客户端（最流畅，推荐）
+1. 自备 WoW 1.12.1（build 5875）客户端。保留原目录和其中的 `Data` 文件夹，所有游戏素材都从本机读取。
+2. 在 [GitHub Releases](https://github.com/anjing-le/anjing-azeroth-roguelike/releases) 中选择与你的 Mac 架构相符的发布包（若已发布）。Apple 芯片选 `arm64`，Intel 选 `x86_64`。解压 ZIP，将 `Azeroth Survivors.app` 移到「应用程序」后打开。玩家无需安装 Rust。
+3. 如果程序没有找到可用的客户端，点击「选择本机 WoW 1.12.1 客户端 / Data 目录」，或直接把文件夹拖到引导窗口。校验通过会自动进入游戏。点错目录时，按窗口提示重新选择。
+4. 引导页只把所选路径写入 `benilla-config/wow-data-path.txt`。客户端移走后，程序会重新查找，找不到就再次引导。删除这个路径文件可清除上次选择，账号进度单独保存。
+
+**查找顺序**。优先读取环境变量 `WOW_DATA`、`WOW_DATA_DIR`，再查已记住的目录，最后检查项目或应用旁的 `wow-data/Data`、`Data`、`WoW/Data`。程序按本机 MPQ 的补丁顺序读取数据，校验地图、天赋、显示信息和法术表的结构与关键记录，以及地形、模型、贴图、字体样本。缺失声音或语音时会跳过对应音效。
+
+**存档位置**。独立安装的 macOS 版默认使用 `~/Library/Application Support/Azeroth Survivors/benilla-config/`。源码开发版和仓库根目录中的本地应用包共用项目的 `benilla-config/`。已有便携配置目录会继续使用，设置 `BENILLA_HOME` 可单独指定配置目录。
+
+### 从源码运行
+
+安装 [Rust](https://rustup.rs/) 和 Make。工具链版本见 `rust-toolchain.toml`。macOS 本地构建需要 Xcode 命令行工具。
 
 ```bash
 git clone https://github.com/anjing-le/anjing-azeroth-roguelike.git
 cd anjing-azeroth-roguelike
-
-# 在仓库根目录检查本地数据，再构建双击启动的应用包
-test -f wow-data/Data/terrain.MPQ && test -f wow-data/Data/patch.MPQ && \
-  WOW_DATA_DIR="$PWD/wow-data" make macos-app && \
-  open "Azeroth Survivors.app"
-```
-
-或者直接命令行编译并运行：
-
-```bash
 make native
-# 或指向本机已有的 1.12.1 Data 目录
-WOW_DATA=/path/to/WoW/Data cargo run --release -p warcraft-survivors
 ```
 
-### 方式二：本地浏览器 WASM 版
+桌面版可在启动后选择客户端，也可直接指定路径。构建应用包无需提供客户端。
 
 ```bash
-make build     # 检查本地素材、安装 wasm 工具链并编译 web/dist/
-make start     # 启动本地服务 → 浏览器打开 http://127.0.0.1:8090/
+WOW_DATA="/path/to/WoW/Data" cargo run --release -p warcraft-survivors
+make macos-app
+open "Azeroth Survivors.app"
 ```
+
+### 本机浏览器版
+
+浏览器版通过本机服务读取数据。先准备 `wow-data/Data/`，或在运行下列命令的终端设置 `WOW_DATA`。本地服务只供自己使用。
+
+```bash
+make build     # 检查本机目录，安装 wasm 工具链并编译 web/dist/
+make start     # 浏览器打开 http://127.0.0.1:8090/
+```
+
+`make check-data` 和兼容入口 `make fetch-data` 只检查本机归档，均不会下载游戏数据。`make clean` 仅清除 `web/dist/`。
+
+### 维护者打包 GitHub Releases
+
+在目标架构的 Mac 上运行 `make macos-release`。脚本按 `Cargo.toml` 的版本号编译关闭开发功能的发布版，在全新目录中组装应用，仅放入可执行文件、`Info.plist` 和本机签名元数据。旧包移至 `target/previous-app.*/`，发布 ZIP 由本次新包生成。
+
+- `target/releases/` 下生成 `Azeroth-Survivors-<版本>-macOS-<架构>.zip` 和同名的 `.zip.sha256`。在该目录用 `shasum -a 256 -c <文件名>.zip.sha256` 核对摘要，用 `unzip -l <文件名>.zip` 核对内容。
+- 当前脚本采用本机临时签名，未做 Developer ID 签名和公证。公开分发前按发布渠道要求完成签名、公证及验收，若重新打包应重新生成校验文件。
+- 在对应 Git 标签的 GitHub Release 中仅附加经核对的程序 ZIP 和摘要，说明系统架构、签名状态和自备客户端要求。构建命令只在本机生成产物。严禁把 `Data/`、`wow-data/`、MPQ、客户端、截图、存档或配置目录放入分发包，也不要将应用包提交到 Git。
 
 ---
 
@@ -143,7 +160,7 @@ make start     # 启动本地服务 → 浏览器打开 http://127.0.0.1:8090/
 | 英雄 III、IV | ×2.18 / ×1.89、×2.44 / ×2.02 | ×1.80、×2.15 | ×1.5、×1.6 | 新增激励，敌人阵亡时强化附近同伴。首领技能冷却缩短 25%，范围扩大 |
 | 英雄 V | ×2.72 / ×2.16 | ×2.50 | ×1.7 | 追加易爆球、多段技能和精英护卫。易爆球需在 5 秒内击破 |
 
-每次通关解锁下一区域和本区的下一档英雄难度。进度全账号共享。通关纳克萨玛斯英雄 V 后解锁超速模式，使用英雄 V 的强度和 1.5 倍战斗速度。
+战役通关解锁下一区域和本区的下一档英雄难度。进度全账号共享。通关纳克萨玛斯英雄 V 后解锁超速模式，使用英雄 V 的强度和 1.5 倍战斗速度。
 
 - **胜利撤离**。结算本局并保留已获得的账号奖励。
 - **继续无尽**。原地保留构筑，每消灭一轮首领或存活 90 秒升一层，额外奖励金币、印记和天赋经验。每层生命 ×1.35、伤害加 22%、移速加 4%（最多加 60%）。第 1 层单首领和激励，第 3 层双首领和易爆，第 5 层精英潮、提前至 70% 生命狂暴、技能加速。无尽中按 Esc 可随时携带全部已得收益撤离，账号记录历史最高层。
@@ -155,7 +172,7 @@ make start     # 启动本地服务 → 浏览器打开 http://127.0.0.1:8090/
 
 ### 设置与存档
 
-**暂离与续玩**。在普通或无尽战斗中按 P 暂停，选择「保存进度并暂离」。大厅「继续上次冒险」会显示区域、时间和难度或无尽层数。断点文件为 `benilla-config/survivors-resume.json`，含技能、被动、在场掉落、怪物、首领技能进度与伤害统计。续玩成功、另开正式冒险、结算或导入账号时会清掉旧断点。去训练场不会占用断点。暂离期间在大厅花掉的金币不会退还。
+**暂离与续玩**。在战役、每日挑战或无尽战斗中按 P 暂停，选择「保存进度并暂离」。大厅「继续上次冒险」会显示区域、时间和难度或无尽层数。断点文件为 `benilla-config/survivors-resume.json`，含技能、被动、在场掉落、怪物、首领技能进度与伤害统计。续玩成功、另开正式冒险、结算或导入账号时会清掉旧断点。去训练场不会占用断点。暂离期间在大厅花掉的金币不会退还。
 
 **选项与统计**。在大厅或暂停菜单打开「选项」，可调整控制、界面、战斗、图像、声音、按键和存档。开启「保留升级」后，按闪烁角标上的按键集中选卡，默认是 L。宝箱仍可独立领取。「点击开启附近宝箱」需要先走近，再点宝箱标记。右侧伤害面板按技能列出有效伤害、每秒伤害、暴击率和占比，暂停与选卡时间不计入 DPS。关闭「伤害统计置顶」仍可在结算时查看。
 
@@ -212,6 +229,13 @@ make start     # 启动本地服务 → 浏览器打开 http://127.0.0.1:8090/
 | `crates/benilla-app/src/survivors/profile.rs`、`settings.rs` | 账号档案、五份轮转备份、选项和按键 |
 | `crates/benilla-app/src/survivors/units.rs`、`hero.rs` | 玩家外观、装备显示、英雄移动与相机 |
 | `crates/benilla-app/src/survivors/mod.rs` | 每局资源、`RunSetup` 初始加成与按技能统计的有效伤害 |
+| `crates/benilla-app/src/survivors/math.rs`、`draft.rs`、`styles.rs`、`apparitions.rs` | 属性换算、卡池与品质、流派、暗影幻灵 |
+| `crates/benilla-app/src/survivors/events.rs`、`minimap.rs`、`training.rs` | 奇遇、战术地图和木桩训练 |
+| `crates/benilla-app/src/survivors/resume.rs`、`resume/wire.rs` | 暂离快照、静态数据引用与战场恢复 |
+| `crates/benilla-app/src/survivors/privacy.rs`、`cues.rs` | 老板键、音效与首领语音 |
+| `crates/benilla-app/src/survivors/mounts.rs`、`rare.rs` | 坐骑收藏与骑乘、银龙精英与奖励 |
+| `crates/benilla-app/src/survivors/daily.rs`、`poster.rs`、`poster/export.rs` | 每日双词缀、最佳成绩、结算战绩卡和 PNG |
+| `crates/benilla-app/src/survivors/install.rs`、`install/wizard.rs` | 原生客户端目录定位、素材兼容性校验、首次启动引导 |
 | `crates/benilla-app/src/survivors/mobility.rs` | 5 级自动触发的职业防御技 |
 | `crates/benilla-formats/src/talents.rs` | 底层现成的 WoW `Talent.dbc` 天赋树解析模块 |
 | `crates/benilla-app/src/ui_talent.rs` | 底层现成的天赋面板 UI 底座 |

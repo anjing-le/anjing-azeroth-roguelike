@@ -255,7 +255,7 @@ fn parse_font(bytes: Vec<u8>) -> Option<Font> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn cjk_font() -> Option<Font> {
+pub(super) fn cjk_font() -> Option<Font> {
     let paths = [
         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
         r"C:\Windows\Fonts\simhei.ttf",

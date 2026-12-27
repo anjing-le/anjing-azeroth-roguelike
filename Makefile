@@ -1,17 +1,18 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/bash
 
-DATA_DIR := wow-data
-DATA     := $(DATA_DIR)/Data
-WASM     := web/dist/wenilla_bg.wasm
+WASM := web/dist/wenilla_bg.wasm
 
-.PHONY: help build start native macos-app fetch-data toolchain wasm clean
+.PHONY: help build start native macos-app macos-release check-data fetch-data toolchain wasm clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
-fetch-data: ## Download the game data (a WoW 1.12.1 client) from archive.org
+check-data: ## Check the local client for the browser host
 	./scripts/fetch-data.sh
+
+# Backward compatible target. Client data is always supplied locally.
+fetch-data: check-data
 
 toolchain: ## Install the wasm toolchain (wasi-sdk, wasm-bindgen, binaryen)
 	./scripts/web-setup.sh
@@ -19,17 +20,20 @@ toolchain: ## Install the wasm toolchain (wasi-sdk, wasm-bindgen, binaryen)
 wasm: ## Build the browser client into web/dist/
 	./scripts/web-build.sh
 
-build: fetch-data toolchain wasm ## Fetch data + install toolchain + build the wasm
+build: check-data toolchain wasm ## Check data, install the toolchain and build the web client
 
 start: ## Serve the game at http://127.0.0.1:8090 (run `make build` first)
 	@test -f $(WASM) || { echo "  not built yet — run: make build"; exit 1; }
-	cargo run --release -p wenilla-host -- --www web/dist --data $(DATA)
+	@data=$$(./scripts/fetch-data.sh --path) && cargo run --release -p wenilla-host -- --www web/dist --data "$$data"
 
-native: fetch-data ## Build + run the native desktop version
-	WOW_DATA=$(DATA) cargo run --release -p warcraft-survivors
+native: ## Build and run the game with the native first-launch guide
+	cargo run --release -p warcraft-survivors
 
-macos-app: fetch-data ## Build native macOS release binary and generate Azeroth Survivors.app
+macos-app: ## Build a standalone macOS app without client files
 	./scripts/build-macos-app.sh
 
-clean: ## Remove the fetched game data and wasm build output
-	rm -rf web/dist $(DATA_DIR)
+macos-release: ## Make a local app-only ZIP and SHA-256 checksum in target/releases/
+	./scripts/build-macos-app.sh --zip
+
+clean: ## Remove generated web output only
+	rm -rf web/dist

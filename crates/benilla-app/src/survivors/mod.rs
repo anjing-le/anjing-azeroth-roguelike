@@ -24,6 +24,8 @@ mod grade;
 mod hero;
 mod hud;
 mod i18n;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod install;
 mod math;
 mod menu;
 mod minimap;

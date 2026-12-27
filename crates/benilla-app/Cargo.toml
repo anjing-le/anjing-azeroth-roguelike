@@ -85,6 +85,8 @@ rand = "0.8"
 # arboard has no wasm32 backend (`textinput/clipboard.rs` falls back to no pasteboard there).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard = "3"
+# Native folder picker in the Survivors first-run guide. The web host supplies /data.
+rfd = "0.17.2"
 
 # Wayland clipboard over the standard `wl_data_device`; arboard's speaks `wlr-data-control`,
 # which GNOME does not implement.

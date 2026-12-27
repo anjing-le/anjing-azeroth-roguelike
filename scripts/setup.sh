@@ -3,7 +3,7 @@
 #
 #   ./scripts/setup.sh
 #
-#   1. fetch the game data (a WoW 1.12.1 client's Data folder, from archive.org — not committed)
+#   1. check the player's local WoW 1.12.1 Data folder
 #   2. install the wasm toolchain (wasi-sdk, wasm-bindgen-cli, binaryen)
 #   3. build the client into web/dist/
 #
@@ -17,5 +17,5 @@ scripts/web-build.sh
 
 echo
 echo "All set. Start the local server:"
-echo "  cargo run --release -p wenilla-host -- --www web/dist --data wow-data/Data"
+echo "  make start"
 echo "then open http://127.0.0.1:8090/"
