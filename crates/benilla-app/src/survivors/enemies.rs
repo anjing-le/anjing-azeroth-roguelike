@@ -326,6 +326,7 @@ pub(super) fn spawn_enemies(
             h,
             if lord { Rank::Lord } else { Rank::Boss },
         );
+        run.sounds.arrival(def.name);
         run.banners.push_front((Notice::Approaching(def.name), 2.2));
         info!("survivors: {} at {:.1}s, floor {floor}", def.name, elapsed);
     };

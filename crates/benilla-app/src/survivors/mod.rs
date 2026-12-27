@@ -10,6 +10,7 @@ mod auto;
 mod cards;
 mod chest;
 mod companion;
+mod cues;
 mod data;
 mod difficulty;
 mod draft;
@@ -73,6 +74,7 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(training::plugin)
             .add_plugins(resume::plugin)
             .add_plugins(privacy::plugin)
+            .add_systems(PostUpdate, cues::drain)
             .add_systems(
                 Update,
                 events::buffs
@@ -512,6 +514,8 @@ pub(super) struct Run {
     returning: Vec<(Entity, f32, Vec3, f32)>,
     events: events::State,
     #[serde(skip)]
+    sounds: cues::Feedback,
+    #[serde(skip)]
     pub training: bool,
     avatar: Option<Box<resume::Avatar>>,
     #[serde(skip)]
@@ -573,6 +577,7 @@ impl Default for Run {
             projections: default(),
             returning: default(),
             events: default(),
+            sounds: default(),
             training: false,
             avatar: None,
             training_panel: false,
@@ -684,10 +689,12 @@ impl Run {
     }
 
     pub fn announce(&mut self, notice: Notice, seconds: f32) {
+        self.sounds.drop(notice);
         self.banners.push_back((notice, seconds));
     }
 
     pub fn level_up(&mut self) {
+        self.sounds.level = true;
         self.level += 1;
         self.pending_levels += 1;
         if self.level == mobility::LEARN_LEVEL {

@@ -173,6 +173,7 @@ pub(super) fn open_nearby(
         // An instant melee pickup must not leave a "come collect it" prompt.
         run.banners.retain(|(n, _)| *n != Notice::Slain(chest.boss));
         run.banners.push_front((Notice::Opened(chest.boss), 2.0));
+        run.sounds.chest = true;
         run.pending_chests += 1;
         on_boss_chest_opened(&mut opened, chest.boss, selection.map, pos);
     }

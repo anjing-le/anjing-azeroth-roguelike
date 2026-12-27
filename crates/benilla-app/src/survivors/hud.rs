@@ -1148,6 +1148,9 @@ impl Offer {
         }
         let chest = kind == OfferKind::BossChest;
         let roll = r.luck(chest).draw(&mut r.bonuses.dry_cards, rng.f32());
+        if !chest {
+            r.sounds.roll(roll);
+        }
         if chest {
             // All boss items keep the original epic floor. High rolls promote to legendary.
             if roll >= Rarity::Epic {
