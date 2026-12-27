@@ -980,6 +980,7 @@ mod tests {
         app.insert_resource(State::new(Phase::Menu))
             .init_resource::<NextState<Phase>>()
             .init_resource::<Run>()
+            .insert_resource(crate::survivors::zones::catalog(&account, sel.map))
             .insert_resource(sel)
             .insert_resource(account)
             .insert_resource(HudFont {

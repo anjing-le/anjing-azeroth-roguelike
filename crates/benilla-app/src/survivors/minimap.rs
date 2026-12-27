@@ -23,6 +23,9 @@ use super::enemies::Enemy;
 use super::hero::Hero;
 use super::hud::UiArt;
 use super::Run;
+
+#[derive(Component)]
+pub(super) struct SunMoon;
 use crate::area::AreaTableRes;
 
 /// The composite's edge in texels; the 140-unit widget is ~200 px at 1080p.
@@ -241,12 +244,9 @@ pub(super) fn spawn_cluster(root: &mut ChildSpawnerCommands, font: &Handle<Font>
                 ));
             });
         // `GameTimeFrame`, 50² at the cluster's top right, offset (4, -19).
-        let tod = if (DAWN..DUSK).contains(&super::hero::MINUTE_OF_DAY) {
-            0.0
-        } else {
-            0.5
-        };
+        let tod = 0.;
         cluster.spawn((
+            SunMoon,
             at(146.0, 19.0, 50.0, 50.0),
             art(
                 "Interface\\Minimap\\UI-TOD-Indicator",
@@ -322,7 +322,18 @@ pub(super) fn zone_text(
     lang: Res<super::i18n::Locale>,
     selection: Res<super::Selection>,
     mut texts: Query<(&mut Text, &mut TextColor), With<ZoneText>>,
+    mut icon: Query<&mut ImageNode, (With<SunMoon>, With<super::hud::ArtDone>)>,
 ) {
+    let left = if (DAWN..DUSK).contains(&super::zones::minute(selection.stage)) {
+        0.
+    } else {
+        64.
+    };
+    for mut im in &mut icon {
+        if im.rect.is_some_and(|r| r.min.x != left) {
+            im.rect = Some(Rect::new(left, 0., left + 50., 50.));
+        }
+    }
     let Some(areas) = areas else { return };
     let Some(leaf) = world.area() else { return };
     let Some(row) = areas.0.get(leaf) else { return };

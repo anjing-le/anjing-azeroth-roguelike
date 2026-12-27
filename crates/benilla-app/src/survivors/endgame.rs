@@ -1,0 +1,691 @@
+//! A clear is earned at the final cache, never by waiting at the clock. Offers
+//! drain before the fork. Each floor has one independently settled boss round.
+use super::zones::combat::{Lingering, Warning};
+use super::{
+    abilities::{GroundArea, PendingHits, Totem},
+    chest::BossChestOpened,
+    data,
+    enemies::{Enemy, Loot, Spawner},
+    gear::loot_table::ZONES,
+    hero::{self, Hero},
+    hud,
+    i18n::{HudFont, Locale},
+    menu::DifficultyPick,
+    panel::*,
+    profile::AccountSave,
+    talents,
+    units::{self, Fx},
+    zones, Notice, Phase, Run, RunEntity, Selection,
+};
+use crate::glue::GlueClicks;
+use benilla_world::world_point::WorldPoint;
+use bevy::prelude::*;
+
+/// COT_portal01: an upright, two-sided animated portal with stone surround.
+pub(super) const PORTAL: u32 = 4713;
+pub(super) const FLOOR_SECONDS: f32 = 90.;
+
+#[derive(Debug, Default)]
+pub(super) struct Journey {
+    pub zone: usize,
+    pub began: f32,
+    pub kill_start: u32,
+    pub boss_start: u32,
+    pub cleared: bool,
+    pub floor: u32,
+    pub floor_began: f32,
+    pub sent: bool,
+    pub remaining: u8,
+    pub marks: u64,
+    pub gold: u64,
+    pub regions: u32,
+    pub floor_xp: u32,
+    pub pet_pickups: u32,
+    pub slaughter: f32,
+    pub packs: u32,
+}
+impl Run {
+    pub fn clock(&self) -> f32 {
+        (self.elapsed - self.journey.began).max(0.)
+    }
+    pub(super) fn rules(&self) -> super::difficulty::Rules {
+        self.difficulty.rules(self.journey.floor)
+    }
+    pub(super) fn coins(&mut self, a: &mut AccountSave, n: u64) {
+        self.journey.gold = self.journey.gold.saturating_add(n);
+        a.gold = a.gold.saturating_add(n);
+    }
+    fn earn_marks(&mut self, a: &mut AccountSave, n: u32) {
+        let gain = (n as f32 * self.difficulty.marks()).round() as u64;
+        a.marks = a.marks.saturating_add(gain);
+        self.journey.marks = self.journey.marks.saturating_add(gain);
+    }
+}
+
+pub(super) fn plugin(app: &mut App) {
+    app.add_systems(OnEnter(Phase::Cleared), (super::pause, show_choice))
+        .add_systems(OnExit(Phase::Cleared), remove_overlay)
+        .add_systems(OnEnter(Phase::Portal), (super::unpause, open_gate))
+        .add_systems(OnExit(Phase::Portal), remove_overlay)
+        .add_systems(
+            Update,
+            (
+                choose.after(hud::keys).run_if(in_state(Phase::Cleared)),
+                extract
+                    .after(hero::hero_vitals)
+                    .after(super::cards::animate_cards),
+                travel
+                    .after(hero::drive_hero)
+                    .before(hero::follow_map)
+                    .run_if(in_state(Phase::Portal)),
+            ),
+        );
+}
+
+/// Apply extraction last, including on frames that open a chest or finish a card.
+fn extract(
+    phase: Res<State<Phase>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut r: ResMut<Run>,
+    mut next: ResMut<NextState<Phase>>,
+) {
+    if !matches!(phase.get(), Phase::Playing | Phase::LevelUp)
+        || r.journey.floor == 0
+        || r.dead_t.is_some()
+        || r.hp <= 0.
+        || !keys.just_pressed(KeyCode::Escape)
+    {
+        return;
+    }
+    r.won = true;
+    next.set(Phase::GameOver);
+    info!(
+        "survivors: extraction floor {} gold={} marks={} XP={}",
+        r.journey.floor, r.journey.gold, r.journey.marks, r.journey.floor_xp
+    );
+}
+
+fn opened(r: &mut Run, a: &mut AccountSave, event: &BossChestOpened) {
+    let z = r.journey.zone;
+    if zones::index(event.map) != Some(z) {
+        return;
+    }
+    let final_cache = event.boss == ZONES[z].bosses[4].0;
+    r.earn_marks(a, if final_cache { 12 } else { 4 });
+    r.coins(a, if final_cache { 55 } else { 15 });
+    if !final_cache || r.journey.cleared {
+        return;
+    }
+    r.journey.cleared = true;
+    r.journey.regions += 1;
+    r.won = true;
+    zones::clear(a, z, r.difficulty);
+    info!(
+        "survivors: cleared {} at {} ({})",
+        ZONES[z].key,
+        r.clock(),
+        r.difficulty.key()
+    );
+}
+pub(super) fn credit_cache(
+    mut r: ResMut<Run>,
+    mut a: ResMut<AccountSave>,
+    mut events: MessageReader<BossChestOpened>,
+) {
+    for e in events.read() {
+        opened(&mut r, &mut a, e);
+    }
+}
+
+pub(super) fn after_offers(r: &Run) -> Phase {
+    if r.journey.cleared && r.journey.floor == 0 {
+        Phase::Cleared
+    } else {
+        Phase::Playing
+    }
+}
+
+fn next_floor(r: &mut Run, a: &mut AccountSave) {
+    let f = r.journey.floor;
+    if f > 0 {
+        let xp = ((120. + 20. * f as f32) * r.difficulty.drops()).round() as u32;
+        talents::award(a, xp);
+        r.journey.floor_xp = r.journey.floor_xp.saturating_add(xp);
+        r.coins(a, 100 + u64::from(f) * 25);
+        r.earn_marks(a, 10 + 2 * f.min(1000));
+    }
+    let j = &mut r.journey;
+    j.floor = j.floor.saturating_add(1);
+    j.floor_began = r.elapsed;
+    j.sent = false;
+    j.remaining = if j.floor >= 3 { 2 } else { 1 };
+    a.endless_best_floor = a.endless_best_floor.max(j.floor);
+    r.won = false;
+    let n = j.floor;
+    r.banners.push_front((Notice::Floor(n), 2.2));
+    info!(
+        "survivors: floor {n}, gold={} marks={} floor_xp={}",
+        r.journey.gold, r.journey.marks, r.journey.floor_xp
+    );
+}
+
+/// A timeout and the last kill in the same frame still grant only one payout.
+pub(super) fn rounds(
+    mut commands: Commands,
+    mut r: ResMut<Run>,
+    mut a: ResMut<AccountSave>,
+    mut deaths: MessageReader<Loot>,
+    mut enemies: Query<(Entity, &mut Enemy)>,
+) {
+    let kills = deaths.read().filter(|l| l.boss).count();
+    if r.journey.floor == 0 || r.dead_t.is_some() || r.hp <= 0. || !r.journey.sent {
+        return;
+    }
+    r.journey.remaining = r.journey.remaining.saturating_sub(kills.min(2) as u8);
+    if r.journey.remaining == 0 || r.elapsed - r.journey.floor_began >= FLOOR_SECONDS {
+        let before = r.rules();
+        next_floor(&mut r, &mut a);
+        let after = r.rules();
+        // Carry over the current wave at the new floor's strength. Preserve
+        // each creature's health fraction, buffs and debuffs across the change.
+        for (e, mut en) in &mut enemies {
+            if en.dead {
+                continue;
+            }
+            if en.boss {
+                commands.entity(e).try_despawn();
+                continue;
+            }
+            if !en.orb() {
+                en.hp *= after.hp / before.hp;
+                en.max_hp *= after.hp / before.hp;
+            }
+            en.damage *= after.damage / before.damage;
+            en.speed *= after.speed / before.speed;
+        }
+    }
+}
+
+#[derive(Component)]
+struct Overlay;
+#[derive(Component)]
+struct Gate;
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Route {
+    Victory,
+    Endless,
+    Expedition,
+    Cross,
+}
+
+type ClearScreen = Or<(With<Overlay>, With<Gate>)>;
+type CombatActors = Or<(
+    With<Enemy>,
+    With<GroundArea>,
+    With<Totem>,
+    With<Warning>,
+    With<Lingering>,
+)>;
+
+fn remove_overlay(mut commands: Commands, roots: Query<Entity, ClearScreen>) {
+    for e in &roots {
+        commands.entity(e).try_despawn();
+    }
+}
+
+fn show_choice(
+    mut commands: Commands,
+    r: Res<Run>,
+    a: Res<AccountSave>,
+    lang: Res<Locale>,
+    fonts: Res<HudFont>,
+    enemies: Query<Entity, CombatActors>,
+    mut hits: ResMut<PendingHits>,
+    hero: Query<Entity, With<Hero>>,
+    mut fx: Fx,
+) {
+    let t = Theme::new(*lang, &fonts);
+    for e in &enemies {
+        commands.entity(e).try_despawn();
+    }
+    hits.0.clear();
+    if let Ok(e) = hero.single() {
+        fx.cast(e, 642, &[e], None);
+    }
+    let z = r.journey.zone;
+    let next = ZONES.get(z + 1);
+    commands
+        .spawn((
+            Overlay,
+            GlobalZIndex(850),
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0., 0., 0., 0.67)),
+        ))
+        .with_children(|root| {
+            root.spawn(frame(
+                Node {
+                    width: px(666),
+                    height: px(if next.is_some() { 398 } else { 339 }),
+                    ..default()
+                },
+                GOLD,
+                DARK,
+            ))
+            .with_children(|p| {
+                t.center(
+                    p,
+                    at(24., 18., 616., 30.),
+                    format!(
+                        "{}   ·   {}",
+                        lang.text(ZONES[z].name.0, ZONES[z].name.1),
+                        r.difficulty.label(*lang)
+                    ),
+                    18.,
+                    GOLD,
+                );
+                t.center(
+                    p,
+                    at(20., 53., 626., 64.),
+                    t.t("Region cleared", "区域通关"),
+                    40.,
+                    GOLD,
+                );
+                t.center(
+                    p,
+                    at(20., 124., 626., 24.),
+                    format!(
+                        "{}   +{} {}     ·     +{} {}",
+                        t.t("Banked", "已入账"),
+                        r.journey.gold,
+                        t.t("gold", "金币"),
+                        r.journey.marks,
+                        t.t("marks", "印记")
+                    ),
+                    17.,
+                    GREEN,
+                );
+                line(p, at(40., 165., 586., 1.), EDGE);
+                t.button(
+                    p,
+                    at(32., 188., 287., 56.),
+                    Route::Victory,
+                    t.t("1    Victory & extract", "1    胜利撤离 · 结算通关"),
+                    false,
+                );
+                t.button(
+                    p,
+                    at(345., 188., 287., 56.),
+                    Route::Endless,
+                    t.t("2    Continue into Endless", "2    继续挑战 · 进入无尽模式"),
+                    true,
+                );
+                t.center(
+                    p,
+                    at(22., 258., 622., 48.),
+                    t.t(
+                        "Keep your build. In Endless, press Esc to extract with all earnings.",
+                        "保留本局构筑。无尽中按 Esc 随时撤离，带走全部收益。",
+                    ),
+                    15.,
+                    PALE,
+                );
+                if let Some(dest) = next {
+                    let name = lang.text(dest.name.0, dest.name.1);
+                    let mode = if r.difficulty.playable(&a, z + 1) {
+                        r.difficulty
+                    } else {
+                        default()
+                    };
+                    t.button(
+                        p,
+                        at(61., 324., 542., 44.),
+                        Route::Expedition,
+                        format!(
+                            "{}   ·   {name}   /   {}",
+                            t.t("3    Open expedition gate", "3    开启远征传送门"),
+                            mode.label(*lang)
+                        ),
+                        false,
+                    );
+                }
+            });
+        });
+}
+
+fn choose(
+    keys: Res<ButtonInput<KeyCode>>,
+    clicks: Res<GlueClicks>,
+    buttons: Query<(Entity, &Route)>,
+    mut r: ResMut<Run>,
+    mut a: ResMut<AccountSave>,
+    mut next: ResMut<NextState<Phase>>,
+) {
+    let action = buttons
+        .iter()
+        .find_map(|(e, b)| clicks.hit(e).then_some(*b))
+        .or_else(|| {
+            [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
+                .iter()
+                .position(|k| keys.just_pressed(*k))
+                .map(|i| [Route::Victory, Route::Endless, Route::Expedition][i])
+        });
+    match action {
+        Some(Route::Victory) => next.set(Phase::GameOver),
+        Some(Route::Endless) if r.journey.floor == 0 => {
+            next_floor(&mut r, &mut a);
+            r.immune_t = r.immune_t.max(2.);
+            next.set(Phase::Playing);
+        }
+        Some(Route::Expedition) if r.journey.zone + 1 < ZONES.len() => next.set(Phase::Portal),
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_gate(
+    mut commands: Commands,
+    mut r: ResMut<Run>,
+    hero: Query<&Transform, With<Hero>>,
+    world: WorldPoint,
+    lang: Res<Locale>,
+    fonts: Res<HudFont>,
+    rig: Res<hero::CamRig>,
+) {
+    let Ok(h) = hero.single() else { return };
+    let center = hero::arena(&data::MAPS[zones::map(r.journey.zone)]);
+    let mut p = h.translation + Quat::from_rotation_y(rig.yaw) * Vec3::NEG_Z * 7.;
+    if hero::reach(center, p) > data::MAPS[zones::map(r.journey.zone)].leash {
+        p = h.translation + units::flat(center - h.translation).normalize_or_zero() * 7.;
+    }
+    p.y = world.terrain_height_under(p).unwrap_or(h.translation.y);
+    // Face the player even if the entrance had to move away from the leash.
+    // A normal two-second fade would still be hiding the gate as you reach it.
+    let arrival = crate::entities::Arrival(-benilla_world::model_fade::APPEAR_FADE_SECS);
+    let facing = Quat::from_rotation_y(units::yaw_toward(h.translation - p));
+    let gate = units::spawn_object(&mut commands, r.guid(), PORTAL, 0.18, p);
+    commands.entity(gate).insert((
+        Gate,
+        arrival,
+        Transform::from_translation(p).with_rotation(facing),
+    ));
+    let glow = units::spawn_object(&mut commands, r.guid(), 426, 1.75, p + Vec3::Y * 1.6);
+    commands.entity(glow).insert((Gate, arrival));
+    let t = Theme::new(*lang, &fonts);
+    let name = ZONES[r.journey.zone + 1].name;
+    commands
+        .spawn((
+            Overlay,
+            GlobalZIndex(760),
+            Node {
+                position_type: PositionType::Absolute,
+                top: percent(72),
+                width: percent(100),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            root.spawn(frame(
+                Node {
+                    width: px(512),
+                    height: px(104),
+                    ..default()
+                },
+                GOLD,
+                DARK,
+            ))
+            .with_children(|p| {
+                t.center(
+                    p,
+                    at(8., 4., 494., 32.),
+                    t.t(
+                        "Walk through the gate   ·   Esc to return",
+                        "走进传送门继续远征   ·   Esc 返回",
+                    ),
+                    16.,
+                    PALE,
+                );
+                t.button(
+                    p,
+                    at(66., 44., 378., 44.),
+                    Route::Cross,
+                    format!("{}   {}", t.t("Enter", "前往"), lang.text(name.0, name.1)),
+                    true,
+                );
+            });
+        });
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn travel(
+    mut commands: Commands,
+    mut r: ResMut<Run>,
+    mut a: ResMut<AccountSave>,
+    mut sel: ResMut<Selection>,
+    mut pick: ResMut<DifficultyPick>,
+    keys: Res<ButtonInput<KeyCode>>,
+    clicks: Res<GlueClicks>,
+    buttons: Query<(Entity, &Route)>,
+    mut next: ResMut<NextState<Phase>>,
+    hero: Query<&Transform, With<Hero>>,
+    gates: Query<&Transform, With<Gate>>,
+    old: Query<Entity, (With<RunEntity>, Without<Hero>, Without<Gate>)>,
+    mut spawner: ResMut<Spawner>,
+    mut clock: ResMut<Time<Virtual>>,
+) {
+    if keys.just_pressed(KeyCode::Escape) {
+        next.set(Phase::Cleared);
+        return;
+    }
+    let near = hero.single().is_ok_and(|h| {
+        gates
+            .iter()
+            .any(|g| hero::reach(g.translation, h.translation) <= 2.2)
+    });
+    if !near
+        && !keys.just_pressed(KeyCode::Enter)
+        && !buttons
+            .iter()
+            .any(|(e, b)| *b == Route::Cross && clicks.hit(e))
+    {
+        return;
+    }
+    let z = r.journey.zone + 1;
+    if z >= ZONES.len() || !zones::unlocked(&a, z) {
+        return;
+    }
+    for e in &old {
+        commands.entity(e).try_despawn();
+    }
+    *spawner = default();
+    sel.map = zones::map(z);
+    sel.stage = sel.map;
+    sel.version += 1;
+    a.active_map = sel.map;
+    if !r.difficulty.playable(&a, z) {
+        r.difficulty = default();
+    }
+    pick.0 = r.difficulty.key().into();
+    clock.set_relative_speed(r.difficulty.speed());
+    let rate = r.difficulty.drops();
+    for k in ["gear_drop", "talent_xp"] {
+        r.bonuses.nums.insert(k.into(), rate);
+    }
+    talents::start_region(&mut r);
+    r.journey.zone = z;
+    r.journey.began = r.elapsed;
+    r.journey.kill_start = r.kills;
+    r.journey.boss_start = r.boss_kills;
+    r.journey.cleared = false;
+    r.journey.slaughter = 0.;
+    r.won = false;
+    r.bosses = 0;
+    r.rings = 0;
+    r.hp = r.stats().max_hp;
+    r.immune_t = 3.;
+    r.banners.clear();
+    info!(
+        "survivors: expedition to {} with {} skills via {}",
+        ZONES[z].key,
+        r.abilities.len(),
+        if near { "walk" } else { "control" }
+    );
+    next.set(Phase::Playing);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_is_required_for_a_clear_and_continuation_preserves_the_run() {
+        let mut a = AccountSave::default();
+        let mut r = Run {
+            elapsed: 610.,
+            bosses: 5,
+            boss_kills: 5,
+            level: 39,
+            ..default()
+        };
+        let mut event = BossChestOpened {
+            map: zones::map(1),
+            boss: ZONES[0].bosses[4].0,
+            pos: Vec3::ZERO,
+        };
+        opened(&mut r, &mut a, &event);
+        assert!(!r.won && !r.journey.cleared);
+        assert_eq!(after_offers(&r), Phase::Playing);
+        event.map = zones::map(0);
+        event.boss = ZONES[0].bosses[3].0;
+        opened(&mut r, &mut a, &event);
+        assert_eq!((a.gold, a.marks), (15, 4));
+        assert!(!r.won && !r.journey.cleared);
+        event.boss = ZONES[0].bosses[4].0;
+        opened(&mut r, &mut a, &event);
+        assert!(r.won && r.journey.cleared && zones::unlocked(&a, 1));
+        assert_eq!(after_offers(&r), Phase::Cleared);
+        next_floor(&mut r, &mut a);
+        assert_eq!((r.level, r.journey.floor, r.journey.floor_xp), (39, 1, 0));
+        assert_eq!((a.gold, a.marks), (70, 16));
+        opened(&mut r, &mut a, &event);
+        assert_eq!(r.journey.regions, 1);
+        assert_eq!(after_offers(&r), Phase::Playing);
+        assert!(!r.won);
+    }
+    #[test]
+    fn a_timed_out_or_defeated_round_pays_once_and_records_double_boss_floors() {
+        let mut a = AccountSave::default();
+        let mut r = Run::default();
+        next_floor(&mut r, &mut a);
+        let mut app = App::new();
+        app.add_message::<Loot>()
+            .insert_resource(a)
+            .insert_resource(r)
+            .add_systems(Update, rounds);
+        let kill = Loot {
+            pos: Vec3::ZERO,
+            xp: 0,
+            boss: true,
+            elite: false,
+            name: ZONES[0].bosses[4].0,
+        };
+        for (elapsed, killed, expected) in
+            [(0., 1, 2), (90., 1, 3), (1., 1, 3), (2., 1, 4), (90., 0, 5)]
+        {
+            let mut r = app.world_mut().resource_mut::<Run>();
+            r.journey.sent = true;
+            r.elapsed = r.journey.floor_began + elapsed;
+            for _ in 0..killed {
+                app.world_mut().write_message(kill);
+            }
+            app.update();
+            app.update();
+            assert_eq!(app.world().resource::<Run>().journey.floor, expected);
+        }
+        let r = app.world().resource::<Run>();
+        let a = app.world().resource::<AccountSave>();
+        assert_eq!(r.journey.remaining, 2);
+        assert_eq!(r.journey.floor_xp, 680);
+        assert_eq!(
+            (a.shared_talent_points, a.talent_xp, a.gold, a.marks),
+            (6, 80, 650, 60)
+        );
+        assert_eq!(
+            AccountSave::from_json(&a.to_json().unwrap())
+                .unwrap()
+                .endless_best_floor,
+            5
+        );
+    }
+    #[test]
+    fn existing_elites_scale_with_the_floor_without_healing_lost_health() {
+        use crate::survivors::enemies::{spawn_enemy, Rank};
+        let mut app = App::new();
+        let mut a = AccountSave::default();
+        let mut r = Run {
+            elapsed: 603.,
+            ..default()
+        };
+        next_floor(&mut r, &mut a);
+        r.journey.sent = true;
+        let mob = spawn_enemy(
+            &mut app.world_mut().commands(),
+            &mut r,
+            &data::roster(zones::map(0)).enemies[0],
+            Vec3::ZERO,
+            Vec3::Z,
+            Rank::Elite,
+        );
+        app.world_mut().flush();
+        let (hp, dmg, speed) = {
+            let mut en = app.world_mut().get_mut::<Enemy>(mob).unwrap();
+            en.bolster();
+            en.hp = en.max_hp * 0.3;
+            (en.max_hp, en.damage, en.speed)
+        };
+        r.elapsed += FLOOR_SECONDS;
+        app.add_message::<Loot>()
+            .insert_resource(a)
+            .insert_resource(r)
+            .add_systems(Update, rounds);
+        app.update();
+        let en = app.world().get::<Enemy>(mob).unwrap();
+        assert_eq!(en.bolstered, 1);
+        assert!((en.hp / en.max_hp - 0.3).abs() < 1e-5);
+        assert!((en.max_hp / hp - 1.35).abs() < 1e-5);
+        assert!((en.damage / dmg - 1.44 / 1.22).abs() < 1e-5);
+        assert!((en.speed / speed - 1.08 / 1.04).abs() < 1e-5);
+    }
+
+    #[test]
+    fn escape_preserves_earnings_inside_or_outside_the_hand() {
+        for p in [Phase::LevelUp, Phase::Playing] {
+            let mut app = App::new();
+            let mut keys = ButtonInput::default();
+            keys.press(KeyCode::Escape);
+            let mut r = Run::default();
+            r.journey.floor = 5;
+            r.journey.gold = 500;
+            app.insert_resource(r)
+                .insert_resource(keys)
+                .insert_resource(State::new(p))
+                .insert_resource(NextState::Pending(Phase::Playing))
+                .add_systems(Update, extract);
+            app.update();
+            let r = app.world().resource::<Run>();
+            assert!(r.won);
+            assert_eq!(r.journey.gold, 500);
+            assert!(matches!(
+                app.world().resource::<NextState<Phase>>(),
+                NextState::Pending(Phase::GameOver)
+            ));
+        }
+    }
+}

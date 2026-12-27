@@ -1600,16 +1600,14 @@ pub(crate) static BOSSES: &[EnemyDef] = &[
     },
 ];
 
-/// Survive this long to win.
-pub(crate) const VICTORY_SECS: f32 = 900.0;
-/// A boss every two and a quarter minutes, the last of six at 13:30, a fight before the bell.
-pub(crate) const BOSS_EVERY_SECS: f32 = 135.0;
+/// The final boss arrives on this beat. Victory requires its chest.
+pub(crate) const VICTORY_SECS: f32 = super::gear::loot_table::TIMES[4] as f32;
 /// Experience per gem: every level of the curve comes at the run's pace.
 pub(crate) const XP_RATE: f32 = 2.0;
 
 /// How far through the run, 0 at the start and 1 at [`VICTORY_SECS`].
 pub(crate) fn progress(elapsed: f32) -> f32 {
-    (elapsed / VICTORY_SECS).max(0.0)
+    (elapsed / VICTORY_SECS).clamp(0.0, 1.0)
 }
 
 /// The pool of roster indices at a point in the run, from a roster `tiers` long.
@@ -1624,7 +1622,7 @@ pub(crate) fn wave_pool(elapsed: f32, tiers: usize) -> [usize; 3] {
 
 /// How many enemies the spawner keeps alive at a point in the run.
 pub(crate) fn target_alive(elapsed: f32) -> usize {
-    ((14.0 + progress(elapsed) * 225.0) as usize).min(220)
+    (36.0 + progress(elapsed) * 204.0) as usize
 }
 
 /// Enemy health grows on top of the tiers, so a late kill takes several spells.
@@ -1637,16 +1635,18 @@ pub(crate) fn damage_scale(elapsed: f32) -> f32 {
     1.0 + progress(elapsed) * 0.9
 }
 
-/// The experience to go from `level` to the next: Vampire Survivors' curve, cheap early.
+/// Keep the first 25 levels quick. Late waves award much more XP per kill
+/// and can replace 100 enemies per second. Space the remaining choices out,
+/// especially once a full build can only draw healthstones.
 pub(crate) fn xp_to_next(level: u32) -> f32 {
     let l = level as f32;
     if level < 20 {
-        5.0 + (l - 1.0) * 10.0
-    } else if level < 40 {
-        195.0 + (l - 20.0) * 13.0
-    } else {
-        455.0 + (l - 40.0) * 16.0
+        return 5. + (l - 1.) * 10.;
     }
+    let base = 195. + (l - 20.) * 13. + (l - 40.).max(0.) * 3.;
+    let late = (l - 25.).max(0.);
+    let mastery = (l - 70.).max(0.);
+    (base + 0.14 * late.powi(3) + 0.08 * mastery.powi(4)).round()
 }
 
 /// A creature on a battleground's roster: who it is, its pace and its size. Its health, damage
@@ -1695,7 +1695,7 @@ pub(crate) struct MapDef {
     pub victory: &'static str,
     /// Weakest first; empty for The Barrens, which keeps its hand-tuned [`ENEMIES`].
     foes: &'static [Foe],
-    /// One every [`BOSS_EVERY_SECS`], in order; empty for The Barrens' [`BOSSES`].
+    /// Legacy free-play rosters. Campaign bosses come from the shared drop table.
     bosses: &'static [Foe],
 }
 
@@ -1748,8 +1748,8 @@ pub(crate) static MAPS: &[MapDef] = &[
         zone: "Silithus",
         map: 1,
         // The sands before the Scarab Wall.
-        center: [-8180.0, 1536.0, 5.0],
-        leash: 80.0,
+        center: [-8165.0, 1533.0, 4.2],
+        leash: 68.0,
         victory: "The Qiraji retreat behind the Scarab Wall.",
         foes: &[
             foe("Sand Skitterer", 8014, 56, 5.0, 1.0),
@@ -1771,23 +1771,15 @@ pub(crate) static MAPS: &[MapDef] = &[
             giant("Qiraji Champion", 15340, 63, 4.6, 0.95),
             giant("Anubisath Sentinel", 15347, 61, 4.0, 0.62),
         ],
-        bosses: &[
-            giant("Kurinnaxx", 15742, 62, 5.0, 1.15),
-            foe("General Rajaxx", 15376, 63, 4.8, 1.15),
-            foe("Moam", 15392, 63, 4.2, 1.6),
-            giant("Buru the Gorger", 15654, 63, 4.4, 0.85),
-            giant("Princess Huhuran", 15739, 63, 5.0, 0.55),
-            foe("Ossirian the Unscarred", 15432, 63, 4.6, 0.82),
-        ],
+        bosses: &[],
     },
     MapDef {
-        name: "Fire Plume Ridge",
-        zone: "Un'Goro Crater",
+        name: "Un'Goro Crater",
+        zone: "Kalimdor",
         map: 1,
-        // The summit plateau, its lava lake on the west rim; the crater floor's canopy would
-        // hide the fight from above.
-        center: [-7136.0, -1309.0, -184.0],
-        leash: 32.0,
+        // The clearing along the southern edge of Lakkari Tar Pits.
+        center: [-6909.0, -1601.0, -272.0],
+        leash: 58.0,
         victory: "Even King Mosh has fallen.",
         foes: &[
             foe("Bloodpetal Lasher", 11634, 49, 3.6, 0.9),
@@ -1811,22 +1803,15 @@ pub(crate) static MAPS: &[MapDef] = &[
             giant("Plated Stegodon", 5287, 54, 3.8, 0.78),
             giant("Devilsaur", 5239, 56, 5.0, 0.72),
         ],
-        bosses: &[
-            foe("Ravasaur Matriarch", 11319, 56, 5.6, 1.55),
-            foe("Uhk'loc", 8129, 59, 4.8, 2.4),
-            foe("Blazerunner", 1204, 57, 4.6, 1.8),
-            foe("Baron Charr", 14517, 58, 4.6, 1.95),
-            giant("Tyrant Devilsaur", 5240, 60, 5.0, 1.0),
-            giant("King Mosh", 5305, 61, 5.0, 1.2),
-        ],
+        bosses: &[],
     },
     MapDef {
         name: "Gurubashi Arena",
         zone: "Stranglethorn Vale",
         map: 0,
         // The arena floor; the stands ring it.
-        center: [-13205.0, 272.0, 22.0],
-        leash: 30.0,
+        center: [-13205.0, 272.0, 21.9],
+        leash: 23.0,
         victory: "The arena roars your name.",
         foes: &[
             foe("Shadowmaw Panther", 11452, 37, 5.6, 1.4),
@@ -1849,22 +1834,15 @@ pub(crate) static MAPS: &[MapDef] = &[
             foe("Gurubashi Bat Rider", 15303, 62, 5.0, 0.6),
             giant("Gurubashi Berserker", 14832, 62, 4.0, 1.7),
         ],
-        bosses: &[
-            giant("King Bangalash", 616, 43, 5.8, 3.0),
-            foe("Mokk the Savage", 840, 44, 4.8, 2.4),
-            foe("Bloodlord Mandokir", 11288, 63, 5.0, 2.1),
-            foe("High Priest Thekal", 15216, 63, 5.0, 2.3),
-            foe("Jin'do the Hexxer", 11311, 63, 4.6, 2.5),
-            giant("Hakkar", 15295, 63, 4.4, 2.7),
-        ],
+        bosses: &[],
     },
     MapDef {
         name: "Elwynn Forest",
         zone: "Eastern Kingdoms",
         map: 0,
         // Open, level ground among Elwynn Forest's own creatures: no building or big prop near.
-        center: [-9548.5, 115.0, 60.0],
-        leash: 150.0,
+        center: [-9548.5, 115.0, 59.0],
+        leash: 63.0,
         victory: "Elwynn Forest is safe once more.",
         foes: &[
             foe("Young Wolf", 447, 1, 5.4, 1.0),
@@ -1884,14 +1862,7 @@ pub(crate) static MAPS: &[MapDef] = &[
             giant("Young Forest Bear", 1006, 9, 4.6, 1.0),
             foe("Defias Rogue Wizard", 2359, 10, 3.8, 1.1),
         ],
-        bosses: &[
-            foe("Mother Fang", 2541, 10, 4.6, 1.9),
-            foe("Narg the Taskmaster", 774, 10, 4.2, 1.9),
-            foe("Hogger", 384, 11, 4.2, 1.9),
-            foe("Thuros Lightfingers", 3341, 11, 4.2, 2.18),
-            foe("Fedfennel", 175, 12, 4.2, 1.9),
-            foe("Gruff Swiftbite", 175, 12, 4.2, 1.9),
-        ],
+        bosses: &[],
     },
     MapDef {
         name: "Durotar",
@@ -2103,8 +2074,8 @@ pub(crate) static MAPS: &[MapDef] = &[
         zone: "Eastern Kingdoms",
         map: 0,
         // Open, level ground among Duskwood's own creatures: no building or big prop near.
-        center: [-10051.8, -792.5, 36.5],
-        leash: 150.0,
+        center: [-10051.8, -792.5, 35.5],
+        leash: 62.0,
         victory: "Duskwood's curse lifts.",
         foes: &[
             foe("Pygmy Venom Web Spider", 958, 19, 4.6, 1.0),
@@ -2124,14 +2095,7 @@ pub(crate) static MAPS: &[MapDef] = &[
             foe("Fetid Corpse", 559, 30, 3.6, 1.3),
             foe("Nightbane Tainted One", 1098, 31, 5.4, 1.0),
         ],
-        bosses: &[
-            foe("Lupos", 11412, 23, 5.4, 1.9),
-            foe("Naraxis", 963, 27, 4.6, 1.9),
-            foe("Nightbane Vile Fang", 522, 30, 5.4, 1.9),
-            foe("Nightbane Tainted One", 1098, 31, 5.4, 1.9),
-            foe("Fenros", 11179, 32, 5.4, 1.9),
-            foe("Nefaru", 11181, 34, 5.4, 1.9),
-        ],
+        bosses: &[],
     },
     MapDef {
         name: "Redridge Mountains",
@@ -2209,8 +2173,8 @@ pub(crate) static MAPS: &[MapDef] = &[
         zone: "Eastern Plaguelands",
         map: 0,
         // Plaguewood, under the necropolis.
-        center: [3010.0, -3790.0, 124.0],
-        leash: 80.0,
+        center: [3113.0, -3786.0, 131.1],
+        leash: 48.0,
         victory: "Kel'Thuzad's necropolis falls dark.",
         foes: &[
             foe("Scourge Soldier", 5231, 55, 4.4, 1.15),
@@ -2233,14 +2197,163 @@ pub(crate) static MAPS: &[MapDef] = &[
             giant("Slaughterhouse Protector", 7864, 60, 3.6, 1.3),
             giant("Death Lord", 10729, 61, 5.0, 1.05),
         ],
-        bosses: &[
-            giant("Anub'Rekhan", 15931, 63, 4.6, 0.55),
-            foe("Grand Widow Faerlina", 15940, 63, 4.8, 2.9),
-            giant("Patchwerk", 16174, 63, 4.0, 1.7),
-            giant("Gluth", 16064, 63, 5.0, 0.62),
-            giant("Thaddius", 16137, 63, 4.0, 0.98),
-            foe("Kel'Thuzad", 15945, 63, 4.4, 2.1),
+        bosses: &[],
+    },
+    MapDef {
+        name: "Warsong Gulch",
+        zone: "Ashenvale",
+        map: 489,
+        // Central meadow north of the Horde ramp.
+        center: [1214.0, 1509.0, 306.3],
+        leash: 61.0,
+        victory: "The invasion of Warsong Gulch is broken.",
+        foes: &[
+            foe("Vile Familiar", 1185, 20, 4.6, 1.3),
+            foe("Felstalker", 850, 21, 5.1, 0.85),
+            foe("Doomguard", 1912, 22, 4.2, 0.55),
+            foe("Felhound", 6172, 23, 4.4, 0.85),
+            foe("Demon Guard", 433, 24, 4.3, 0.55),
+            foe("Fel Flame", 9449, 25, 4.8, 0.7),
+            foe("Fel Beast", 10193, 26, 4.2, 0.5),
+            foe("Legion Guard", 4426, 27, 4.6, 0.55),
+            foe("Felguard", 14255, 28, 4.4, 0.8),
+            giant("Dreadlord", 8609, 29, 4.3, 0.8),
         ],
+        bosses: &[],
+    },
+    MapDef {
+        name: "Arathi Basin",
+        zone: "Arathi Highlands",
+        map: 529,
+        // Dry bank west of the Blacksmith.
+        center: [1018.0, 1224.0, -44.8],
+        leash: 54.0,
+        victory: "The highland farms are free again.",
+        foes: &[
+            foe("Wolf", 903, 30, 4.6, 1.25),
+            foe("Boar", 503, 31, 5.1, 1.15),
+            foe("Syndicate Bandit", 2357, 32, 4.2, 1.15),
+            foe("Hyena", 2714, 33, 4.4, 1.15),
+            foe("Forest Troll", 4575, 34, 4.3, 0.85),
+            foe("Witherbark Scout", 4581, 35, 4.8, 0.75),
+            foe("Witherbark Hunter", 4584, 36, 4.2, 0.75),
+            foe("Boulderfist Brute", 1120, 37, 4.6, 0.8),
+            foe("Witherbark Berserker", 4580, 38, 4.4, 1.0),
+            giant("Boulderfist Ogre", 655, 39, 4.3, 1.05),
+        ],
+        bosses: &[],
+    },
+    MapDef {
+        name: "Feralas",
+        zone: "Kalimdor",
+        map: 1,
+        // Clearing outside Dire Maul.
+        center: [-4317.0, 1295.0, 125.8],
+        leash: 69.0,
+        victory: "The paths to Dire Maul are clear.",
+        foes: &[
+            foe("Huntress", 1056, 35, 4.6, 1.42),
+            foe("Feral Bear", 1006, 36, 5.1, 1.25),
+            foe("Harpy", 3218, 37, 4.2, 1.15),
+            foe("Satyr", 2016, 38, 4.4, 0.85),
+            foe("Satyr Shadowcaller", 2017, 39, 4.3, 0.85),
+            foe("Bog Beast", 2024, 40, 4.8, 0.75),
+            foe("Wandering Ancient", 9592, 41, 4.2, 0.7),
+            foe("Satyr Lord", 2020, 42, 4.6, 0.85),
+            foe("Gordok Brute", 11570, 43, 4.4, 1.05),
+            giant("Gordok Guard", 13132, 44, 4.3, 1.1),
+        ],
+        bosses: &[],
+    },
+    MapDef {
+        name: "Scarlet Monastery",
+        zone: "Tirisfal Glades",
+        map: 0,
+        // High ground beside the monastery, outside the WMO.
+        center: [2894.0, -804.0, 154.0],
+        leash: 60.0,
+        victory: "The Scarlet bells have fallen silent.",
+        foes: &[
+            foe("Hound", 903, 35, 4.6, 1.25),
+            foe("Hunting Wolf", 380, 36, 5.1, 1.25),
+            foe("Scarlet Scout", 1023, 37, 4.2, 1.2),
+            foe("Scarlet Sentry", 2044, 38, 4.4, 1.15),
+            foe("Scarlet Zealot", 1023, 39, 4.3, 1.2),
+            foe("Scarlet Priestess", 2047, 40, 4.8, 1.25),
+            foe("Scarlet Knight", 1025, 41, 4.2, 1.1),
+            foe("Scarlet Hunter", 2044, 42, 4.6, 1.15),
+            foe("Scarlet Cleric", 10490, 43, 4.4, 1.42),
+            giant("Scarlet Champion", 10545, 44, 4.3, 1.42),
+        ],
+        bosses: &[],
+    },
+    MapDef {
+        name: "Alterac Valley",
+        zone: "Alterac Mountains",
+        map: 30,
+        // Field of Strife.
+        center: [-194.0, -293.0, 6.7],
+        leash: 69.0,
+        victory: "The pass lies open under clear skies.",
+        foes: &[
+            foe("Frostwolf", 11412, 50, 4.6, 1.25),
+            foe("Winterax Scout", 742, 51, 5.1, 0.85),
+            foe("Winterax Warrior", 636, 52, 4.2, 0.85),
+            foe("Winterax Caster", 661, 53, 4.4, 0.85),
+            foe("Snow Worgen", 523, 54, 4.3, 1.0),
+            foe("Winterax Hunter", 743, 55, 4.8, 0.85),
+            foe("Snowhowler", 523, 56, 4.2, 1.0),
+            giant("Frost Giant", 12815, 57, 4.6, 0.42),
+            foe("Frost Elemental", 10849, 58, 4.4, 1.05),
+            giant("Crushridge Warlord", 11561, 59, 4.3, 1.1),
+        ],
+        bosses: &[],
+    },
+    MapDef {
+        name: "Blackrock Mountain",
+        zone: "Burning Steppes",
+        map: 0,
+        // Foot of the volcano, Burning Steppes side.
+        center: [-8076.0, -1231.0, 133.9],
+        leash: 65.0,
+        victory: "The black dragonflight scatters.",
+        foes: &[
+            foe("Imp", 1185, 52, 4.6, 1.3),
+            foe("Flamekin", 4607, 53, 5.1, 0.7),
+            foe("Fel Flame", 9449, 54, 4.2, 0.7),
+            foe("Blackrock Grunt", 9696, 55, 4.4, 0.95),
+            foe("Dark Iron Dwarf", 7759, 56, 4.3, 1.42),
+            foe("Blackrock Raider", 9691, 57, 4.8, 0.95),
+            giant("Molten Giant", 9210, 58, 4.2, 0.42),
+            foe("Flamewaker", 9944, 59, 4.6, 0.7),
+            foe("Blackhand Guard", 9669, 60, 4.4, 1.25),
+            giant("Obsidian Elemental", 12162, 61, 4.3, 0.42),
+        ],
+        bosses: &[],
+    },
+    MapDef {
+        name: "Scholomance",
+        zone: "Western Plaguelands",
+        map: 0,
+        // Caer Darrow island, outside the ruined keep.
+        center: [1118.0, -2549.0, 59.2],
+        leash: 29.0,
+        victory: "The Cult of the Damned abandons Caer Darrow.",
+        foes: &[
+            foe("Skeleton", 370, 55, 4.6, 1.1),
+            foe("Scourge Soldier", 5231, 56, 5.1, 1.1),
+            foe("Cannibal Ghoul", 10626, 57, 4.2, 1.1),
+            foe("Cursed Mage", 11397, 58, 4.4, 1.05),
+            foe("Putrid Gargoyle", 7854, 59, 4.3, 0.75),
+            foe("Scourge Warder", 612, 60, 4.8, 1.1),
+            foe("Death Cultist", 10391, 61, 4.2, 1.15),
+            foe("Plaguehound", 9022, 61, 4.6, 1.4),
+            foe("Necromancer", 10427, 61, 4.4, 1.15),
+            foe("Ziggurat Protector", 10627, 61, 4.3, 1.1),
+            foe("Stitched Horror", 1693, 61, 4.0, 0.9),
+            giant("Slaughterhouse Protector", 7864, 61, 4.2, 0.9),
+        ],
+        bosses: &[],
     },
 ];
 
@@ -2261,7 +2374,9 @@ static ROSTERS: std::sync::LazyLock<Vec<Roster>> = std::sync::LazyLock::new(|| {
             } else {
                 Roster {
                     enemies: ladder(m.foes, ENEMIES),
-                    bosses: ladder(m.bosses, BOSSES),
+                    bosses: super::gear::loot_table::zone(m.name)
+                        .map(super::zones::bosses)
+                        .unwrap_or_else(|| ladder(m.bosses, BOSSES)),
                 }
             }
         })

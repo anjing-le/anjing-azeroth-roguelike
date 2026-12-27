@@ -188,18 +188,8 @@ pub(super) fn open(
     let Some(map) = data::MAPS.get(event.map) else {
         return;
     };
-    let zi = zone(map.name).unwrap_or(0);
-    let boss = ZONES[zi]
-        .bosses
-        .iter()
-        .position(|p| p.0 == event.boss)
-        .or_else(|| {
-            data::roster(event.map)
-                .bosses
-                .iter()
-                .position(|d| d.name == event.boss)
-                .map(|i| i % 5)
-        });
+    let Some(zi) = zone(map.name) else { return };
+    let boss = ZONES[zi].bosses.iter().position(|p| p.0 == event.boss);
     let Some(boss) = boss else { return };
     let mult = run.bonuses.nums.get("gear_drop").copied().unwrap_or(1.);
     for slot in slots(zi, boss) {

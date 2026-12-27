@@ -139,7 +139,7 @@ impl UiArt {
         }
     }
 
-    fn tinted(path: &'static str, tint: Color) -> Self {
+    pub(super) fn tinted(path: &'static str, tint: Color) -> Self {
         Self {
             path,
             coords: [0.0, 1.0, 0.0, 1.0],
@@ -185,6 +185,29 @@ pub(super) enum Choice {
     UpPassive(usize, u8),
     Blessing(chest::Blessing),
     Heal,
+}
+
+#[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
+pub(super) enum Power {
+    Ability(&'static str),
+    Passive(&'static str),
+}
+
+impl Choice {
+    pub(super) fn power(self, r: &Run) -> Option<Power> {
+        match self {
+            Self::NewAbility(d) => Some(Power::Ability(d.key)),
+            Self::Upgrade(i, _) => Some(Power::Ability(r.abilities.get(i)?.def.key)),
+            Self::NewPassive(d) => Some(Power::Passive(d.key)),
+            Self::UpPassive(i, _) => Some(Power::Passive(r.passives.get(i)?.0.key)),
+            _ => None,
+        }
+    }
+    pub(super) fn allowed(self, r: &Run) -> bool {
+        !self
+            .power(r)
+            .is_some_and(|k| r.bonuses.banished.contains(&k))
+    }
 }
 
 #[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
@@ -413,6 +436,7 @@ pub(super) fn setup_hud(
                 });
             });
             minimap::spawn_cluster(root, f, &map);
+            super::zones::ui::spawn(root, f);
             // The mobility button: a 36-unit action slot in `UI-Quickslot2`, its key over it.
             root.spawn((
                 MobilitySlot,
@@ -537,7 +561,9 @@ pub(super) fn setup_hud(
             });
             root.spawn(Node {
                 position_type: PositionType::Absolute,
-                top: Val::Percent(22.0),
+                top: Val::Percent(23.5),
+                min_height: px(42),
+                margin: UiRect::top(px(8.)),
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::Center,
                 ..default()
@@ -722,6 +748,16 @@ pub(super) fn setup_hud(
                     column_gap: Val::Px(22.0),
                     // Room for a hovered card's lift.
                     margin: UiRect::new(Val::ZERO, Val::ZERO, Val::Px(28.0), Val::Px(16.0)),
+                    ..default()
+                },
+            ));
+            root.spawn((
+                super::cards::ControlRow,
+                Node {
+                    display: Display::None,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(10.),
                     ..default()
                 },
             ));
@@ -975,7 +1011,7 @@ pub(super) fn start_run(run: &mut Run, selection: &mut Selection) -> bool {
     true
 }
 
-fn choices_for(run: &Run, rng: &mut Rng) -> Vec<Choice> {
+fn choices_for(run: &Run, rng: &mut Rng, keep: &[Choice]) -> Vec<Choice> {
     let mut pool: Vec<(Choice, f32)> = Vec::new();
     for (i, o) in run.abilities.iter().enumerate() {
         if o.level < data::MAX_ABILITY_LEVEL {
@@ -1012,7 +1048,8 @@ fn choices_for(run: &Run, rng: &mut Rng) -> Vec<Choice> {
     } else {
         3
     };
-    let mut out = Vec::with_capacity(count);
+    pool.retain(|(c, _)| c.allowed(run) && !keep.iter().any(|old| old.power(run) == c.power(run)));
+    let mut out = keep.to_vec();
     while out.len() < count && !pool.is_empty() {
         let total: f32 = pool.iter().map(|(_, w)| w).sum();
         let mut pick = rng.f32() * total;
@@ -1037,10 +1074,29 @@ pub(super) fn roll_offer(run: Res<Run>, mut rng: ResMut<Rng>, mut offer: ResMut<
 }
 
 impl Offer {
+    pub(super) fn banish(&mut self, index: usize, r: &mut Run, rng: &mut Rng) {
+        if self.kind != OfferKind::LevelUp || r.bonuses.banishes == 0 {
+            return;
+        }
+        let Some(k) = self.choices.get(index).and_then(|c| c.power(r)) else {
+            return;
+        };
+        if !r.bonuses.banished.insert(k) {
+            return;
+        }
+        r.bonuses.banishes -= 1;
+        let old = self.choices.len();
+        self.choices.remove(index);
+        self.choices = choices_for(r, rng, &self.choices);
+        if old == self.choices.len() {
+            self.choices[index..].rotate_right(1);
+        }
+    }
+
     pub(super) fn roll(&mut self, run: &Run, rng: &mut Rng) {
         if run.pending_levels > 0 && !run.hold_levels {
             self.kind = OfferKind::LevelUp;
-            self.choices = choices_for(run, rng);
+            self.choices = choices_for(run, rng, &[]);
         } else if run.pending_chests > 0 {
             self.kind = OfferKind::BossChest;
             self.choices = chest::rewards(run, rng);
@@ -1055,7 +1111,6 @@ pub(super) fn offer_title(
     lang: Res<Locale>,
     offer: Res<Offer>,
     run: Res<Run>,
-    prefs: Res<SurvivorsSettings>,
     mut hint: Query<&mut Text, (With<OfferHint>, Without<OfferTitle>, Without<LevelUpSub>)>,
     mut title: Query<&mut Text, With<OfferTitle>>,
     mut sub: Query<&mut Text, (With<LevelUpSub>, Without<OfferTitle>)>,
@@ -1065,19 +1120,11 @@ pub(super) fn offer_title(
     }
     if let Ok(mut text) = hint.single_mut() {
         let max = offer.len().max(1);
-        let mut s = if lang.zh() {
+        let s = if lang.zh() {
             format!("点击卡牌或按 1–{max} 选择")
         } else {
             format!("Click a card or press 1–{max}")
         };
-        if offer.kind == OfferKind::LevelUp && run.bonuses.rerolls > 0 {
-            s += &format!(
-                "   ·   {}  {} ({})",
-                prefs.key_reroll,
-                lang.text("Reroll", "重抽"),
-                run.bonuses.rerolls
-            );
-        }
         text.0 = s;
     }
     let level = run
@@ -1127,6 +1174,14 @@ pub(super) fn pick(
         Choice::Blessing(gift) => chest::bless(run, gift),
         Choice::Heal => run.hp = run.stats().max_hp,
     }
+    finish_offer(run, offer, rng, next);
+}
+pub(super) fn finish_offer(
+    run: &mut Run,
+    offer: &mut Offer,
+    rng: &mut Rng,
+    next: &mut NextState<Phase>,
+) {
     run.version += 1;
     match offer.kind {
         OfferKind::LevelUp => {
@@ -1140,7 +1195,7 @@ pub(super) fn pick(
     }
     offer.roll(run, rng);
     if offer.choices.is_empty() {
-        next.set(Phase::Playing);
+        next.set(super::endgame::after_offers(run));
     }
 }
 
@@ -1198,6 +1253,7 @@ pub(super) fn keys(
     focus: Res<super::settings::UiFocus>,
     keys: Res<ButtonInput<KeyCode>>,
     phase: Res<State<Phase>>,
+    catalog: Res<super::menu::LobbyCatalog>,
     mut selection: ResMut<Selection>,
     mut run: ResMut<Run>,
     mut next: ResMut<NextState<Phase>>,
@@ -1207,12 +1263,16 @@ pub(super) fn keys(
     }
     match phase.get() {
         Phase::Menu => {
-            if keys.just_pressed(KeyCode::Enter) && start_run(&mut run, &mut selection) {
+            if keys.just_pressed(KeyCode::Enter)
+                && catalog.available(selection.map)
+                && start_run(&mut run, &mut selection)
+            {
                 next.set(Phase::Playing);
             }
         }
         Phase::Playing => {
-            if keys.just_pressed(KeyCode::Escape) {
+            if keys.just_pressed(KeyCode::Escape) && run.journey.floor == 0 && run.dead_t.is_none()
+            {
                 next.set(Phase::Paused);
             }
         }
@@ -1221,7 +1281,7 @@ pub(super) fn keys(
                 next.set(Phase::Playing);
             }
         }
-        Phase::LevelUp => {}
+        Phase::LevelUp | Phase::Cleared | Phase::Portal => {}
         Phase::GameOver => {
             if keys.just_pressed(KeyCode::Enter) {
                 next.set(Phase::Menu);
@@ -1468,9 +1528,19 @@ pub(super) fn refresh_hud(
     if let Ok(mut t) = texts.p0().single_mut() {
         **t = format!("{} {}", lang.text("Level", "等级"), run.level);
     }
-    let secs = run.elapsed as u32;
+    let secs = run.clock() as u32;
     if let Ok(mut t) = texts.p1().single_mut() {
-        **t = if settings.show_timer {
+        **t = if run.journey.floor > 0 {
+            let floor = run.journey.floor;
+            let left = (super::endgame::FLOOR_SECONDS - run.elapsed + run.journey.floor_began)
+                .max(0.)
+                .ceil() as u32;
+            if lang.zh() {
+                format!("无尽 {floor} 层  {:01}:{:02}", left / 60, left % 60)
+            } else {
+                format!("Floor {floor}  {:01}:{:02}", left / 60, left % 60)
+            }
+        } else if settings.show_timer {
             format!("{:02}:{:02}", secs / 60, secs % 60)
         } else {
             String::new()
@@ -1921,14 +1991,27 @@ pub(super) fn refresh_results(
         }
     }
     if let Ok(mut t) = over_texts.p1().single_mut() {
-        if **t != stats_line {
-            **t = stats_line.to_string();
+        let stage = if run.journey.floor > 0 {
+            format!("{} {}", lang.text("Floor", "无尽层数"), run.journey.floor)
+        } else {
+            stats_line.to_string()
+        };
+        let line = format!(
+            "{}   ·   +{} {}   ·   +{} {}",
+            stage,
+            run.journey.gold,
+            lang.text("gold", "金币"),
+            run.journey.marks,
+            lang.text("marks", "印记")
+        );
+        if **t != line {
+            **t = line;
         }
     }
 }
 
 /// 12.3k, 4.5M.
-fn compact(v: f64) -> String {
+pub(super) fn compact(v: f64) -> String {
     if v >= 1e6 {
         format!("{:.1}M", v / 1e6)
     } else if v >= 1e4 {

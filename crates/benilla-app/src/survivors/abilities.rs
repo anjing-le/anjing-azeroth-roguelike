@@ -119,6 +119,7 @@ pub(super) struct Totem {
 
 #[derive(Clone, Copy)]
 struct Foe {
+    orb: bool,
     e: Entity,
     pos: Vec3,
     hp: f32,
@@ -228,7 +229,7 @@ fn toughest(foes: &[Foe], range: f32, n: usize) -> Vec<Foe> {
         .filter(|f| f.dist <= range + f.radius)
         .copied()
         .collect();
-    v.sort_by(|a, b| b.hp.total_cmp(&a.hp));
+    v.sort_by(|a, b| b.orb.cmp(&a.orb).then_with(|| b.hp.total_cmp(&a.hp)));
     v.truncate(n);
     v
 }
@@ -284,6 +285,7 @@ pub(super) fn cast_abilities(
         .iter()
         .filter(|(_, _, e)| !e.dead)
         .map(|(e, tf, en)| Foe {
+            orb: en.orb(),
             e,
             pos: tf.translation,
             hp: en.hp,
@@ -291,7 +293,7 @@ pub(super) fn cast_abilities(
             radius: en.radius,
         })
         .collect();
-    foes.sort_by(|a, b| a.dist.total_cmp(&b.dist));
+    foes.sort_by(|a, b| b.orb.cmp(&a.orb).then_with(|| a.dist.total_cmp(&b.dist)));
     let speed_of = |spell: u32| {
         spells
             .as_deref()
@@ -631,6 +633,7 @@ pub(super) fn tick_areas(
         .iter()
         .filter(|(_, _, e)| !e.dead)
         .map(|(e, tf, en)| Foe {
+            orb: en.orb(),
             e,
             pos: tf.translation,
             hp: en.hp,
@@ -648,7 +651,7 @@ pub(super) fn tick_areas(
                 .into_iter()
                 .enumerate()
             {
-                if area.impact != 0 && i < 12 {
+                if area.impact != 0 && i < 4 {
                     fx.impact(f.e, area.impact);
                 }
                 let (dmg, crit) = roll(&mut rng, stats.crit, area.damage);
@@ -738,6 +741,7 @@ pub(super) fn apply_hits(
     mut run: ResMut<Run>,
     mut pending: ResMut<PendingHits>,
     mut incoming: MessageReader<Hit>,
+    mut feedback: Local<Feedback>,
     hero_pos: Query<&Transform, With<Hero>>,
     mut rng: ResMut<Rng>,
     mut enemies: Query<(
@@ -806,6 +810,9 @@ pub(super) fn apply_hits(
             }
             en.dots.clear();
             enemies::mark_dying(commands, e);
+            if en.orb() {
+                return;
+            }
             loot.write(Loot {
                 pos,
                 xp: en.xp,
@@ -816,6 +823,9 @@ pub(super) fn apply_hits(
             run.kills += 1;
         };
 
+    // A nova can hit hundreds of units. Keep the area effect and the full
+    // simulation, with a sample of combat text and debuff visuals per beat.
+    feedback.begin(now);
     let player = hero_pos.single().map_or(Vec3::ZERO, |t| t.translation);
     for mut h in all {
         let Ok((e, guid, tf, mut en, mut store, mut marks)) = enemies.get_mut(h.target) else {
@@ -846,7 +856,9 @@ pub(super) fn apply_hits(
         if dmg > 0.0 {
             run.record_damage(h.spell, dmg.min(en.hp), h.crit);
             en.hp -= dmg;
-            fx.number(e, dmg, h.crit, h.color);
+            if feedback.show(en.boss || en.orb()) {
+                fx.number(e, dmg, h.crit, h.color);
+            }
             if let Effect::Drain(frac) = h.effect {
                 let max = run.stats().max_hp;
                 run.hp = (run.hp + dmg * frac).min(max);
@@ -879,7 +891,7 @@ pub(super) fn apply_hits(
             }
             _ => {}
         }
-        if h.mark != 0 && fx.auras() {
+        if h.mark != 0 && fx.auras() && (en.boss || feedback.mark()) {
             marks.add(h.mark, h.mark_dur);
         }
         if en.hp <= 0.0 {
@@ -909,7 +921,9 @@ pub(super) fn apply_hits(
         en.dots.retain(|d| d.left > 0.0);
         if dealt > 0.0 {
             en.hp -= dealt;
-            fx.number(e, dealt, false, COLOR_SPELL);
+            if feedback.show(en.boss || en.orb()) {
+                fx.number(e, dealt, false, COLOR_SPELL);
+            }
             if en.hp <= 0.0 {
                 kill(&mut commands, &mut run, e, tf.translation, &mut en);
                 units::kill_unit(&mut store);
@@ -917,5 +931,43 @@ pub(super) fn apply_hits(
                 marks.flush(e, guid.0, &mut store, &mut fields);
             }
         }
+    }
+}
+
+/// Render limits are independent of the damage ledger. A new run rewinds the clock.
+#[derive(Default)]
+pub(super) struct Feedback {
+    beat: f32,
+    regular: u8,
+    bosses: u8,
+    marks: u8,
+}
+impl Feedback {
+    fn begin(&mut self, now: f32) {
+        if now < self.beat || now - self.beat >= 0.125 || now == 0. {
+            *self = Self {
+                beat: now,
+                ..default()
+            };
+        }
+    }
+    fn show(&mut self, boss: bool) -> bool {
+        let (used, limit) = if boss {
+            (&mut self.bosses, 2)
+        } else {
+            (&mut self.regular, 3)
+        };
+        if *used >= limit {
+            return false;
+        }
+        *used += 1;
+        true
+    }
+    fn mark(&mut self) -> bool {
+        if self.marks >= 5 {
+            return false;
+        }
+        self.marks += 1;
+        true
     }
 }

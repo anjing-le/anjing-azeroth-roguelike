@@ -78,22 +78,22 @@ struct EmptyTab;
 #[derive(Component)]
 pub(super) struct RegionList;
 
-/// Supplied by the zone plugin. An empty catalog leaves the original maps available for free play.
-#[derive(Clone, Debug)]
+/// Supplied by the campaign before the saved selection is restored.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LobbyZone {
     pub map: usize,
     pub unlocked: bool,
     /// Seconds from run start and an English roster key.
     pub timeline: Vec<(u32, &'static str)>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LobbyDifficulty {
     pub key: String,
     pub en: String,
     pub zh: String,
     pub unlocked: bool,
 }
-#[derive(Resource, Default)]
+#[derive(Resource, Default, PartialEq, Eq)]
 pub(super) struct LobbyCatalog {
     pub zones: Vec<LobbyZone>,
     pub difficulties: Vec<LobbyDifficulty>,
@@ -103,30 +103,11 @@ pub(super) struct LobbyCatalog {
 pub(super) struct DifficultyPick(pub String);
 impl LobbyCatalog {
     fn rows(&self) -> Vec<LobbyZone> {
-        if !self.zones.is_empty() {
-            return self
-                .zones
-                .iter()
-                .filter(|z| z.map < data::MAPS.len())
-                .cloned()
-                .collect();
-        }
-        let mut rows = Vec::new();
-        for map in 0..data::MAPS.len() {
-            let timeline = data::roster(map)
-                .bosses
-                .iter()
-                .enumerate()
-                .map(|(i, b)| ((i + 1) as u32 * data::BOSS_EVERY_SECS as u32, b.name))
-                .collect();
-            rows.push(LobbyZone {
-                map,
-                unlocked: true,
-                timeline,
-            });
-        }
-        rows.sort_by_key(|z| level_range(z.map));
-        rows
+        self.zones
+            .iter()
+            .filter(|z| z.map < data::MAPS.len())
+            .cloned()
+            .collect()
     }
     /// Return a playable zone and its page. If every row is locked, keep the current
     /// selection for inspection and let both entry controls remain disabled.
@@ -139,10 +120,10 @@ impl LobbyCatalog {
             .or_else(|| rows.iter().position(|z| z.map == wanted));
         index.map_or((wanted, 0), |i| (rows[i].map, i / PAGE))
     }
-    fn available(&self, map: usize) -> bool {
+    pub(super) fn available(&self, map: usize) -> bool {
         map < data::MAPS.len()
             && (self.difficulties.is_empty() || self.difficulties.iter().any(|d| d.unlocked))
-            && (self.zones.is_empty() || self.zones.iter().any(|z| z.map == map && z.unlocked))
+            && self.zones.iter().any(|z| z.map == map && z.unlocked)
     }
 }
 fn level_range(map: usize) -> (u32, u32) {
@@ -201,7 +182,11 @@ pub(super) fn plugin(app: &mut App) {
         .add_plugins((armory_ui::plugin, options_ui::plugin, dps::plugin))
         .add_systems(
             Update,
-            (restore_pick, menu_clicks)
+            (
+                super::zones::refresh.run_if(in_state(Phase::Menu)),
+                restore_pick,
+                menu_clicks,
+            )
                 .chain()
                 .after(hud::refresh_menu)
                 .before(hud::menu_preview),
@@ -240,7 +225,6 @@ fn restore_pick(
     if !*done {
         account.validate_looks(&catalog.0);
         selection.restore(&account, &catalog);
-        selection.stage = selection.map;
         *done = true;
     } else if !zones.is_changed() && !phase.is_changed() {
         return;
@@ -250,6 +234,9 @@ fn restore_pick(
         selection.map = map;
         account.active_map = map;
         selection.version += 1;
+    }
+    if entering {
+        selection.stage = map;
     }
     let preferred = zones
         .difficulties
@@ -1195,8 +1182,9 @@ fn footer(
         });
     if lobby.difficulty_open && !sub {
         let n = catalog.difficulties.len().max(1);
-        let h = n as f32 * 38. + 26.;
-        ui.spawn((frame(rect(36., 685. - h, 236., h)), ZIndex(9)))
+        let h = n as f32 * 48. + 82.;
+        let width = 736.;
+        ui.spawn((frame(rect(36., 680. - h, width, h)), ZIndex(9), Interaction::default()))
             .with_children(|b| {
                 if catalog.difficulties.is_empty() {
                     button(
@@ -1210,7 +1198,8 @@ fn footer(
                     );
                 }
                 for (i, d) in catalog.difficulties.iter().enumerate() {
-                    let label = t.t(&d.en, &d.zh);
+                    let mode = super::difficulty::Difficulty::from_key(&d.key);
+                    let name = t.t(&d.en, &d.zh);
                     let suffix = if d.unlocked {
                         ""
                     } else {
@@ -1219,13 +1208,28 @@ fn footer(
                     button(
                         b,
                         t,
-                        rect(12., 12. + i as f32 * 38., 210., 35.),
+                        rect(12., 12. + i as f32 * 48., 185., 43.),
                         MenuAction::ChooseDifficulty(i),
-                        format!("{label}{suffix}"),
+                        format!("{name}{suffix}"),
                         d.key == difficulty.0,
-                        15.,
+                        14.,
+                    );
+                    let y = 12. + i as f32 * 48.;
+                    label(
+                        b, t, rect(212., y, width - 222., 22.),
+                        mode.description(t.lang), 14., if d.unlocked { PALE } else { MUTE },
+                    );
+                    label(
+                        b, t, rect(212., y + 21., width - 222., 21.),
+                        mode.multipliers(t.lang), 13., GOLD,
                     );
                 }
+                line(b, 16., h - 61., width - 32.);
+                let hint = t.t(
+                    "Clear a region to unlock the next one and the next difficulty here. All heroes share progress.",
+                    "通关后解锁下一区域和本区的下一档难度，全账号共享进度。",
+                );
+                label(b, t, center(rect(13., h - 55., width - 26., 45.)), hint, 14., PALE);
             });
     }
 }
@@ -1424,18 +1428,15 @@ mod tests {
     use super::*;
     #[test]
     fn default_lobby_matches_all_real_spawn_schedules() {
-        let catalog = LobbyCatalog::default();
+        let catalog = super::super::zones::catalog(&AccountSave::default(), 5);
         let zones = catalog.rows();
-        assert_eq!(zones.len(), data::MAPS.len());
-        assert!(zones
-            .windows(2)
-            .all(|w| level_range(w[0].map) <= level_range(w[1].map)));
-        for row in zones {
-            assert!(catalog.available(row.map));
+        assert_eq!(zones.len(), 13);
+        for (z, row) in zones.into_iter().enumerate() {
+            assert_eq!(catalog.available(row.map), z == 0);
             let roster = data::roster(row.map);
             assert_eq!(row.timeline.len(), roster.bosses.len());
             for (i, &(seconds, key)) in row.timeline.iter().enumerate() {
-                assert_eq!(seconds, ((i + 1) as f32 * data::BOSS_EVERY_SECS) as u32);
+                assert_eq!(seconds, super::super::gear::loot_table::TIMES[i]);
                 assert_eq!(key, roster.bosses[i].name);
             }
         }

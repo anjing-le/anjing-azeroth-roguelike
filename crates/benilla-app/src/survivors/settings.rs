@@ -14,9 +14,10 @@ pub(super) struct UiFocus {
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum CameraMode {
-    #[default]
     Fixed,
     Orbit,
+    #[default]
+    Follow,
 }
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,9 +66,9 @@ impl Default for SurvivorsSettings {
         Self {
             click_to_open_chest: false,
             bank_level_ups: false,
-            max_camera_dist: 70.0,
+            max_camera_dist: 50.0,
             click_to_move: false,
-            camera_follow_mode: CameraMode::Fixed,
+            camera_follow_mode: CameraMode::Follow,
             mouse_sensitivity: 1.0,
             invert_mouse: false,
             pin_dps_meter: true,

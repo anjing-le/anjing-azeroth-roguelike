@@ -526,11 +526,145 @@ pub(super) fn animate_cards(
     }
 }
 
-/// A click on a card, or 1/2/3: start its burst; the choice applies when it finishes.
+#[derive(Component)]
+pub(super) struct ControlRow;
+
+#[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) enum Control {
+    Reroll,
+    Skip,
+    Banish(usize),
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn controls(
+    mut commands: Commands,
+    offer: Res<Offer>,
+    run: Res<Run>,
+    lang: Res<Locale>,
+    font: Res<HudFont>,
+    prefs: Res<super::settings::SurvivorsSettings>,
+    mut rows: Query<(Entity, &mut Node), With<ControlRow>>,
+) {
+    if !offer.is_changed() && !lang.is_changed() && !prefs.is_changed() {
+        return;
+    }
+    let Ok((row, mut node)) = rows.single_mut() else {
+        return;
+    };
+    commands.entity(row).despawn_related::<Children>();
+    let b = &run.bonuses;
+    let can_change = offer.choices().iter().any(|c| c.power(&run).is_some());
+    let banish = can_change && b.banishes > 0;
+    let reroll = can_change && b.rerolls > 0;
+    if offer.kind != hud::OfferKind::LevelUp
+        || offer.len() == 0
+        || (!banish && !reroll && b.skips == 0)
+    {
+        node.display = Display::None;
+        return;
+    }
+    node.display = Display::Flex;
+    let t = super::panel::Theme::new(*lang, &font);
+    let button = |w| Node {
+        width: px(w),
+        height: px(34.),
+        ..default()
+    };
+    commands.entity(row).with_children(|p| {
+        if banish {
+            p.spawn(Node {
+                column_gap: px(22.),
+                ..default()
+            })
+            .with_children(|r| {
+                for i in 0..offer.len() {
+                    t.button(
+                        r,
+                        button(CARD_W),
+                        Control::Banish(i),
+                        format!("{} {}   ({})", t.t("Banish", "放逐"), i + 1, b.banishes),
+                        false,
+                    );
+                }
+            });
+        }
+        if reroll || b.skips > 0 {
+            p.spawn(Node {
+                column_gap: px(14.),
+                ..default()
+            })
+            .with_children(|r| {
+                if reroll {
+                    t.button(
+                        r,
+                        button(225.),
+                        Control::Reroll,
+                        format!(
+                            "[{}]   {}   ({})",
+                            prefs.key_reroll,
+                            t.t("Reroll", "重抽"),
+                            b.rerolls
+                        ),
+                        true,
+                    );
+                }
+                if b.skips > 0 {
+                    t.button(
+                        r,
+                        button(225.),
+                        Control::Skip,
+                        format!(
+                            "{}   ({})",
+                            t.t("Skip   +20 gold", "跳过   +20 金币"),
+                            b.skips
+                        ),
+                        false,
+                    );
+                }
+            });
+        }
+    });
+}
+fn act(
+    control: Control,
+    run: &mut Run,
+    a: &mut super::profile::AccountSave,
+    offer: &mut Offer,
+    rng: &mut Rng,
+    next: &mut NextState<Phase>,
+) {
+    if offer.kind != hud::OfferKind::LevelUp || run.pending_levels == 0 {
+        return;
+    }
+    match control {
+        Control::Reroll
+            if run.bonuses.rerolls > 0
+                && offer.choices().iter().any(|c| c.power(run).is_some()) =>
+        {
+            run.bonuses.rerolls -= 1;
+            offer.roll(run, rng);
+        }
+        Control::Banish(i) => offer.banish(i, run, rng),
+        Control::Skip if run.bonuses.skips > 0 => {
+            run.bonuses.skips -= 1;
+            run.coins(a, 20);
+            hud::finish_offer(run, offer, rng, next);
+        }
+        _ => {}
+    }
+}
+
+/// A click on a card, or 1–4, starts its burst. The choice applies when it finishes.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn choose_card(
     phase: Res<State<Phase>>,
     keys: Res<ButtonInput<KeyCode>>,
     cards: Query<(&Card, &Interaction), Changed<Interaction>>,
+    clicks: Res<crate::glue::GlueClicks>,
+    buttons: Query<(Entity, &Control)>,
+    mut a: ResMut<super::profile::AccountSave>,
+    mut next: ResMut<NextState<Phase>>,
     mut offer: ResMut<Offer>,
     mut rng: ResMut<Rng>,
     mut run: ResMut<Run>,
@@ -540,12 +674,15 @@ pub(super) fn choose_card(
     if *phase.get() != Phase::LevelUp || pending.0.is_some() {
         return;
     }
-    if offer.kind == hud::OfferKind::LevelUp
-        && run.bonuses.rerolls > 0
-        && keys.just_pressed(super::settings::key(prefs.key_reroll))
-    {
-        run.bonuses.rerolls -= 1;
-        offer.roll(&run, &mut rng);
+    let action = buttons
+        .iter()
+        .find_map(|(id, c)| clicks.hit(id).then_some(*c))
+        .or_else(|| {
+            keys.just_pressed(super::settings::key(prefs.key_reroll))
+                .then_some(Control::Reroll)
+        });
+    if let Some(c) = action.filter(|_| offer.kind == hud::OfferKind::LevelUp) {
+        act(c, &mut run, &mut a, &mut offer, &mut rng, &mut next);
         return;
     }
     let mut pick = cards
@@ -567,5 +704,69 @@ pub(super) fn choose_card(
     }
     if let Some(i) = pick.filter(|&i| i < offer.len()) {
         pending.0 = Some((i, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::profile::AccountSave;
+    use super::*;
+
+    #[test]
+    fn banish_keeps_other_cards_and_survives_rerolls_and_chests() {
+        let mut r = Run {
+            pending_levels: 2,
+            pending_chests: 1,
+            ..default()
+        };
+        r.bonuses.first_four = true;
+        r.bonuses.banishes = 1;
+        r.bonuses.rerolls = 1;
+        r.bonuses.skips = 2;
+        let mut a = AccountSave::default();
+        let mut next = NextState::default();
+        let mut rng = Rng(22);
+        let mut o = Offer::default();
+        o.roll(&r, &mut rng);
+        let before: Vec<_> = o.choices().iter().map(|c| c.power(&r).unwrap()).collect();
+        assert_eq!(before.len(), 4);
+        act(
+            Control::Banish(1),
+            &mut r,
+            &mut a,
+            &mut o,
+            &mut rng,
+            &mut next,
+        );
+        assert_eq!(o.len(), 4);
+        for (i, item) in o.choices().iter().enumerate() {
+            assert!(item.allowed(&r));
+            if i != 1 {
+                assert_eq!(item.power(&r), Some(before[i]));
+            } else {
+                assert_ne!(item.power(&r), Some(before[i]));
+            }
+        }
+        assert_eq!(r.bonuses.banishes, 0);
+        act(Control::Reroll, &mut r, &mut a, &mut o, &mut rng, &mut next);
+        assert_eq!((r.bonuses.rerolls, r.picks, o.len()), (0, 0, 4));
+        for _ in 0..128 {
+            o.roll(&r, &mut rng);
+            assert!(o.choices().iter().all(|c| c.allowed(&r)));
+            assert!(super::super::chest::rewards(&r, &mut rng)
+                .iter()
+                .all(|c| c.allowed(&r)));
+        }
+        act(Control::Skip, &mut r, &mut a, &mut o, &mut rng, &mut next);
+        assert_eq!((r.picks, r.pending_levels, o.len(), a.gold), (1, 1, 3, 20));
+        act(Control::Skip, &mut r, &mut a, &mut o, &mut rng, &mut next);
+        r.bonuses.skips = 1;
+        act(Control::Skip, &mut r, &mut a, &mut o, &mut rng, &mut next);
+        assert_eq!(
+            (r.picks, r.pending_levels, r.pending_chests, a.gold),
+            (2, 0, 1, 40)
+        );
+        assert_eq!(o.kind, hud::OfferKind::BossChest);
+        assert_eq!(r.bonuses.skips, 1);
     }
 }

@@ -382,7 +382,8 @@ impl Options {
             Field::Key(k) => self.binding = Some(k),
             Field::Camera => {
                 s.camera_follow_mode = match s.camera_follow_mode {
-                    CameraMode::Fixed => CameraMode::Orbit,
+                    CameraMode::Fixed => CameraMode::Follow,
+                    CameraMode::Follow => CameraMode::Orbit,
                     CameraMode::Orbit => CameraMode::Fixed,
                 }
             }
@@ -678,7 +679,8 @@ fn preferences(
             }
             Field::Camera => (
                 match s.camera_follow_mode {
-                    CameraMode::Fixed => t.t("Fixed", "固定俯视"),
+                    CameraMode::Fixed => t.t("Top down", "垂直俯视"),
+                    CameraMode::Follow => t.t("Chase", "移动回正"),
                     CameraMode::Orbit => t.t("Orbit", "自由旋转"),
                 }
                 .into(),

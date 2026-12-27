@@ -93,7 +93,14 @@ impl Locale {
                 "The Barrens" => "贫瘠之地已被你征服。",
                 "The Dark Portal" => "黑暗之门归于沉寂。",
                 "Gates of Ahn'Qiraj" => "其拉虫人退回了甲虫之墙。",
-                "Fire Plume Ridge" => "就连暴龙之王摩什也倒下了。",
+                "Un'Goro Crater" => "就连暴龙之王摩什也倒下了。",
+                "Warsong Gulch" => "战歌峡谷的入侵者已被击退。",
+                "Arathi Basin" => "阿拉希盆地重获自由。",
+                "Feralas" => "通往厄运之槌的道路已经畅通。",
+                "Scarlet Monastery" => "血色修道院的钟声止息了。",
+                "Alterac Valley" => "奥特兰克山谷的风雪平息了。",
+                "Blackrock Mountain" => "黑龙军团溃散了。",
+                "Scholomance" => "诅咒教派逃离了凯尔达隆。",
                 "Gurubashi Arena" => "全场都在高呼你的名字。",
                 "Elwynn Forest" => "艾尔文森林重归安宁。",
                 "Durotar" => "杜隆塔尔恢复了平静。",
@@ -119,6 +126,30 @@ impl Locale {
                     format!("{name} approaches!")
                 }
             }
+            Notice::Floor(f) => format!(
+                "{} {f}",
+                self.text("Endless  ·  Floor", "无尽模式  ·  层数")
+            ),
+            Notice::Slaughter => self
+                .text(
+                    "Slaughter! An elite patrol is coming.",
+                    "屠戮！精英小队来袭！",
+                )
+                .into(),
+            Notice::Frenzy => self
+                .text(
+                    "Enrage! The boss strikes faster.",
+                    "首领狂暴！躲开连续攻击！",
+                )
+                .into(),
+            Notice::Explosive => self
+                .text("Destroy the explosive orb!", "易爆！击破火球！")
+                .into(),
+            Notice::Achievement(i) => format!(
+                "{}  ·  {}",
+                self.text("Achievement", "达成成就"),
+                super::perks::achievement_name(i, self)
+            ),
             Notice::Surrounded => self.text("They're surrounding you!", "你被包围了！").into(),
             Notice::Slain(name) => match (self, click) {
                 (Self::Zh, true) => format!("已击败{}！靠近并点击宝箱", boss(name)),
@@ -146,7 +177,13 @@ impl Locale {
                 p.label(self, race)
             ),
             Notice::Relic(r) => format!("{} · {}", self.text("Relic", "获得遗物"), r.name(self)),
-            Notice::Opened => self.text("Boss chest opened!", "已开启领主宝箱！").into(),
+            Notice::Opened(name) => {
+                if self.zh() {
+                    format!("已击败{}！领主宝箱已开启", boss(name))
+                } else {
+                    format!("{name} is slain! Chest opened.")
+                }
+            }
         }
     }
 }
@@ -391,7 +428,15 @@ pub(super) fn passive(key: &str) -> &'static str {
 }
 
 pub(super) fn location(key: &str) -> &'static str {
+    if let Some(i) = super::gear::loot_table::zone(key) {
+        return super::gear::loot_table::ZONES[i].name.1;
+    }
     match key {
+        "Ashenvale" => "灰谷",
+        "Arathi Highlands" => "阿拉希高地",
+        "Alterac Mountains" => "奥特兰克山脉",
+        "Burning Steppes" => "燃烧平原",
+        "Western Plaguelands" => "西瘟疫之地",
         "The Barrens" => "贫瘠之地",
         "Kalimdor" => "卡利姆多",
         "The Dark Portal" => "黑暗之门",

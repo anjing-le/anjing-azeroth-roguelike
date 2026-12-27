@@ -5,8 +5,10 @@
 //! suffix on the class name changes the run, as the fields below say. `WOW_SURVIVORS_MAP=<index or
 //! name>` picks the battleground.
 
+pub(super) mod trial;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use trial::Trial;
 
 use super::enemies::{Enemy, Gem};
 use super::hero::Hero;
@@ -17,6 +19,7 @@ use super::{data, Phase, Rng, Run, Selection};
 #[derive(Resource)]
 pub(super) struct Auto {
     class: usize,
+    trial: Trial,
     /// An index into [`data::MAPS`].
     map: usize,
     /// `<class>:idle`: stand still, to reach the results screen quickly.
@@ -70,14 +73,16 @@ pub(super) fn from_env() -> Option<Auto> {
     let want = crate::webenv::var("WOW_SURVIVORS_AUTO")?;
     let (name, mode) = want.trim().split_once(':').unwrap_or((want.trim(), ""));
     let chest = mode.eq_ignore_ascii_case("chest");
-    let idle = mode.eq_ignore_ascii_case("idle");
+    let trial = Trial::parse(mode);
+    let idle = mode.eq_ignore_ascii_case("idle") || trial.staged();
     let late = mode.eq_ignore_ascii_case("late");
     let all = late || mode.eq_ignore_ascii_case("all");
     let class = data::CLASSES
         .iter()
         .position(|c| c.name.eq_ignore_ascii_case(name))
         .unwrap_or(0);
-    let map = crate::webenv::var("WOW_SURVIVORS_MAP").map_or(0, |m| {
+    let first = super::zones::map(0);
+    let map = crate::webenv::var("WOW_SURVIVORS_MAP").map_or(first, |m| {
         let m = m.trim().to_ascii_lowercase();
         m.parse::<usize>()
             .ok()
@@ -86,7 +91,7 @@ pub(super) fn from_env() -> Option<Auto> {
                 data::MAPS
                     .iter()
                     .position(|d| d.name.to_ascii_lowercase().contains(&m))
-                    .unwrap_or(0)
+                    .unwrap_or(first)
             })
     });
     #[cfg(target_arch = "wasm32")]
@@ -98,6 +103,7 @@ pub(super) fn from_env() -> Option<Auto> {
     }
     Some(Auto {
         class,
+        trial,
         map,
         idle,
         chest,
@@ -134,12 +140,28 @@ pub(super) fn plan(
     hero: Query<&Transform, With<Hero>>,
     gems: Query<&Transform, (With<Gem>, Without<Hero>)>,
     foes: Query<(&Transform, &Enemy), Without<Hero>>,
+    caches: Query<&Transform, With<super::chest::BossChest>>,
 ) {
+    if auto.trial.staged() {
+        if selection.is_changed() {
+            auto.dir = Vec3::ZERO;
+        }
+        return;
+    }
     let Some(hero) = hero.single().ok().filter(|_| !auto.idle) else {
         auto.dir = Vec3::ZERO;
         return;
     };
     let at = hero.translation;
+    if auto.trial == Trial::Pace {
+        if let Some(c) = caches
+            .iter()
+            .min_by_key(|c| (flat(c.translation - at).length() * 10.) as u32)
+        {
+            auto.dir = flat(c.translation - at).normalize_or_zero();
+            return;
+        }
+    }
     if auto.chest {
         auto.dir = Vec3::ZERO;
         return;
@@ -190,8 +212,12 @@ pub(super) fn drive(
     enemies: Query<&Enemy>,
     mut opened: MessageReader<super::chest::BossChestOpened>,
     mut exit: MessageWriter<AppExit>,
+    mut mode: ResMut<super::menu::DifficultyPick>,
 ) {
     let dt = time.delta_secs();
+    if phase.is_changed() {
+        auto.wait = 0.;
+    }
     auto.wait += dt;
     for event in opened.read() {
         auto.opened = true;
@@ -230,6 +256,7 @@ pub(super) fn drive(
             } else if !auto.fitting
                 && !auto.tabs
                 && !auto.gear
+                && auto.trial != Trial::Perks
                 && auto.wait > (if auto.locale { 5.0 } else { 3.0 })
                 && hud::start_run(&mut run, &mut selection)
             {
@@ -238,6 +265,17 @@ pub(super) fn drive(
                     run.class.name,
                     selection.map_def().name
                 );
+                if let Some(diff) = crate::webenv::var("WOW_SURVIVORS_DIFFICULTY") {
+                    mode.0 = diff;
+                }
+                if auto.trial.staged() {
+                    run.immune_t = 10000.;
+                    if auto.trial.final_only() {
+                        run.elapsed = data::VICTORY_SECS;
+                        run.bosses = 4;
+                        run.rings = 5;
+                    }
+                }
                 if auto.all {
                     for key in run.class.pool {
                         if !run.abilities.iter().any(|o| o.def.key == *key) {
@@ -250,7 +288,7 @@ pub(super) fn drive(
                     }
                 }
                 if auto.chest {
-                    run.elapsed = data::BOSS_EVERY_SECS;
+                    run.elapsed = super::gear::loot_table::TIMES[0] as f32;
                     run.level = 4;
                     run.starting_health = 0.25;
                     run.immune_t = 60.0;
@@ -275,7 +313,18 @@ pub(super) fn drive(
             } else if auto.wait > 1.2 && (run.level <= 3 || run.level == 10) {
                 auto.capture_once(&mut commands, format!("levelup-{}", run.level));
             }
-            if auto.wait > 1.6 {
+            if auto.trial == Trial::Hand {
+                return;
+            }
+            if auto.wait
+                > if auto.trial == Trial::Campaign {
+                    0.18
+                } else if auto.trial == Trial::Endless || auto.trial == Trial::Pace {
+                    0.32
+                } else {
+                    1.6
+                }
+            {
                 let n = offer.len().max(1);
                 let i = (rng.range(0.0, n as f32) as usize).min(n - 1);
                 hud::pick(i, &mut run, &mut offer, &mut rng, &mut next);
@@ -286,9 +335,18 @@ pub(super) fn drive(
             if auto.wait > 1.5 {
                 auto.capture_once(&mut commands, "over".into());
             }
-            if auto.wait > 6.0 {
+            if auto.trial != Trial::Off && auto.wait > 2.2 {
+                info!("survivors auto: settled victory={} bosses={} regions={} floor={} packs={} gold={} marks={} earned_xp={} pets={} queue={}/{}",run.won,run.boss_kills,run.journey.regions,run.journey.floor,run.journey.packs,run.journey.gold,run.journey.marks,run.journey.floor_xp,run.journey.pet_pickups,run.pending_levels,run.pending_chests);
+                exit.write(AppExit::Success);
+            } else if auto.wait > 6.0 {
                 next.set(Phase::Menu);
                 auto.wait = 0.0;
+            }
+        }
+        Phase::Cleared | Phase::Portal if auto.trial != Trial::Off => {
+            if auto.wait > 0.85 && run.journey.cleared {
+                let name = format!("region-{:02}-{:?}", run.journey.zone + 1, phase.get());
+                auto.capture_once(&mut commands, name);
             }
         }
         _ => auto.wait = 0.0,
@@ -321,7 +379,10 @@ pub(super) fn drive(
     if let Some(dir) = auto.shots.clone() {
         auto.shot_t -= dt;
         if auto.shot_t <= 0.0 {
-            auto.shot_t = 6.0;
+            auto.shot_t = match auto.trial {
+                Trial::Campaign | Trial::Pace => 50.,
+                _ => 6.,
+            };
             auto.shot_n += 1;
             let path = dir.join(format!("shot-{:03}.png", auto.shot_n));
             commands
@@ -353,7 +414,7 @@ pub(super) fn chest_smoke(
             enemy.hp = 1.0;
             enemy.speed = 0.0;
             enemy.xp = 0;
-            tf.translation = player.translation + Vec3::X * 8.0;
+            tf.translation = player.translation + Vec3::NEG_Z * 8.0;
             *staged = true;
         }
     }

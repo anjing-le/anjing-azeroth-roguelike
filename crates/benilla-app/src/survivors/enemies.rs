@@ -36,6 +36,7 @@ pub(super) struct Enemy {
     pub weaken_t: f32,
     pub dots: Vec<Dot>,
     pub exposed_until: f32,
+    pub bolstered: u8,
     pub dead: bool,
 }
 
@@ -50,9 +51,20 @@ pub(super) struct Dot {
 #[derive(Component)]
 pub(super) struct Dying(f32);
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub(super) struct Spawner {
     timer: f32,
+    elites: f32,
+    pub orb: f32,
+}
+impl Default for Spawner {
+    fn default() -> Self {
+        Self {
+            timer: 0.,
+            elites: 0.,
+            orb: 7.,
+        }
+    }
 }
 
 /// An enemy died here, worth this much.
@@ -70,12 +82,13 @@ pub(super) enum GemKind {
     Xp(u32),
     Heal(f32),
     Relic(bool),
+    Gold(u32),
 }
 
 #[derive(Component)]
 pub(super) struct Gem {
-    kind: GemKind,
-    pulled: bool,
+    pub kind: GemKind,
+    pub pulled: bool,
     speed: f32,
 }
 
@@ -84,6 +97,7 @@ pub(super) struct Gem {
 fn look_for(kind: GemKind) -> (u32, f32) {
     match kind {
         // `TurkeyLeg.mdx`.
+        GemKind::Gold(_) => (2614, 0.68),
         GemKind::Heal(_) => (114, 2.5),
         GemKind::Relic(_) => (1307, 1.8),
         // `BFD_WispSmallPurple.mdx`.
@@ -96,26 +110,60 @@ fn look_for(kind: GemKind) -> (u32, f32) {
 }
 
 /// Body radius: the big beasts need more room.
-fn radius_for(def: &EnemyDef) -> f32 {
-    (if def.big { 1.3 } else { 0.6 }) * def.scale
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rank {
+    Normal,
+    Elite,
+    Boss,
+    Lord,
+    Orb,
+}
+pub(super) static ORB: EnemyDef = EnemyDef {
+    name: "Explosive",
+    display: 6148,
+    hp: 20.,
+    speed: 0.,
+    damage: 40.,
+    scale: 0.60,
+    xp: 0,
+    level: 1,
+    big: false,
+};
+impl Enemy {
+    pub fn orb(&self) -> bool {
+        std::ptr::eq(self.def, &ORB)
+    }
+    pub fn bolster(&mut self) {
+        if self.orb() || self.dead || self.bolstered >= 5 {
+            return;
+        }
+        self.bolstered += 1;
+        self.max_hp *= 1.08;
+        self.hp *= 1.08;
+        self.damage *= 1.10;
+    }
 }
 
-fn spawn_enemy(
+pub(super) fn spawn_enemy(
     commands: &mut Commands,
     run: &mut Run,
     def: &'static EnemyDef,
     pos: Vec3,
     hero: Vec3,
-    boss: bool,
-) {
-    let scale = data::hp_scale(run.elapsed);
-    let serial = run.guid();
+    rank: Rank,
+) -> Entity {
+    let rules = run.rules();
+    let elapsed = run.clock();
+    let boss = matches!(rank, Rank::Lord | Rank::Boss);
+    let elite = rank == Rank::Elite;
+    let orb = rank == Rank::Orb;
+    let scale = def.scale * if elite { 1.28 } else { 1. };
     let e = units::spawn_unit(
         commands,
         &UnitSpec {
-            serial,
+            serial: run.guid(),
             display: def.display,
-            scale: def.scale,
+            scale,
             level: def.level,
             faction: units::FACTION_MONSTER,
             bytes0: 1 << 8,
@@ -125,41 +173,120 @@ fn spawn_enemy(
         pos,
         yaw_toward(hero - pos),
     );
-    let hp = def.hp * scale;
+    let region = run.journey.zone as f32;
+    let hp = if orb {
+        def.hp * (1. + region * 0.04)
+    } else {
+        def.hp
+            * data::hp_scale(elapsed)
+            * rules.hp
+            * (1. + region * 0.055)
+            * if elite { 2.25 } else { 1. }
+    };
+    let damage = def.damage
+        * data::damage_scale(elapsed)
+        * rules.damage
+        * (1. + region * 0.028)
+        * if elite { 1.22 } else { 1. };
     commands.entity(e).insert((
         Enemy {
             def,
             hp,
             max_hp: hp,
-            speed: def.speed,
-            damage: def.damage * data::damage_scale(run.elapsed),
-            radius: radius_for(def),
-            xp: def.xp,
+            speed: def.speed * rules.speed,
+            damage,
+            radius: if boss {
+                if rank == Rank::Lord {
+                    1.7
+                } else {
+                    1.3
+                }
+            } else {
+                (if def.big { 1.1 } else { 0.6 }) * scale
+            },
+            xp: def.xp * if elite { 3 } else { 1 },
             boss,
-            elite: def.big && !boss,
+            elite,
             attack_cd: 0.5,
-            slow: 1.0,
-            slow_t: 0.0,
-            root_t: 0.0,
-            stun_t: 0.0,
-            fear_t: 0.0,
-            weaken: 1.0,
-            weaken_t: 0.0,
+            slow: 1.,
+            slow_t: 0.,
+            root_t: 0.,
+            stun_t: 0.,
+            fear_t: 0.,
+            weaken: 1.,
+            weaken_t: 0.,
             dots: Vec::new(),
             exposed_until: 0.,
             dead: false,
+            bolstered: 0,
         },
         Marks::debuffs(),
     ));
+    if boss {
+        commands.entity(e).insert(super::zones::combat::Boss::new(
+            rank == Rank::Lord,
+            run.journey.floor,
+            def.name == super::gear::loot_table::ZONES[run.journey.zone].bosses[3].0,
+        ));
+    }
+    e
 }
 
-fn ground(world: &WorldPoint, mut p: Vec3, fallback: f32) -> Vec3 {
+pub(super) fn ground(world: &WorldPoint, mut p: Vec3, fallback: f32) -> Vec3 {
     p.y = world.terrain_height_under(p).unwrap_or(fallback);
     p
 }
 
-/// Keep the horde topped up on a ring outside the view, with the bosses and the encircling waves
-/// on the clock.
+/// Heroes, enemies and loot share one walkable disk. Separation at its rim
+/// must not push a boss (and the keys to the next region) out of reach.
+fn confine(arena: &data::MapDef, mut p: Vec3) -> Vec3 {
+    let center = hero::arena(arena);
+    let offset = flat(p - center).clamp_length_max(arena.leash);
+    p.x = center.x + offset.x;
+    p.z = center.z + offset.z;
+    p
+}
+
+/// Rotate a blocked approach around the player. In a small arena a 34 yard spawn
+/// could land behind the stands or in the lake.
+pub(super) fn around(
+    world: &WorldPoint,
+    arena: &data::MapDef,
+    h: Vec3,
+    angle: f32,
+    r: f32,
+) -> Vec3 {
+    let center = hero::arena(arena);
+    let distance = r.min(arena.leash * 0.89);
+    let mut best = h;
+    let mut loss = f32::MAX;
+    for k in [0., 1., -1., 2., -2., 3., -3., 4.] {
+        let a = angle + k * std::f32::consts::FRAC_PI_4;
+        let p = ground(world, h + Vec3::new(a.cos(), 0., a.sin()) * distance, h.y);
+        let cost = (p.y - h.y).abs() + ((flat(p - center).length() - arena.leash).max(0.) * 3.);
+        if cost < loss {
+            best = p;
+            loss = cost;
+        }
+        if cost < 5. {
+            break;
+        }
+    }
+    ground(world, confine(arena, best), best.y)
+}
+
+pub(super) const SLAUGHTER: f32 = 28.;
+fn target(run: &Run) -> usize {
+    let f = run.journey.floor;
+    data::target_alive(run.clock()) + (f.min(12) * 10) as usize
+}
+fn elite_rate(f: u32) -> f32 {
+    0.018 + 0.014 * f.min(12) as f32 + if f >= 5 { 0.12 } else { 0. }
+}
+
+/// Boss times never slip with the kill rate. The meter advances separate elite
+/// waves. Limit each regular refill to eight units and retain fractional time.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_enemies(
     mut commands: Commands,
     time: Res<Time>,
@@ -175,60 +302,110 @@ pub(super) fn spawn_enemies(
     if run.dead_t.is_some() {
         return;
     }
-    let hpos = h.translation;
-    let elapsed = run.elapsed;
+    let h = h.translation;
+    let elapsed = run.clock();
+    let floor = run.journey.floor;
     let roster = data::roster(selection.map);
     let pool = data::wave_pool(elapsed, roster.enemies.len());
-
-    let due_bosses = ((elapsed / data::BOSS_EVERY_SECS) as u32).min(roster.bosses.len() as u32);
-    while run.bosses < due_bosses {
-        let def = &roster.bosses[run.bosses as usize];
-        let a = rng.range(0.0, std::f32::consts::TAU);
-        let pos = ground(
-            &world,
-            hpos + Vec3::new(a.cos(), 0.0, a.sin()) * 30.0,
-            hpos.y,
+    let arena = selection.map_def();
+    let dt = time.delta_secs();
+    let at = |a, d| around(&world, arena, h, a, d);
+    let mut announce = |index: usize, a: f32, lord: bool, run: &mut Run| {
+        let def = &roster.bosses[index];
+        let p = at(a, 23.);
+        spawn_enemy(
+            &mut commands,
+            run,
+            def,
+            p,
+            h,
+            if lord { Rank::Lord } else { Rank::Boss },
         );
-        spawn_enemy(&mut commands, &mut run, def, pos, hpos, true);
-        run.bosses += 1;
-        run.announce(Notice::Approaching(def.name), 4.0);
-    }
-
-    // Half way between bosses, a closing ring of the moment's weakest.
-    let due_rings = ((elapsed + data::BOSS_EVERY_SECS / 2.0) / data::BOSS_EVERY_SECS) as u32;
-    if run.rings < due_rings {
-        run.rings = due_rings;
-        let def = &roster.enemies[pool[0]];
-        let n = 28 + (data::progress(elapsed) * 60.0) as usize;
-        for i in 0..n {
-            let a = i as f32 / n as f32 * std::f32::consts::TAU;
-            let pos = ground(
-                &world,
-                hpos + Vec3::new(a.cos(), 0.0, a.sin()) * 26.0,
-                hpos.y,
-            );
-            spawn_enemy(&mut commands, &mut run, def, pos, hpos, false);
+        run.banners.push_front((Notice::Approaching(def.name), 2.2));
+        info!("survivors: {} at {:.1}s, floor {floor}", def.name, elapsed);
+    };
+    if floor > 0 {
+        if !run.journey.sent && run.elapsed - run.journey.floor_began >= 1. {
+            let a = rng.range(0., std::f32::consts::TAU);
+            announce(4, a, true, &mut run);
+            if floor >= 3 {
+                announce(3, a + std::f32::consts::PI, true, &mut run);
+            }
+            run.journey.sent = true;
         }
-        run.announce(Notice::Surrounded, 3.0);
+    } else {
+        let due = super::zones::due(elapsed).min(roster.bosses.len() as u32);
+        while run.bosses < due {
+            let index = run.bosses as usize;
+            announce(
+                index,
+                rng.range(0., std::f32::consts::TAU),
+                index == 4,
+                &mut run,
+            );
+            run.bosses += 1;
+        }
+    }
+    let due = super::zones::rings(elapsed);
+    if floor == 0 && run.rings < due {
+        run.rings = due;
+        let n = 26 + (data::progress(elapsed) * 46.) as usize;
+        for i in 0..n {
+            let p = at(i as f32 / n as f32 * std::f32::consts::TAU, 23.);
+            spawn_enemy(
+                &mut commands,
+                &mut run,
+                &roster.enemies[pool[0]],
+                p,
+                h,
+                Rank::Normal,
+            );
+        }
+        run.announce(Notice::Surrounded, 2.);
     }
 
-    spawner.timer -= time.delta_secs();
-    if spawner.timer > 0.0 {
+    spawner.elites -= dt;
+    let rush = run.journey.slaughter >= SLAUGHTER;
+    if rush && spawner.elites <= 0. || floor >= 5 && spawner.elites <= -9. {
+        if rush {
+            run.journey.slaughter = (run.journey.slaughter - SLAUGHTER).max(0.);
+        }
+        run.journey.packs += 1;
+        spawner.elites = if floor >= 5 { 3. } else { 5. };
+        let a = rng.range(0., std::f32::consts::TAU);
+        for k in 0..if floor >= 5 { 9 } else { 4 } {
+            let p = at(a + k as f32 * 0.14, 16. + (k % 3) as f32);
+            spawn_enemy(
+                &mut commands,
+                &mut run,
+                &roster.enemies[pool[2]],
+                p,
+                h,
+                Rank::Elite,
+            );
+        }
+        if run.banners.is_empty() {
+            run.announce(Notice::Slaughter, 1.4);
+        }
+    }
+    run.journey.slaughter = (run.journey.slaughter - 1.1 * dt).max(0.);
+    spawner.timer -= dt;
+    if spawner.timer > 0. {
         return;
     }
-    spawner.timer = 0.12;
+    spawner.timer = (spawner.timer + 0.08).max(0.);
     let alive = enemies.iter().filter(|e| !e.dead).count();
-    let target = data::target_alive(elapsed);
-    if alive >= target {
-        return;
-    }
-    let n = (((target - alive) as f32) / 6.0).ceil().min(4.0) as usize;
+    let deficit = target(&run).saturating_sub(alive);
+    let n = deficit.min(8);
     for _ in 0..n {
         let def = &roster.enemies[pool[rng.index(pool.len())]];
-        let a = rng.range(0.0, std::f32::consts::TAU);
-        let r = rng.range(34.0, 42.0);
-        let pos = ground(&world, hpos + Vec3::new(a.cos(), 0.0, a.sin()) * r, hpos.y);
-        spawn_enemy(&mut commands, &mut run, def, pos, hpos, false);
+        let p = at(rng.range(0., std::f32::consts::TAU), rng.range(25., 34.));
+        let rank = if rng.f32() < elite_rate(floor) {
+            Rank::Elite
+        } else {
+            Rank::Normal
+        };
+        spawn_enemy(&mut commands, &mut run, def, p, h, rank);
     }
 }
 
@@ -241,6 +418,8 @@ pub(super) fn move_enemies(
     world: WorldPoint,
     hero: Query<(Entity, &Transform), (With<Hero>, Without<Enemy>)>,
     mut enemies: Query<(Entity, &mut Transform, &mut Enemy, &mut MovementState), Without<Hero>>,
+    selection: Res<Selection>,
+    bosses: Query<(&super::zones::combat::Boss, Has<super::zones::combat::Dash>)>,
     mut fx: Fx,
     mut hits: MessageWriter<Hit>,
 ) {
@@ -296,7 +475,7 @@ pub(super) fn move_enemies(
 
     for (ent, mut tf, mut e, mut mv) in &mut enemies {
         let e = &mut *e;
-        if e.dead {
+        if e.dead || e.orb() {
             if mv.speed != 0.0 || mv.flags != 0 {
                 mv.speed = 0.0;
                 mv.flags = 0;
@@ -319,6 +498,16 @@ pub(super) fn move_enemies(
         if e.weaken_t <= 0.0 {
             e.weaken = 1.0;
         }
+        if e.boss
+            && bosses
+                .get(ent)
+                .is_ok_and(|(b, dash)| dash || b.casting.is_some())
+        {
+            // Hold the exact announced path. Separation must not slide a charge sideways.
+            mv.flags = 0;
+            mv.speed = 0.;
+            continue;
+        }
         let pos = tf.translation;
         let to_hero = flat(hpos - pos);
         let dist = to_hero.length();
@@ -326,7 +515,7 @@ pub(super) fn move_enemies(
         // Strays far behind are brought back in front, as the reference genre does.
         if dist > 75.0 {
             let back = hpos + to_hero.normalize_or_zero() * 38.0;
-            tf.translation = ground(&world, back, hpos.y);
+            tf.translation = ground(&world, confine(selection.map_def(), back), hpos.y);
             continue;
         }
 
@@ -353,7 +542,7 @@ pub(super) fn move_enemies(
         }
         let shove = push.get(&ent).copied().unwrap_or_default();
         let mut next = pos + step * dt + shove * (dt * 8.0).min(0.5);
-        next = ground(&world, next, pos.y);
+        next = ground(&world, confine(selection.map_def(), next), pos.y);
         tf.translation = next;
         if speed > 0.0 {
             mv.speed = speed;
@@ -412,9 +601,14 @@ pub(super) fn reap_dead(
     time: Res<Time>,
     mut dying: Query<(Entity, &mut Dying)>,
 ) {
+    let pressure = dying.iter().len();
     for (e, mut d) in &mut dying {
         d.0 += time.delta_secs();
-        if d.0 > 2.5 {
+        // Dense waves should not keep hundreds of defeated meshes and effects
+        // on screen for the full corpse animation plus a second fade.
+        if pressure > 96 && d.0 > 0.9 {
+            commands.entity(e).try_despawn();
+        } else if d.0 > 2.5 {
             commands
                 .entity(e)
                 .remove::<Dying>()
@@ -440,16 +634,36 @@ pub(super) fn drop_loot(
 ) {
     let mut count = gems.iter().count();
     for d in drops.read() {
+        if !d.boss {
+            run.journey.slaughter =
+                (run.journey.slaughter + if d.elite { 2. } else { 1. }).min(SLAUGHTER * 2.);
+        }
+        if !d.boss && (d.elite || rng.f32() < 0.055) {
+            let value = if d.elite { 3 } else { 1 };
+            if let Some(mut g) = gems
+                .iter_mut()
+                .find(|g| count >= MAX_GEMS && matches!(g.kind, GemKind::Gold(_)))
+            {
+                if let GemKind::Gold(n) = &mut g.kind {
+                    *n = n.saturating_add(value);
+                }
+            } else {
+                let p = ground(&world, d.pos + Vec3::X, d.pos.y);
+                spawn_gem(&mut commands, run.guid(), p, GemKind::Gold(value));
+                count += 1;
+            }
+        }
         if d.boss {
             run.boss_kills += 1;
             run.banners
                 .retain(|(n, _)| *n != Notice::Approaching(d.name));
-            run.announce(Notice::Slain(d.name), 3.0);
+            run.banners.push_front((Notice::Slain(d.name), 2.5));
             run.level_up();
+            let arena = &data::MAPS[super::zones::map(run.journey.zone)];
             chest::spawn(
                 &mut commands,
                 &mut run,
-                ground(&world, d.pos, d.pos.y),
+                ground(&world, confine(arena, d.pos), d.pos.y),
                 d.name,
             );
         } else if rng.f32() < 0.015 {
@@ -479,7 +693,18 @@ pub(super) fn drop_loot(
 
 fn spawn_gem(commands: &mut Commands, serial: u64, pos: Vec3, kind: GemKind) {
     let (display, scale) = look_for(kind);
-    let e = units::spawn_object(commands, serial, display, scale, pos + Vec3::Y * 0.5);
+    let e = units::spawn_object(
+        commands,
+        serial,
+        display,
+        scale,
+        pos + Vec3::Y
+            * if matches!(kind, GemKind::Gold(_)) {
+                0.08
+            } else {
+                0.5
+            },
+    );
     commands.entity(e).insert(Gem {
         kind,
         pulled: false,
@@ -515,6 +740,9 @@ pub(super) fn collect_gems(
         }
         if dist < 0.9 {
             match g.kind {
+                GemKind::Gold(n) => {
+                    run.coins(&mut account, u64::from(n));
+                }
                 GemKind::Xp(xp) => run.xp += xp as f32 * data::XP_RATE * stats.growth,
                 GemKind::Heal(hp) => run.hp = (run.hp + hp).min(stats.max_hp),
                 GemKind::Relic(necklace) => {
@@ -546,5 +774,60 @@ pub(super) fn still_gems(
     }
     for mut drive in &mut drives {
         drive.set_paused(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_chest_remains_reachable_after_shoves_at_the_boundary() {
+        for z in 0..super::super::gear::loot_table::ZONES.len() {
+            let map = &data::MAPS[super::super::zones::map(z)];
+            let center = hero::arena(map);
+            for n in 0..64 {
+                let (s, c) = (std::f32::consts::TAU * n as f32 / 64.).sin_cos();
+                let p = center + Vec3::new(s, 0., c) * (map.leash + 20.);
+                let limited = confine(map, p);
+                assert!((hero::reach(limited, center) - map.leash).abs() < 0.005);
+                assert_eq!(confine(map, center), center);
+            }
+        }
+    }
+    #[test]
+    fn fast_start_and_dense_late_waves_both_leave_time_to_play() {
+        let cost = data::xp_to_next;
+        assert_eq!((cost(1), cost(10), cost(25)), (5., 95., 260.));
+        assert!((1..500).all(|n| cost(n) < cost(n + 1)));
+        let mut earned = 33_620.;
+        let mut level = 1;
+        while earned >= cost(level) {
+            earned -= cost(level);
+            level += 1;
+        }
+        assert!((50..=55).contains(&level));
+        // Even 100 final-wave XP pickups with 40% growth cannot trigger two
+        // healthstone prompts back to back.
+        assert!(cost(80) > 100. * 24. * data::XP_RATE * 1.4 * 3.);
+    }
+    #[test]
+    fn endless_refills_and_elites_climb_with_floor() {
+        let mut r = Run {
+            elapsed: 600.,
+            ..default()
+        };
+        for (i, expected) in [
+            (0, 240),
+            (1, 250),
+            (3, 270),
+            (5, 290),
+            (12, 360),
+            (100, 360),
+        ] {
+            r.journey.floor = i;
+            assert_eq!(target(&r), expected);
+        }
+        assert!(elite_rate(5) > elite_rate(3) * 2.);
+        assert!(elite_rate(12) < 0.5);
     }
 }

@@ -37,6 +37,7 @@ pub(super) fn plugin(app: &mut App) {
                     .run_if(in_state(Phase::Playing)),
             ),
         )
+        .add_systems(OnEnter(Phase::Cleared), settle)
         .add_systems(OnEnter(Phase::GameOver), settle);
 }
 
@@ -223,9 +224,18 @@ pub(super) fn award(a: &mut AccountSave, xp: u32) -> u32 {
 fn earned(kills: u32, bosses: u32, won: bool) -> u32 {
     u32::from(kills >= 10) * 200 + kills.min(50) * 4 + bosses.min(5) * 30 + u32::from(won) * 50
 }
+pub(super) fn start_region(r: &mut Run) {
+    r.bonuses.talents.paid = 0;
+}
+
 fn credit(r: &mut Run, a: &mut AccountSave, finalize: bool) {
-    let kills = if finalize { r.kills } else { r.kills / 10 * 10 };
-    let base = earned(kills, r.boss_kills, r.won);
+    let count = r.kills.saturating_sub(r.journey.kill_start);
+    let kills = if finalize { count } else { count / 10 * 10 };
+    let base = earned(
+        kills,
+        r.boss_kills.saturating_sub(r.journey.boss_start),
+        r.journey.cleared || r.won,
+    );
     let total =
         (base as f32 * r.bonuses.nums.get("talent_xp").copied().unwrap_or(1.)).round() as u32;
     let delta = total.saturating_sub(r.bonuses.talents.paid);

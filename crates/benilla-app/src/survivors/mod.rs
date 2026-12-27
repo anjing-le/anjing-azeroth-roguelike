@@ -1,4 +1,4 @@
-//! Warcraft Survivors: a top-down survival mode on the benilla world, started by
+//! Warcraft Survivors: a third-person survival mode on the benilla world, started by
 //! [`crate::run_survivors`]. There is no server: the hero, the enemies and the spells are local
 //! entities dressed by the same attach, animation and spell-visual systems a streamed unit gets,
 //! on a battleground picked at the menu ([`data::MAPS`]), with the player controller and FrameXML
@@ -8,7 +8,10 @@ mod abilities;
 mod auto;
 mod cards;
 mod chest;
+mod companion;
 mod data;
+mod difficulty;
+mod endgame;
 mod enemies;
 mod fill;
 mod gear;
@@ -20,10 +23,12 @@ mod menu;
 mod minimap;
 mod mobility;
 mod panel;
+mod perks;
 mod profile;
 mod settings;
 mod talents;
 mod units;
+mod zones;
 
 use benilla_world::schedule::WorldStage;
 use bevy::prelude::*;
@@ -53,6 +58,8 @@ impl Plugin for SurvivorsPlugin {
             .init_resource::<Selection>()
             .insert_resource(profile::AccountSave::load())
             .add_plugins(gear::plugin)
+            .add_plugins(perks::plugin)
+            .add_plugins(endgame::plugin)
             .init_resource::<settings::UiFocus>()
             .add_plugins(menu::plugin)
             .add_plugins(talents::plugin)
@@ -60,6 +67,11 @@ impl Plugin for SurvivorsPlugin {
                 OnEnter(Phase::Playing),
                 RunSetup.run_if(|run: Res<Run>| run.fresh),
             )
+            .add_systems(
+                OnEnter(Phase::Playing),
+                (difficulty::setup, hero::reset_camera).in_set(RunSetup),
+            )
+            .add_systems(OnEnter(Phase::Menu), difficulty::reset_speed)
             .add_systems(OnEnter(Phase::Playing), finish_setup.after(RunSetup))
             .init_resource::<Run>()
             .insert_resource(settings::SurvivorsSettings::load())
@@ -77,16 +89,21 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(bevy::ui_render::UiMaterialPlugin::<hud::SweepUiMaterial>::default())
             .add_plugins(bevy::ui_render::UiMaterialPlugin::<fill::FillMaterial>::default())
             .add_systems(Startup, hud::setup_hud)
-            .add_systems(Last, (profile::persist, settings::persist))
+            .add_systems(
+                Last,
+                (profile::persist, settings::persist, zones::combat::tint),
+            )
             .add_systems(Update, hero::daylight)
             .add_systems(
                 Update,
                 (
                     hero::drop_stray_buttons,
+                    hero::camera_input,
                     hero::aim_cursor,
                     mobility::cast_mobility,
                     hero::drive_hero,
                     hero::place_camera,
+                    hero::clear_sight,
                 )
                     .chain()
                     .in_set(WorldStage::Input),
@@ -96,15 +113,25 @@ impl Plugin for SurvivorsPlugin {
                 (
                     enemies::spawn_enemies,
                     enemies::move_enemies,
+                    (zones::combat::wind_up, zones::combat::resolve).chain(),
                     abilities::cast_abilities,
                     talents::pulse,
                     talents::summon_tick,
                     abilities::tick_areas,
                     abilities::apply_hits,
+                    (
+                        zones::combat::bolster,
+                        zones::combat::explosive,
+                        zones::combat::clear_glow,
+                    )
+                        .chain(),
                     enemies::tick_marks,
                     enemies::drop_loot,
+                    companion::fetch,
                     enemies::collect_gems,
                     chest::open_nearby,
+                    endgame::credit_cache,
+                    endgame::rounds,
                     chest::present_rewards,
                     hero::hero_vitals,
                 )
@@ -127,10 +154,11 @@ impl Plugin for SurvivorsPlugin {
                     hud::refresh_menu,
                     hud::menu_preview,
                     hud::offer_title,
-                    cards::deal_cards,
+                    (cards::deal_cards, cards::controls),
                     cards::choose_card,
                     cards::animate_cards,
                     hud::refresh_hud,
+                    zones::ui::refresh,
                     hud::refresh_results,
                     hud::fill_icons,
                     hud::update_cooldown_sweeps,
@@ -150,6 +178,7 @@ impl Plugin for SurvivorsPlugin {
                     hud::icon_tooltip,
                     hud::hero_plate,
                     chest::pin_position,
+                    zones::ui::warnings,
                     minimap::map_buttons,
                     minimap::zone_text,
                     minimap::compose,
@@ -166,7 +195,12 @@ impl Plugin for SurvivorsPlugin {
             app.insert_resource(auto)
                 .add_systems(
                     PreUpdate,
-                    (auto::locale_smoke, auto::tour, auto::gear_smoke)
+                    (
+                        auto::locale_smoke,
+                        auto::tour,
+                        auto::gear_smoke,
+                        auto::trial::interact,
+                    )
                         .after(bevy::ui::UiSystems::Focus)
                         .before(crate::glue::glue_clicks),
                 )
@@ -174,7 +208,10 @@ impl Plugin for SurvivorsPlugin {
                     Update,
                     auto::drive.after(hud::keys).before(hud::refresh_menu),
                 )
-                .add_systems(Update, auto::plan.before(WorldStage::Input))
+                .add_systems(
+                    Update,
+                    (auto::plan, auto::trial::camera).before(WorldStage::Input),
+                )
                 .add_systems(
                     Update,
                     auto::fitting_smoke
@@ -183,7 +220,7 @@ impl Plugin for SurvivorsPlugin {
                 )
                 .add_systems(
                     Update,
-                    auto::chest_smoke
+                    (auto::chest_smoke, auto::trial::stage)
                         .after(enemies::spawn_enemies)
                         .before(enemies::move_enemies)
                         .run_if(in_state(Phase::Playing)),
@@ -200,6 +237,8 @@ pub(super) enum Phase {
     Playing,
     LevelUp,
     Paused,
+    Cleared,
+    Portal,
     GameOver,
 }
 
@@ -300,9 +339,14 @@ pub(super) const BASE_MAGNET: f32 = 4.5;
 pub(super) enum Notice {
     Approaching(&'static str),
     Surrounded,
+    Floor(u32),
+    Slaughter,
+    Frenzy,
+    Explosive,
+    Achievement(usize),
     Slain(&'static str),
     Learn(&'static str),
-    Opened,
+    Opened(&'static str),
     Talent(u32),
     Gear(gear::Piece, u8),
     Relic(gear::Relic),
@@ -326,6 +370,7 @@ pub(super) struct RunBonuses {
     pub crit: f32,
     pub rerolls: u32,
     pub banishes: u32,
+    banished: std::collections::HashSet<hud::Power>,
     pub skips: u32,
     pub first_four: bool,
     pub flags: std::collections::HashSet<String>,
@@ -375,6 +420,8 @@ pub(super) struct DamageStat {
 /// One run's state.
 #[derive(Resource)]
 pub(super) struct Run {
+    journey: endgame::Journey,
+    difficulty: difficulty::Difficulty,
     pub class: &'static ClassDef,
     pub race: u8,
     pub elapsed: f32,
@@ -422,6 +469,8 @@ pub(super) struct Run {
 impl Default for Run {
     fn default() -> Self {
         Self {
+            journey: default(),
+            difficulty: default(),
             class: &data::CLASSES[0],
             race: 0,
             elapsed: 0.0,

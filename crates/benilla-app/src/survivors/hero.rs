@@ -1,4 +1,4 @@
-//! The hero: its body, WASD movement over the terrain, the top-down camera, and its health.
+//! The hero: its body, WASD movement over the terrain, the chase camera, and its health.
 
 use benilla_world::view::WorldCamera;
 use benilla_world::world_point::WorldPoint;
@@ -34,16 +34,23 @@ const ORBIT_RATE: f32 = 0.008;
 /// Elevation clamp (radians): ~10°..~83° above the horizon, so the camera never dives underground.
 const PITCH_MIN: f32 = 0.18;
 const PITCH_MAX: f32 = 1.45;
-/// The locked view's tilt.
-const FIXED_PITCH: f32 = 61.0 * std::f32::consts::PI / 180.0;
-/// Wheel zoom range, yards from the hero's shoulders.
-const ZOOM_MIN: f32 = 1.5;
+const CHASE_PITCH: f32 = std::f32::consts::FRAC_PI_6;
+const ZOOM_MIN: f32 = 3.;
+const DRAG_SLOP: f32 = 4.;
 
 use super::settings::{CameraMode as CamMode, SurvivorsSettings};
 
 #[derive(Resource)]
 pub(super) struct CamRig {
     pub dist: f32,
+    target: f32,
+    last_free: CamMode,
+    recenter: bool,
+    drag: Option<f32>,
+    pub click: bool,
+    ui_drag: bool,
+    left: bool,
+    right: bool,
     pub orbit: f32,
     pub preview_yaw: Option<f32>,
     /// Orbit azimuth (radians) around the hero; right-drag swings it during play.
@@ -56,12 +63,20 @@ pub(super) struct CamRig {
 impl Default for CamRig {
     fn default() -> Self {
         Self {
-            dist: 30.0,
+            dist: 18.,
+            target: 18.,
+            last_free: CamMode::Follow,
+            recenter: false,
+            drag: None,
+            click: false,
+            ui_drag: false,
+            left: false,
+            right: false,
             orbit: 0.6,
             preview_yaw: None,
             yaw: 0.0,
-            pitch: FIXED_PITCH,
-            mode: CamMode::Fixed,
+            pitch: CHASE_PITCH,
+            mode: CamMode::Follow,
         }
     }
 }
@@ -86,16 +101,20 @@ pub(super) fn follow_map(
     }
 }
 
-/// Midday over the battleground, whatever the clock says.
-pub(super) const MINUTE_OF_DAY: u32 = 780;
-
-pub(super) fn daylight(debug: Option<ResMut<benilla_world::dev_state::DebugState>>) {
+/// Light the current 3D stage, even while a different menu row is highlighted.
+pub(super) fn daylight(
+    sel: Res<Selection>,
+    debug: Option<ResMut<benilla_world::dev_state::DebugState>>,
+) {
     let Some(mut debug) = debug else { return };
-    if debug.lighting.follow_server_time || debug.lighting.manual_minute != MINUTE_OF_DAY {
+    let minute = super::zones::minute(sel.stage);
+    if debug.lighting.follow_server_time || debug.lighting.manual_minute != minute {
         debug.lighting.follow_server_time = false;
-        debug.lighting.manual_minute = MINUTE_OF_DAY;
+        debug.lighting.manual_minute = minute;
     }
 }
+
+type CameraSubject = (With<Hero>, Without<WorldCamera>);
 
 /// The ground under the mouse cursor, `None` with the cursor off the window. The locked camera's
 /// hero faces it, and the aimed mobility spells (Blink, Charge) go toward it.
@@ -107,7 +126,7 @@ pub(super) struct AimPoint(pub(super) Option<Vec3>);
 pub(super) fn aim_cursor(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cams: Query<(&Camera, &Transform), With<WorldCamera>>,
-    hero: Query<&Transform, (With<Hero>, Without<WorldCamera>)>,
+    hero: Query<&Transform, CameraSubject>,
     world: WorldPoint,
     mut aim: ResMut<AimPoint>,
 ) {
@@ -141,6 +160,130 @@ pub(super) fn aim_cursor(
     }
 }
 
+/// Use the same tick's yaw for facing, movement and rendering. A click is a
+/// completed tap. A chord, an interrupted drag or an interaction with UI cannot
+/// accidentally start a click-to-move destination on release.
+impl CamRig {
+    fn forward(&self) -> Vec3 {
+        Quat::from_rotation_y(self.yaw) * Vec3::NEG_Z
+    }
+    fn orbit_by(&mut self, delta: Vec2, prefs: &SurvivorsSettings) {
+        let rate = ORBIT_RATE * prefs.mouse_sensitivity;
+        self.yaw -= delta.x * rate;
+        self.pitch = (self.pitch + delta.y * rate * if prefs.invert_mouse { -1. } else { 1. })
+            .clamp(PITCH_MIN, PITCH_MAX);
+    }
+    fn zoom(&mut self, notches: f32, dt: f32, cap: f32) {
+        self.target = (self.target * (-notches * 0.13).exp()).clamp(ZOOM_MIN, cap);
+        self.dist =
+            (self.dist + (self.target - self.dist) * (1. - (-12. * dt).exp())).clamp(ZOOM_MIN, cap);
+    }
+    fn follow(&mut self, heading: f32, dt: f32) {
+        let diff = heading - self.yaw;
+        let delta = diff.sin().atan2(diff.cos());
+        self.yaw += delta * (1. - (-6. * dt).exp());
+        if delta.abs() < 0.005 {
+            self.recenter = false;
+            self.yaw = heading;
+        }
+    }
+    fn pointer(&mut self, mouse: &ButtonInput<MouseButton>, over_ui: bool, delta: Vec2) {
+        let l = MouseButton::Left;
+        let r = MouseButton::Right;
+        if mouse.just_pressed(l) || mouse.just_pressed(r) {
+            let held = (mouse.pressed(l) && !mouse.just_pressed(l))
+                || (mouse.pressed(r) && !mouse.just_pressed(r));
+            self.ui_drag = over_ui || (self.ui_drag && held);
+        }
+        if mouse.just_pressed(l) {
+            self.drag = Some(0.);
+        }
+        if mouse.pressed(r) || mouse.just_pressed(r) || self.ui_drag {
+            self.drag = None;
+        }
+        if let Some(d) = &mut self.drag {
+            *d += delta.length();
+        }
+        self.click =
+            mouse.just_released(l) && self.drag.take().is_some_and(|d| d < DRAG_SLOP) && !over_ui;
+        self.left = mouse.pressed(l) && !self.ui_drag;
+        self.right = mouse.pressed(r) && !self.ui_drag;
+    }
+}
+pub(super) fn reset_camera(
+    mut rig: ResMut<CamRig>,
+    prefs: Res<SurvivorsSettings>,
+    mut h: Query<&mut Transform, With<Hero>>,
+) {
+    *rig = CamRig {
+        mode: prefs.camera_follow_mode,
+        ..default()
+    };
+    if let Ok(mut tf) = h.single_mut() {
+        tf.rotation = Quat::IDENTITY;
+    }
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn camera_input(
+    phase: Res<State<Phase>>,
+    mut rig: ResMut<CamRig>,
+    mut prefs: ResMut<SurvivorsSettings>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    hero: Query<&Transform, With<Hero>>,
+    ui: Query<&Interaction, With<Button>>,
+    mut wheel: MessageReader<MouseWheel>,
+    time: Res<Time<Real>>,
+) {
+    let active = matches!(phase.get(), Phase::Playing | Phase::Portal);
+    let notches: f32 = wheel
+        .read()
+        .map(|w| match w.unit {
+            MouseScrollUnit::Line => w.y,
+            MouseScrollUnit::Pixel => w.y * 0.02,
+        })
+        .sum();
+    if !active {
+        rig.drag = None;
+        rig.click = false;
+        rig.left = false;
+        rig.right = false;
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyC) {
+        prefs.camera_follow_mode = if prefs.camera_follow_mode == CamMode::Fixed {
+            rig.last_free
+        } else {
+            rig.last_free = prefs.camera_follow_mode;
+            CamMode::Fixed
+        };
+    }
+    if rig.mode != prefs.camera_follow_mode {
+        let was_fixed = rig.mode == CamMode::Fixed;
+        rig.mode = prefs.camera_follow_mode;
+        rig.recenter = false;
+        if rig.mode == CamMode::Fixed {
+            rig.yaw = 0.;
+        } else if was_fixed {
+            rig.yaw = hero
+                .single()
+                .map_or(0., |h| yaw_toward(h.rotation * Vec3::NEG_Z));
+        }
+    }
+    rig.zoom(notches, time.delta_secs(), prefs.max_camera_dist);
+    let over_ui = ui.iter().any(|i| *i != Interaction::None);
+    rig.pointer(&mouse, over_ui, motion.delta);
+    if rig.mode != CamMode::Fixed && (rig.left || rig.right) {
+        rig.orbit_by(motion.delta, &prefs);
+        if rig.right {
+            rig.recenter = false;
+        } else if rig.mode == CamMode::Follow && motion.delta != Vec2::ZERO {
+            rig.recenter = true;
+        }
+    }
+}
+
 /// WASD over the terrain within the battleground's leash, and the streaming focus on the hero.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive_hero(
@@ -152,10 +295,10 @@ pub(super) fn drive_hero(
     rig: Res<CamRig>,
     aim: Res<AimPoint>,
     prefs: Res<SurvivorsSettings>,
-    mouse: Res<ButtonInput<MouseButton>>,
     mut destination: Local<Option<Vec3>>,
     world: WorldPoint,
     auto: Option<Res<super::auto::Auto>>,
+    loading: Res<crate::loading_screen::LoadingScreen>,
     mut player: ResMut<crate::player::Player>,
     mut hero: Query<(&mut Transform, &mut MovementState, &mut Hero)>,
 ) {
@@ -163,12 +306,17 @@ pub(super) fn drive_hero(
         Ok((mut tf, mut mv, mut hm)) => {
             let dt = time.delta_secs();
             let mut dir = Vec3::ZERO;
+            let playing = matches!(phase.get(), Phase::Playing | Phase::Portal)
+                && run.dead_t.is_none()
+                && !loading.covering();
+            let held_heading = tf.rotation * Vec3::NEG_Z;
+            let orbit = rig.mode != CamMode::Fixed;
             if let Some(auto) = auto
                 .as_deref()
-                .filter(|_| *phase.get() == Phase::Playing && run.dead_t.is_none())
+                .filter(|a| !a.manual() && *phase.get() == Phase::Playing && playing)
             {
                 dir = super::auto::steer(auto);
-            } else if *phase.get() == Phase::Playing && run.dead_t.is_none() {
+            } else if playing {
                 if keys.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
                     dir.z -= 1.0;
                 }
@@ -181,21 +329,30 @@ pub(super) fn drive_hero(
                 if keys.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
                     dir.x += 1.0;
                 }
-                // In orbit mode WASD is camera-relative; in fixed mode it stays world-relative.
-                if rig.mode == CamMode::Orbit {
-                    let (sy, cy) = rig.yaw.sin_cos();
-                    dir = Vec3::new(dir.x * cy + dir.z * sy, 0.0, dir.z * cy - dir.x * sy);
+                if rig.left && rig.right {
+                    dir.z = -1.;
+                }
+                if orbit {
+                    let yaw = if !rig.right && (rig.left || rig.recenter) {
+                        yaw_toward(held_heading)
+                    } else {
+                        rig.yaw
+                    };
+                    dir = Quat::from_rotation_y(yaw) * dir;
                 }
             }
-            if *phase.get() != Phase::Playing
+            let autopilot = auto.as_deref().is_some_and(|a| !a.manual());
+            if !playing
+                || rig.right
+                || rig.left
                 || !prefs.click_to_move
                 || dir != Vec3::ZERO
-                || auto.is_some()
+                || autopilot
                 || run.dead_t.is_some()
             {
                 *destination = None;
             } else {
-                if mouse.just_pressed(MouseButton::Left) {
+                if rig.click {
                     *destination = aim.0;
                 }
                 if let Some(target) = *destination {
@@ -208,19 +365,27 @@ pub(super) fn drive_hero(
                 }
             }
             let mut pos = tf.translation;
-            // Locked, the hero faces the cursor and WASD moves him under it, so he backpedals and
-            // strafes as a player does; unlocked (or driven), he faces where he runs.
-            let face = (rig.mode == CamMode::Fixed
-                && auto.is_none()
-                && *phase.get() == Phase::Playing
-                && run.dead_t.is_none())
-            .then(|| aim.0.map(|a| flat(a - pos)))
-            .flatten()
-            .filter(|d| d.length() > 0.5)
-            .map(|d| d.normalize());
+            let face = if autopilot || !playing {
+                None
+            } else if rig.right {
+                Some(rig.forward())
+            } else if rig.left || (orbit && rig.recenter && destination.is_none()) {
+                Some(held_heading)
+            } else if !orbit {
+                aim.0
+                    .map(|a| flat(a - pos))
+                    .filter(|d| d.length() > 0.5)
+                    .map(|d| d.normalize())
+            } else {
+                None
+            };
             if let Some(look) = face {
                 let target = Quat::from_rotation_y(yaw_toward(look));
-                tf.rotation = tf.rotation.slerp(target, (dt * 20.0).min(1.0));
+                tf.rotation = if rig.right {
+                    target
+                } else {
+                    tf.rotation.slerp(target, (dt * 20.).min(1.))
+                };
             }
             if dir != Vec3::ZERO && dt > 0.0 {
                 let dir = dir.normalize();
@@ -251,7 +416,7 @@ pub(super) fn drive_hero(
                 pos.z = held.z;
             }
             let ground = world.terrain_height_under(pos).unwrap_or(pos.y);
-            let playing = *phase.get() == Phase::Playing && run.dead_t.is_none();
+
             // Space hops: lift off the terrain, then gravity brings the hero back down.
             if playing && keys.just_pressed(KeyCode::Space) && hm.vy == 0.0 && hm.air == 0.0 {
                 hm.vy = JUMP_SPEED;
@@ -304,64 +469,42 @@ pub(super) fn drop_stray_buttons(
     mut focus: MessageReader<bevy::window::WindowFocused>,
     mut left: MessageReader<bevy::window::CursorLeft>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
+    rig: Option<ResMut<CamRig>>,
 ) {
     let lost = focus.read().any(|f| !f.focused);
     if lost | (left.read().count() > 0) {
         mouse.release_all();
+        if let Some(mut rig) = rig {
+            rig.drag = None;
+            rig.left = false;
+            rig.right = false;
+        }
     }
 }
 
-/// A slow orbit at the menu; in play, top-down until `C` unlocks it to swing and tilt.
+/// Lift the entire sight line over intervening slopes, not just the camera's
+/// endpoint. Sampling from the pivot also works on the first streamed-in frame.
+fn lifted(look: Vec3, mut eye: Vec3, mut height: impl FnMut(Vec3) -> Option<f32>) -> Vec3 {
+    let n = (flat(eye - look).length() / 1.25).ceil().clamp(1., 80.) as usize;
+    let ray = eye - look;
+    for i in 1..=n {
+        let f = i as f32 / n as f32;
+        if let Some(h) = height(look + ray * f) {
+            eye.y = eye.y.max(look.y + (h + 0.55 - look.y) / f);
+        }
+    }
+    eye
+}
 pub(super) fn place_camera(
     time: Res<Time<Real>>,
     phase: Res<State<Phase>>,
     mut rig: ResMut<CamRig>,
-    mut prefs: ResMut<SurvivorsSettings>,
-    mut wheel: MessageReader<MouseWheel>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
-    keys: Res<ButtonInput<KeyCode>>,
     player: Res<crate::player::Player>,
     world: WorldPoint,
-    hero: Query<&Transform, (With<Hero>, Without<WorldCamera>)>,
+    hero: Query<(&Transform, &MovementState), CameraSubject>,
     mut cams: Query<&mut Transform, With<WorldCamera>>,
 ) {
-    // `C` unlocks the camera to swing and tilt; locking it again snaps back to the top-down view,
-    // so world-relative WASD lines up with the screen again.
-    let playing = *phase.get() == Phase::Playing;
-    if playing && keys.just_pressed(KeyCode::KeyC) {
-        prefs.camera_follow_mode = match prefs.camera_follow_mode {
-            CamMode::Fixed => CamMode::Orbit,
-            CamMode::Orbit => {
-                rig.yaw = 0.0;
-                rig.pitch = FIXED_PITCH;
-                CamMode::Fixed
-            }
-        };
-    }
-    if rig.mode != prefs.camera_follow_mode {
-        rig.mode = prefs.camera_follow_mode;
-        if rig.mode == CamMode::Fixed {
-            rig.yaw = 0.;
-            rig.pitch = FIXED_PITCH;
-        }
-    }
-    rig.dist = rig.dist.min(prefs.max_camera_dist);
-    // With no hero yet, the focus `drive_hero` grounded.
-    let focus = hero.single().map_or(player.pos, |t| t.translation);
-    // Multiplicative, so a notch moves as far by eye close in as far out; all the way down to an
-    // over-the-shoulder view.
-    for w in wheel.read() {
-        if !playing {
-            continue;
-        }
-        let notches = match w.unit {
-            MouseScrollUnit::Line => w.y,
-            MouseScrollUnit::Pixel => w.y * 0.02,
-        };
-        rig.dist = (rig.dist * (1.0 - 0.12 * notches).clamp(0.5, 1.5))
-            .clamp(ZOOM_MIN, prefs.max_camera_dist);
-    }
+    let focus = hero.single().map_or(player.pos, |(t, _)| t.translation);
     let (eye, look) = if *phase.get() == Phase::Menu {
         if let Some(yaw) = rig.preview_yaw {
             rig.orbit = yaw;
@@ -374,29 +517,36 @@ pub(super) fn place_camera(
             focus + Vec3::Y * 1.1,
         )
     } else {
-        // Unlocked, either mouse button drags the camera around the hero, as in WoW.
-        if playing
-            && rig.mode == CamMode::Orbit
-            && (mouse.pressed(MouseButton::Right)
-                || (!prefs.click_to_move && mouse.pressed(MouseButton::Left)))
+        if rig.recenter
+            && !rig.left
+            && !rig.right
+            && rig.mode == CamMode::Follow
+            && matches!(phase.get(), Phase::Playing | Phase::Portal)
         {
-            let rate = ORBIT_RATE * prefs.mouse_sensitivity;
-            rig.yaw -= motion.delta.x * rate;
-            rig.pitch = (rig.pitch
-                + motion.delta.y * rate * (if prefs.invert_mouse { -1. } else { 1. }))
-            .clamp(PITCH_MIN, PITCH_MAX);
+            if let Ok((h, m)) = hero.single() {
+                if m.speed > 0.1 {
+                    rig.follow(yaw_toward(h.rotation * Vec3::NEG_Z), time.delta_secs());
+                }
+            }
         }
+        let top = rig.mode == CamMode::Fixed;
         let (sy, cy) = rig.yaw.sin_cos();
-        let (sp, cp) = rig.pitch.sin_cos();
-        let look = focus + Vec3::Y * 1.4;
-        let mut eye = look + Vec3::new(cp * sy, sp, cp * cy) * rig.dist;
-        // Never under the ground: a low tilt on a slope would bury the lens.
-        if let Some(h) = world.terrain_height_under(eye) {
-            eye.y = eye.y.max(h + 0.6);
-        }
-        (eye, look)
+        let (sp, cp) = if top { (1., 0.) } else { rig.pitch.sin_cos() };
+        let shoulder = if top {
+            0.
+        } else {
+            (1. - (rig.dist - 3.) / 6.).clamp(0., 1.) * 0.48
+        };
+        let look = focus + Vec3::Y * 1.4 + Vec3::new(cy, 0., -sy) * shoulder;
+        let eye = look + Vec3::new(cp * sy, sp, cp * cy) * rig.dist;
+        (lifted(look, eye, |p| world.terrain_height_under(p)), look)
     };
-    let placed = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+    let up = if rig.mode == CamMode::Fixed && *phase.get() != Phase::Menu {
+        Vec3::NEG_Z
+    } else {
+        Vec3::Y
+    };
+    let placed = Transform::from_translation(eye).looking_at(look, up);
     for mut cam in &mut cams {
         *cam = placed;
     }
@@ -428,7 +578,7 @@ pub(super) fn hero_vitals(
     mut next: ResMut<NextState<Phase>>,
     mut hero: Query<(Entity, &Guid, &mut ObjectStore, &mut Marks), With<Hero>>,
     mut fields: MessageWriter<FieldChanged>,
-    mut fx: Fx,
+    fx: Fx,
 ) {
     let dt = time.delta_secs();
     let stats = run.stats();
@@ -499,18 +649,9 @@ pub(super) fn hero_vitals(
         units::kill_unit(&mut store);
         marks.clear();
         marks.flush(entity, guid.0, &mut store, &mut fields);
-    } else if run.elapsed >= data::VICTORY_SECS
-        && run.pending_chests == 0
-        && (run.hold_levels || run.pending_levels == 0)
-    {
-        run.won = true;
-        // A last flourish before the results.
-        fx.cast(entity, 642, &[entity], None);
-        next.set(Phase::GameOver);
     }
 }
 
-/// The ground-plane distance from the hero, the measure every range in the mode uses.
 /// The movement flags for running `dir` while facing `look`: forward, backpedal or strafe, by
 /// which quarter the run falls in, so the walk, backpedal and strafe animations play.
 fn gait(look: Vec3, dir: Vec3) -> u32 {
@@ -529,6 +670,7 @@ fn gait(look: Vec3, dir: Vec3) -> u32 {
     }
 }
 
+/// The ground-plane distance, independent of camera elevation and jumps.
 pub(super) fn reach(hero: Vec3, other: Vec3) -> f32 {
     flat(other - hero).length()
 }
@@ -538,6 +680,79 @@ mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::window::{CursorLeft, WindowFocused};
+
+    #[test]
+    fn classic_orbit_preserves_heading_until_right_drag_and_ignores_gui_drags() {
+        let prefs = SurvivorsSettings::default();
+        let mut rig = CamRig::default();
+        assert_eq!(rig.mode, CamMode::Follow);
+        assert!((rig.pitch.to_degrees() - 30.).abs() < 0.01);
+        assert_eq!(rig.dist, 18.);
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Left);
+        rig.pointer(&mouse, false, Vec2::ZERO);
+        mouse.clear();
+        let delta = Vec2::new(93., 71.);
+        rig.pointer(&mouse, false, delta);
+        rig.orbit_by(delta, &prefs);
+        assert!(rig.left && !rig.right);
+        let offset = rig.yaw.abs();
+        rig.follow(0., 1. / 60.);
+        assert!(rig.yaw.abs() > 0. && rig.yaw.abs() < offset);
+        mouse.release(MouseButton::Left);
+        rig.pointer(&mouse, false, Vec2::ZERO);
+        assert!(!rig.click);
+        mouse.clear();
+        mouse.press(MouseButton::Left);
+        rig.pointer(&mouse, true, delta);
+        assert!(!rig.left);
+        mouse.release(MouseButton::Left);
+        mouse.clear();
+        mouse.press(MouseButton::Right);
+        mouse.press(MouseButton::Left);
+        rig.pointer(&mouse, false, Vec2::ZERO);
+        assert!(rig.left && rig.right);
+        mouse.clear();
+        mouse.release(MouseButton::Left);
+        rig.pointer(&mouse, false, Vec2::ZERO);
+        assert!(!rig.click);
+        assert!((yaw_toward(rig.forward()) - rig.yaw).abs() < 0.001);
+    }
+
+    #[test]
+    fn click_to_move_requires_a_clean_tap_even_at_low_frame_rates() {
+        let mut rig = CamRig::default();
+        for (distance, ui, expect) in [(9., false, false), (0., true, false), (0., false, true)] {
+            let mut mouse = ButtonInput::default();
+            mouse.press(MouseButton::Left);
+            rig.pointer(&mouse, false, Vec2::X * distance);
+            mouse.clear();
+            mouse.release(MouseButton::Left);
+            rig.pointer(&mouse, ui, Vec2::ZERO);
+            assert_eq!(rig.click, expect);
+        }
+    }
+
+    #[test]
+    fn smooth_zoom_limits_and_an_intervening_ridge_are_respected() {
+        let mut rig = CamRig::default();
+        rig.zoom(50., 1. / 60., 50.);
+        assert_eq!(rig.target, 3.);
+        assert!(rig.dist > 3. && rig.dist < 18.);
+        rig.zoom(-80., 0.5, 50.);
+        assert_eq!(rig.target, 50.);
+        assert!(rig.dist > 49. && rig.dist <= 50.);
+        rig.zoom(0., 0., 15.);
+        assert_eq!(rig.dist, 15.);
+        let look = Vec3::new(0., 1.4, 0.);
+        let eye = Vec3::new(0., 5., 20.);
+        assert_eq!(lifted(look, eye, |_| None), eye);
+        let raised = lifted(look, eye, |p| {
+            Some(if (p.z - 10.).abs() < 0.5 { 9. } else { 0. })
+        });
+        assert!(look.lerp(raised, 0.5).y >= 9.54);
+        assert_eq!(flat(raised), flat(eye));
+    }
 
     fn held_left() -> World {
         let mut world = World::new();
@@ -583,4 +798,91 @@ mod tests {
         world.run_system_once(drop_stray_buttons).unwrap();
         assert!(!left_held(&world));
     }
+}
+
+/// Fade just the enemies between the camera and the player. Use each submesh's
+/// own blend twin, preserving the original appearance and corpse transitions.
+fn blocks_view(eye: Vec3, hero: Vec3, pos: Vec3, radius: f32, big: bool) -> bool {
+    let path = flat(eye - hero);
+    let d = path.length();
+    if d < 0.25 {
+        return false;
+    }
+    let offset = flat(pos - hero);
+    let along = offset.dot(path / d);
+    if along < 0.15 || along > d + radius {
+        return false;
+    }
+    let dx = offset - path * (along / d);
+    let y = hero.y + 1. + (eye.y - hero.y - 1.) * (along / d);
+    dx.length() < 1.4 + radius && pos.y + if big { 6.8 } else { 3.7 } > y - 0.45 && pos.y < y + 1.5
+}
+
+#[allow(clippy::type_complexity)]
+pub(super) fn clear_sight(
+    mut commands: Commands,
+    time: Res<Time>,
+    camera: Query<&Transform, With<WorldCamera>>,
+    hero: Query<&Transform, With<Hero>>,
+    mobs: Query<
+        (Entity, &Transform, &super::enemies::Enemy),
+        Without<benilla_world::model_fade::DespawnFade>,
+    >,
+    children: Query<&Children>,
+    parts: Query<
+        Option<&benilla_world::model_fade::RenderFade>,
+        (
+            With<benilla_world::model_fade::FadeMaterials>,
+            Without<benilla_world::model_fade::PendingAppearFade>,
+        ),
+    >,
+    mut previous: Local<bevy::ecs::entity::EntityHashSet>,
+) {
+    use benilla_world::model_fade::{FadeCurve, RenderFade};
+    let (Ok(camera), Ok(hero)) = (camera.single(), hero.single()) else {
+        return;
+    };
+    let now = time.elapsed_secs();
+    let mut obscured = bevy::ecs::entity::EntityHashSet::default();
+    for (who, tf, e) in &mobs {
+        let block = !e.orb()
+            && blocks_view(
+                camera.translation,
+                hero.translation,
+                tf.translation,
+                e.radius,
+                e.boss || e.def.big,
+            );
+        if block {
+            obscured.insert(who);
+        } else if !previous.contains(&who) {
+            continue;
+        }
+        let target = if !block {
+            1.
+        } else if e.boss {
+            0.29
+        } else {
+            0.075
+        };
+        for child in children.iter_descendants(who) {
+            let Ok(current) = parts.get(child) else {
+                continue;
+            };
+            if current.is_some_and(|f| f.curve == FadeCurve::Smoothstep || f.to == target) {
+                continue;
+            }
+            let alpha = current.map_or(1., |f| {
+                f.alpha_at((now - f.started) / f.duration.max(0.001))
+            });
+            commands.entity(child).try_insert(RenderFade {
+                started: now,
+                duration: 0.13,
+                from: alpha,
+                to: target,
+                curve: FadeCurve::Cubic,
+            });
+        }
+    }
+    *previous = obscured;
 }

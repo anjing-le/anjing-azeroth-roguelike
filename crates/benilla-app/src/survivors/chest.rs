@@ -124,7 +124,7 @@ pub(super) fn open_nearby(
     mut commands: Commands,
     mut run: ResMut<Run>,
     settings: Res<SurvivorsSettings>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    rig: Res<hero::CamRig>,
     aim: Res<hero::AimPoint>,
     selection: Res<Selection>,
     hero: Query<(Entity, &Transform), With<Hero>>,
@@ -140,14 +140,14 @@ pub(super) fn open_nearby(
         return;
     }
     let clicked = settings.click_to_open_chest;
-    if clicked && !mouse.just_pressed(MouseButton::Left) {
+    if clicked && !rig.click {
         return;
     }
     let mut targets: Vec<_> = chests
         .iter()
         .filter(|(_, t, _)| hero::reach(tf.translation, t.translation) <= OPEN_RANGE)
         .filter_map(|(e, t, c)| {
-            let d = if clicked && pins.get(c.pin).is_ok_and(|i| *i == Interaction::Pressed) {
+            let d = if clicked && pins.get(c.pin).is_ok_and(|i| *i != Interaction::None) {
                 -1.0
             } else if clicked {
                 hero::reach(aim.0?, t.translation)
@@ -170,7 +170,9 @@ pub(super) fn open_nearby(
             fx.number(player, gained, false, units::COLOR_HEAL);
         }
         fx.impact(player, 774);
-        run.announce(Notice::Opened, 2.0);
+        // An instant melee pickup must not leave a "come collect it" prompt.
+        run.banners.retain(|(n, _)| *n != Notice::Slain(chest.boss));
+        run.banners.push_front((Notice::Opened(chest.boss), 2.0));
         run.pending_chests += 1;
         on_boss_chest_opened(&mut opened, chest.boss, selection.map, pos);
     }
@@ -261,6 +263,7 @@ pub(super) fn rewards(run: &Run, rng: &mut Rng) -> Vec<Choice> {
     }
     let mut out = Vec::with_capacity(3);
     for pool in [&mut spells, &mut learn, &mut talents] {
+        pool.retain(|c| c.allowed(run));
         if let Some(choice) = take(pool, rng) {
             out.push(choice);
         }
@@ -427,7 +430,7 @@ mod tests {
         prefs.click_to_open_chest = true;
         app.insert_resource(prefs)
             .init_resource::<Selection>()
-            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<hero::CamRig>()
             .insert_resource(hero::AimPoint(Some(at)))
             .init_resource::<PlaySeq>()
             .add_message::<CastEvent>()
@@ -441,30 +444,27 @@ mod tests {
             .world_mut()
             .spawn((Hero { vy: 0., air: 0. }, Transform::from_xyz(-0.1, 0., 0.)))
             .id();
+        run.announce(Notice::Slain("test"), 2.5);
         spawn(&mut app.world_mut().commands(), &mut run, at, "test");
         app.insert_resource(run);
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        app.world_mut().resource_mut::<hero::CamRig>().click = true;
         app.update();
         assert_eq!(app.world().resource::<Run>().pending_chests, 0);
         app.world_mut()
             .get_mut::<Transform>(player)
             .unwrap()
             .translation = Vec3::ZERO;
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .reset_all();
+        app.world_mut().resource_mut::<hero::CamRig>().click = false;
         app.update();
         assert_eq!(app.world().resource::<Run>().pending_chests, 0);
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        app.world_mut().resource_mut::<hero::CamRig>().click = true;
         app.update();
         assert_eq!(app.world().resource::<Messages<BossChestOpened>>().len(), 1);
         app.update();
         let r = app.world().resource::<Run>();
         assert_eq!((r.pending_chests, r.hp), (1, 20. + max * 0.5));
+        assert_eq!(r.banners.len(), 1);
+        assert_eq!(r.banners[0].0, Notice::Opened("test"));
         assert_eq!(
             app.world_mut()
                 .query::<&RunEntity>()

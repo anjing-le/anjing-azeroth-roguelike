@@ -87,6 +87,12 @@ fn art_matches_every_wearable_slot_for_both_sexes_and_all_eight_races() {
         }
     }
     assert_eq!(keys.len(), 630);
+    for look in &crate::survivors::perks::LOOKS {
+        let row = items.get(look.display).unwrap();
+        assert!(paths(row, look.slot, &mut c), "{}", look.key);
+        c.read(&format!("{}.blp", row.icon.as_ref().unwrap()))
+            .unwrap();
+    }
     for i in 0..codex::TOTAL {
         let r = Relic(i);
         let path = if let Some(d) = r.skill() {
@@ -240,6 +246,7 @@ fn dummy() -> Enemy {
         weaken_t: 0.,
         dots: vec![],
         exposed_until: 0.,
+        bolstered: 0,
         dead: false,
     }
 }

@@ -76,6 +76,7 @@ fn rewards(
         let before = a.gold;
         loot_table::open(&mut run, &mut a, &mut rng, event, &mut receipt.items);
         receipt.gold = a.gold.saturating_sub(before);
+        run.journey.gold = run.journey.gold.saturating_add(receipt.gold);
         for necklace in [true, false] {
             if let Some(relic) = draw(&mut run, &mut a, &mut rng, necklace) {
                 receipt.relics.push(relic);
