@@ -55,7 +55,7 @@ pub(crate) enum Kind {
     Totem,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Effect {
     None,
     /// Speed multiplier for seconds.

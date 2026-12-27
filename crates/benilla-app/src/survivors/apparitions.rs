@@ -46,7 +46,9 @@ pub(super) fn travel(
     mut flights: Query<(Entity, &mut Flight, &mut Transform)>,
     mut fx: Fx,
 ) {
-    if run.dead_t.is_some() || (run.projections.is_empty() && flights.is_empty()) {
+    if run.dead_t.is_some()
+        || (run.projections.is_empty() && run.returning.is_empty() && flights.is_empty())
+    {
         return;
     }
     let Ok((origin, store, appearance)) = player.single() else {
@@ -54,7 +56,10 @@ pub(super) fn travel(
     };
     let now = run.elapsed;
     let secs = time.elapsed_secs();
-    for (target, power) in std::mem::take(&mut run.projections) {
+    let new = std::mem::take(&mut run.projections)
+        .into_iter()
+        .map(|(e, p)| (e, p, origin.translation, now + 1.5));
+    for (target, power, pos, expires) in new.chain(std::mem::take(&mut run.returning)) {
         let serial = run.guid();
         let mut clone = store.clone();
         // Preserve the player's equipment and appearance, never their mount or buffs.
@@ -67,7 +72,6 @@ pub(super) fn travel(
         ];
         pairs.extend((48..55).map(|slot| (slot, 0)));
         clone.0.merge(ObjectFields::from_pairs(&pairs));
-        let pos = origin.translation;
         let facing = enemies.get(target).map_or(origin.rotation, |(_, tf, _)| {
             Quat::from_rotation_y(units::yaw_toward(tf.translation - pos))
         });
@@ -88,7 +92,7 @@ pub(super) fn travel(
             Flight {
                 target,
                 power,
-                expires: now + 1.5,
+                expires,
             },
         ));
         if let (Some(sp), Some(v)) = (&spells, &visuals) {

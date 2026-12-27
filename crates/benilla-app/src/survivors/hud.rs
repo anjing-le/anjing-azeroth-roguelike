@@ -168,6 +168,7 @@ pub(super) struct TipBody;
 #[derive(Component, Clone, Copy, PartialEq)]
 pub(super) enum UiAction {
     Resume,
+    Suspend,
     Language,
     MainMenu,
     Quit,
@@ -187,7 +188,7 @@ pub(super) enum Choice {
     Heal,
 }
 
-#[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
+#[derive(PartialEq, Eq, Hash, Clone, Copy, Debug, serde::Serialize)]
 pub(super) enum Power {
     Ability(&'static str),
     Passive(&'static str),
@@ -799,8 +800,17 @@ pub(super) fn setup_hud(
         ))
         .with_children(|root| {
             root.spawn((Words("Paused", "游戏暂停"), centered(f, "", 46.0, GOLD)));
+            root.spawn((
+                super::resume::ErrorLabel,
+                centered(f, "", 15., Color::srgb(1., 0.39, 0.18)),
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+            ));
             for (label, zh, action) in [
                 ("Resume", "继续游戏", UiAction::Resume),
+                ("Save and leave", "保存进度并暂离", UiAction::Suspend),
                 ("Language: English", "语言：中文", UiAction::Language),
                 ("Abandon run", "放弃本局", UiAction::MainMenu),
                 ("Quit game", "退出游戏", UiAction::Quit),
@@ -952,7 +962,7 @@ pub(super) fn menu_preview(
     {
         return;
     }
-    let (Some(catalog), Some(displays), Some(class), Some(&(display, race, sex))) = (
+    let (Some(catalog), Some(displays), Some(class), Some(&(_, race, sex))) = (
         catalog,
         displays,
         selection.class,
@@ -963,8 +973,10 @@ pub(super) fn menu_preview(
     let mut profile = account.heroes[class].clone();
     profile.race = race;
     profile.sex = sex;
+    if let Some(saved) = &run.avatar {
+        profile = saved.profile.clone();
+    }
     profile.clamp_appearance(&catalog.0);
-    let key = Some((class, display, profile.appearance, selection.stage));
     let Some(mut set) = super::units::GearDisplays::resolve(
         &profile,
         class,
@@ -975,7 +987,11 @@ pub(super) fn menu_preview(
     ) else {
         return;
     };
-    set.enchant = super::gear::enchants(&account);
+    let key = Some((class, set.body, profile.appearance, selection.stage));
+    set.enchant = run
+        .avatar
+        .as_ref()
+        .map_or_else(|| super::gear::enchants(&account), |a| a.enchant);
     if *phase.get() != Phase::Menu || key == *shown {
         if let Ok((_, mut worn, mut store)) = heroes.single_mut() {
             if *worn != set {
@@ -1240,7 +1256,7 @@ pub(super) fn pick(
     };
     let bonus = choice.quality_gain(run, offer.grade(i).factor());
     if let Some(Power::Ability(key) | Power::Passive(key)) = choice.power(run) {
-        *run.bonuses.enhancements.entry(key).or_default() += bonus;
+        *run.bonuses.enhancements.entry(key.to_owned()).or_default() += bonus;
     }
     match choice {
         Choice::NewAbility(def) => run.abilities.push(Owned {
@@ -1351,13 +1367,15 @@ pub(super) fn keys(
             }
         }
         Phase::Playing => {
-            if keys.just_pressed(KeyCode::Escape) && run.journey.floor == 0 && run.dead_t.is_none()
+            if (keys.just_pressed(KeyCode::KeyP)
+                || (keys.just_pressed(KeyCode::Escape) && run.journey.floor == 0))
+                && run.dead_t.is_none()
             {
                 next.set(Phase::Paused);
             }
         }
         Phase::Paused => {
-            if keys.just_pressed(KeyCode::Escape) {
+            if keys.any_just_pressed([KeyCode::Escape, KeyCode::KeyP]) {
                 next.set(Phase::Playing);
             }
         }

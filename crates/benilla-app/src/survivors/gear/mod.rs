@@ -40,14 +40,14 @@ fn text(lang: Locale, s: Name) -> &'static str {
     lang.text(s.0, s.1)
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Loadout {
     mutations: HashMap<u32, Mutation>,
     relics: HashSet<Relic>,
     receipts: std::collections::VecDeque<Receipt>,
 }
 
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Receipt {
     items: Vec<Piece>,
     relics: Vec<Relic>,
@@ -98,6 +98,16 @@ fn rewards(
 }
 
 impl Loadout {
+    pub(super) fn valid(&self) -> bool {
+        self.relics.iter().all(|r| r.0 < codex::TOTAL)
+            && self.receipts.iter().all(|receipt| {
+                receipt.relics.iter().all(|r| r.0 < codex::TOTAL)
+                    && receipt.items.iter().all(|p| {
+                        p.class < super::data::CLASSES.len()
+                            && Piece::decode(p.class, &p.key()) == Some(*p)
+                    })
+            })
+    }
     pub(super) fn claim(&mut self) {
         self.receipts.pop_front();
     }

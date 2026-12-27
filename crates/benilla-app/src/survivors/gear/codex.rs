@@ -21,7 +21,7 @@ enum Boon {
 }
 use Mutation::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Mutation {
     Fork,
     Echo,
@@ -191,7 +191,7 @@ static CHARMS:[Charm;39]=[
     Charm(34868, ("Dragon's Scale", "龙鳞"), (Armor, 3), (Area, 18)),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Relic(pub(super) usize);
 
 pub(super) const TOTAL: usize = SIGILS.len() + CHARMS.len();

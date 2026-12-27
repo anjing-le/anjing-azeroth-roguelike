@@ -48,7 +48,7 @@ impl Skill {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::survivors) struct Boss {
     pub lord: bool,
     pub frenzy: bool,
@@ -83,11 +83,15 @@ impl Boss {
 #[derive(Component)]
 pub(in crate::survivors) struct Explosive(pub f32);
 
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::survivors) struct Warning {
-    owner: Entity,
+    #[serde(with = "crate::survivors::resume::id")]
+    pub(in crate::survivors) owner: Entity,
+    #[serde(with = "crate::survivors::resume::point")]
     at: Vec3,
+    #[serde(skip)]
     pub(super) boundary: Vec<Vec3>,
+    #[serde(skip)]
     pub(super) tint: Color,
     kind: Skill,
     radius: f32,
@@ -99,9 +103,11 @@ pub(in crate::survivors) struct Warning {
 pub(in crate::survivors) struct Lingering(f32);
 
 /// A dash checks the swept segment at any frame rate and hits the hero at most once.
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::survivors) struct Dash {
+    #[serde(with = "crate::survivors::resume::point")]
     from: Vec3,
+    #[serde(with = "crate::survivors::resume::point")]
     to: Vec3,
     start: f32,
     hit: bool,
@@ -132,6 +138,26 @@ fn outline(world: &Ground, from: Vec3, at: Vec3, kind: Skill, radius: f32) -> Ve
     points
 }
 
+impl Warning {
+    pub(in crate::survivors) fn place(
+        mut self,
+        cmd: &mut Commands,
+        r: &mut Run,
+        world: &Ground,
+        from: Vec3,
+    ) {
+        self.boundary = outline(world, from, self.at, self.kind, self.radius);
+        self.tint = if self.kind == Skill::Guard {
+            Color::srgb(1., 0.71, 0.11)
+        } else if self.wave == 0 {
+            Color::srgb(1., 0.11, 0.06)
+        } else {
+            Color::srgb(1., 0.43, 0.10)
+        };
+        let stamp = ring(cmd, r, self.at, self.radius, self.kind == Skill::Rift);
+        cmd.entity(stamp).insert(self);
+    }
+}
 fn ring(commands: &mut Commands, r: &mut Run, p: Vec3, radius: f32, shadow: bool) -> Entity {
     // The FlameCircle disk lives 0.378 yards below its pivot at scale 1.
     let (display, scale, y) = if shadow {
@@ -218,23 +244,17 @@ pub(in crate::survivors) fn wind_up(
                 _ => Vec3::ZERO,
             };
             let p = enemies::ground(&world, inside(center + off), center.y);
-            let stamp = ring(&mut commands, &mut r, p, radius, kind == Skill::Rift);
-            commands.entity(stamp).insert(Warning {
+            Warning {
                 owner: id,
                 at: p,
-                boundary: outline(&world, from, p, kind, radius),
-                tint: if kind == Skill::Guard {
-                    Color::srgb(1., 0.71, 0.11)
-                } else if wave == 0 {
-                    Color::srgb(1., 0.11, 0.06)
-                } else {
-                    Color::srgb(1., 0.43, 0.10)
-                },
+                boundary: default(),
+                tint: default(),
                 kind,
                 radius,
                 fire_at: fire_at + wave as f32 * 0.38,
                 wave,
-            });
+            }
+            .place(&mut commands, &mut r, &world, from);
         }
         if kind == Skill::Charge {
             let count = (hero::reach(from, center) / (radius * 1.35))
@@ -462,12 +482,19 @@ pub(in crate::survivors) fn explosive(
         h.translation,
         Rank::Orb,
     );
-    commands.entity(e).insert(Explosive(now + 5.));
-    let glow = units::spawn_object(&mut commands, r.guid(), RED, 0.75, at);
-    commands
-        .entity(glow)
-        .insert((Lingering(now + 5.), OrbGlow(e)));
+    arm_orb(&mut commands, &mut r, e, at, now + 5.);
     r.banners.push_front((Notice::Explosive, 1.6));
+}
+pub(in crate::survivors) fn arm_orb(
+    commands: &mut Commands,
+    r: &mut Run,
+    e: Entity,
+    at: Vec3,
+    fuse: f32,
+) {
+    commands.entity(e).insert(Explosive(fuse));
+    let glow = units::spawn_object(commands, r.guid(), RED, 0.75, at);
+    commands.entity(glow).insert((Lingering(fuse), OrbGlow(e)));
 }
 #[derive(Component)]
 pub(in crate::survivors) struct OrbGlow(Entity);

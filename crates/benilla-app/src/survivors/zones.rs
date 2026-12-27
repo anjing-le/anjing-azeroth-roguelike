@@ -13,7 +13,7 @@ use super::{
 };
 use bevy::prelude::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Skill {
     Rain,
     Rift,

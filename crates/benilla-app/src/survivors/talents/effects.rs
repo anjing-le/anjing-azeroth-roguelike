@@ -18,7 +18,7 @@ use crate::survivors::{
     Rng, Stats,
 };
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::survivors) struct Build {
     pub(in crate::survivors) points: [u8; 27],
     pub(super) lead: u8,
@@ -422,6 +422,60 @@ pub(in crate::survivors) struct Ally {
     landing: Option<f32>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(in crate::survivors) struct SavedAlly {
+    slot: usize,
+    next: f32,
+    landing: Option<f32>,
+    at: [f32; 3],
+}
+impl Ally {
+    pub(in crate::survivors) fn saved(&self, p: Vec3) -> SavedAlly {
+        SavedAlly {
+            slot: self.slot,
+            next: self.next,
+            landing: self.landing,
+            at: p.to_array(),
+        }
+    }
+}
+impl SavedAlly {
+    pub(in crate::survivors) fn spawn(self, cmd: &mut Commands, r: &mut Run) {
+        let Some((spec, display, spell, damage, delay)) =
+            allies(&r.bonuses.talents).get(self.slot).copied()
+        else {
+            return;
+        };
+        let who = units::spawn_unit(
+            cmd,
+            &UnitSpec {
+                serial: r.guid(),
+                display,
+                scale: if matches!(display, 68 | 169) {
+                    1.15
+                } else {
+                    0.75
+                },
+                level: 60,
+                faction: units::FACTION_FRIENDLY,
+                bytes0: 0,
+                weapons: &[],
+                sheath: 0,
+            },
+            self.at.into(),
+            0.,
+        );
+        cmd.entity(who).insert(Ally {
+            spec,
+            slot: self.slot,
+            spell,
+            next: self.next,
+            damage,
+            delay,
+            landing: self.landing,
+        });
+    }
+}
 /// Follower models are real local CreatureDisplayInfo records. Use the scripted unit path,
 /// keeping their attacks separate from the cosmetic pickup pets.
 pub(super) fn allies(t: &Build) -> Vec<(Spec, u32, u32, f32, f32)> {

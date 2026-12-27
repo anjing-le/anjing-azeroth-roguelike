@@ -465,6 +465,7 @@ fn handle(
     mut selection: ResMut<Selection>,
     catalog: Option<Res<crate::entities::CharCreate>>,
     mut next: ResMut<NextState<Phase>>,
+    saves: Option<ResMut<super::super::resume::Store>>,
     zones: Res<LobbyCatalog>,
 ) {
     if !matches!(phase.get(), Phase::Menu | Phase::Paused) {
@@ -557,6 +558,9 @@ fn handle(
             state.reset();
             match load_account(src, &cat, &zones) {
                 Ok((restored, page)) => {
+                    if let Some(mut saves) = saves {
+                        saves.clear();
+                    }
                     *account = restored;
                     selection.restore(&account, &cat);
                     lobby.page = page;

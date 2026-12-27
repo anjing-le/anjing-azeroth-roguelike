@@ -112,7 +112,7 @@ pub(super) fn key(c: char) -> KeyCode {
 }
 
 pub(super) fn bindable(c: char) -> bool {
-    c.is_ascii_uppercase() && !"WASDCGM".contains(c)
+    c.is_ascii_uppercase() && !"WASDCGMP".contains(c)
 }
 
 impl SurvivorsSettings {

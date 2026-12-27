@@ -150,7 +150,7 @@ pub(super) fn horde(race: u8) -> bool {
     matches!(race, 2 | 5 | 6 | 8)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Piece {
     pub class: usize,
     pub tier: usize,

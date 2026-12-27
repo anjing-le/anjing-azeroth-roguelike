@@ -11,11 +11,12 @@ use super::{Rng, Run, RunEntity};
 use crate::net::{FieldChanged, Guid, ObjectStore};
 
 /// One blow landing on one enemy.
-#[derive(Message, Clone)]
+#[derive(Message, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Hit {
     /// Echoes deal real damage without triggering the next generation of echoes.
     pub secondary: bool,
     pub spell: u32,
+    #[serde(with = "super::resume::id")]
     pub target: Entity,
     pub damage: f32,
     pub dot: f32,
@@ -77,7 +78,7 @@ fn poison_pool(cmd: &mut Commands, r: &mut Run, fx: &Fx, pos: Vec3, power: f32) 
 }
 
 /// A ground spell's area, ticking on whatever stands in it.
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct GroundArea {
     spell: u32,
     damage: f32,
@@ -129,7 +130,7 @@ pub(super) fn trigger_area(
     });
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Totem {
     spell: u32,
     cast: u32,
@@ -139,6 +140,43 @@ pub(super) struct Totem {
     left: f32,
     tick: f32,
     pulse: bool,
+}
+
+impl GroundArea {
+    pub(super) fn restore(self, cmd: &mut Commands, run: &mut Run, at: Vec3, show: bool) {
+        let e = if self.impact != 0 || !show {
+            cmd.spawn((RunEntity, Transform::from_translation(at))).id()
+        } else {
+            units::spawn_area_object(cmd, run.guid(), self.spell, self.radius, at)
+        };
+        cmd.entity(e).insert(self);
+    }
+}
+impl Totem {
+    pub(super) fn restore(self, cmd: &mut Commands, run: &mut Run, at: Vec3) {
+        let Some(def) = data::ABILITIES
+            .iter()
+            .find(|d| d.spell == self.spell && d.kind == Kind::Totem)
+        else {
+            return;
+        };
+        let e = units::spawn_unit(
+            cmd,
+            &UnitSpec {
+                serial: run.guid(),
+                display: def.totem.0,
+                scale: 1.,
+                level: 60,
+                faction: units::FACTION_FRIENDLY,
+                bytes0: 0,
+                weapons: &[],
+                sheath: 0,
+            },
+            at,
+            0.,
+        );
+        cmd.entity(e).insert(self);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -472,7 +510,7 @@ pub(super) fn cast_abilities(
                             dot_dur: if burst { 5.0 } else { 0.0 },
                             radius: p.radius,
                             left: if burst { 1.5 } else { p.duration },
-                            every: if burst { f32::INFINITY } else { 1.0 },
+                            every: if burst { 0. } else { 1.0 },
                             next_tick: if burst { 0.0 } else { 0.4 },
                             effect: def.effect,
                             mark: def.mark,
@@ -741,7 +779,12 @@ pub(super) fn tick_areas(
         area.left -= dt;
         area.next_tick -= dt;
         if area.next_tick <= 0.0 {
-            area.next_tick += area.every * stats.combat.period();
+            // Zero is a single burst. Keep the timer finite for suspended runs.
+            if area.every == 0. {
+                area.next_tick = area.left + 1.;
+            } else {
+                area.next_tick += area.every * stats.combat.period();
+            }
             for (i, f) in around(&live, tf.translation, area.radius)
                 .into_iter()
                 .enumerate()
@@ -749,7 +792,7 @@ pub(super) fn tick_areas(
                 if area.impact != 0 && i < 4 {
                     fx.impact(f.e, area.impact);
                 }
-                let (dmg, crit) = if area.every.is_infinite() {
+                let (dmg, crit) = if area.every == 0. {
                     roll(&mut rng, &stats, area.damage)
                 } else {
                     periodic(&mut rng, &stats, area.spell, area.damage)

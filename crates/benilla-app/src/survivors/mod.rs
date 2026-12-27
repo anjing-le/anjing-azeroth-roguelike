@@ -29,6 +29,7 @@ mod mobility;
 mod panel;
 mod perks;
 mod profile;
+mod resume;
 mod settings;
 mod styles;
 mod talents;
@@ -69,6 +70,7 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(perks::plugin)
             .add_plugins(endgame::plugin)
             .add_plugins(training::plugin)
+            .add_plugins(resume::plugin)
             .add_systems(
                 Update,
                 events::buffs
@@ -306,7 +308,9 @@ impl Selection {
 }
 
 /// An ability the hero has, with its own cooldown.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Owned {
+    #[serde(with = "resume::ability")]
     pub def: &'static AbilityDef,
     pub level: u8,
     pub cd: f32,
@@ -374,7 +378,7 @@ pub(super) enum Notice {
 
 /// Persistent systems contribute to this once per new run in RunSetup, **not** on each resume.
 /// Percent bonuses are fractions (0.1 = 10%). Regeneration and armor are flat.
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct RunBonuses {
     combat: math::Combat,
     talents: talents::Build,
@@ -390,7 +394,7 @@ pub(super) struct RunBonuses {
     pub growth: f32,
     pub armor: f32,
     pub crit: f32,
-    enhancements: std::collections::HashMap<&'static str, f32>,
+    enhancements: std::collections::HashMap<String, f32>,
     echoes: std::collections::HashMap<u32, f32>,
     dry_cards: u8,
     paid_rolls: u8,
@@ -445,7 +449,7 @@ fn finish_setup(mut run: ResMut<Run>) {
 }
 
 /// Effective damage against live enemies. Overkill, blocked hits and dead targets are excluded.
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct DamageStat {
     pub total: f64,
     pub crits: u32,
@@ -453,10 +457,11 @@ pub(super) struct DamageStat {
 }
 
 /// One run's state.
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Run {
     journey: endgame::Journey,
     difficulty: difficulty::Difficulty,
+    #[serde(with = "resume::class")]
     pub class: &'static ClassDef,
     pub race: u8,
     pub elapsed: f32,
@@ -465,9 +470,11 @@ pub(super) struct Run {
     pub xp: f32,
     pub hp: f32,
     pub abilities: Vec<Owned>,
+    #[serde(with = "resume::passives")]
     pub passives: Vec<(&'static PassiveDef, u8)>,
     // Excess mitigation retaliates immediately and empowers subsequent casts for four seconds.
     counter: (f32, f32),
+    #[serde(skip)]
     retaliations: Vec<(Entity, f32)>,
     pub shield: f32,
     pub shield_t: f32,
@@ -492,22 +499,32 @@ pub(super) struct Run {
     pub won: bool,
     /// Seconds since the hero fell, while the death plays out.
     pub dead_t: Option<f32>,
+    #[serde(skip)]
     pub next_guid: u64,
     shadow: styles::Shadow,
+    #[serde(skip)]
     projections: Vec<(Entity, f32)>,
+    #[serde(skip)]
+    returning: Vec<(Entity, f32, Vec3, f32)>,
     events: events::State,
+    #[serde(skip)]
     pub training: bool,
+    avatar: Option<Box<resume::Avatar>>,
+    #[serde(skip)]
     pub training_panel: bool,
+    #[serde(skip)]
     training_quality: draft::Rarity,
     pub meter_began: f32,
     pub damage_done: f64,
     pub by_spell: std::collections::HashMap<u32, DamageStat>,
     pub bonuses: RunBonuses,
+    #[serde(skip)]
     fresh: bool,
     starting_health: f32,
     pub picks: u32,
     /// Bumped whenever abilities or passives change, so the HUD rebuilds the icon rows once.
     pub version: u32,
+    #[serde(skip)]
     pub banners: std::collections::VecDeque<(Notice, f32)>,
 }
 
@@ -550,8 +567,10 @@ impl Default for Run {
             next_guid: 1,
             shadow: default(),
             projections: default(),
+            returning: default(),
             events: default(),
             training: false,
+            avatar: None,
             training_panel: false,
             training_quality: default(),
             meter_began: 0.,

@@ -727,6 +727,12 @@ pub(super) fn hero_panel(
             22.,
         );
     }
+    if !dressing {
+        ui.spawn((
+            super::super::resume::Slot,
+            rect(cx - 121., y - 65., 242., 60.),
+        ));
+    }
     name_box(ui, t, cx, y);
     if dressing {
         super::super::gear::active_sets(ui, theme, account, cx, 381.);

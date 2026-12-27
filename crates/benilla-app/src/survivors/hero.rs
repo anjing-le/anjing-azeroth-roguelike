@@ -40,18 +40,25 @@ const DRAG_SLOP: f32 = 4.;
 
 use super::settings::{CameraMode as CamMode, SurvivorsSettings};
 
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct CamRig {
     pub dist: f32,
     target: f32,
     last_free: CamMode,
+    #[serde(skip)]
     recenter: bool,
+    #[serde(skip)]
     drag: Option<f32>,
+    #[serde(skip)]
     pub click: bool,
+    #[serde(skip)]
     ui_drag: bool,
+    #[serde(skip)]
     left: bool,
+    #[serde(skip)]
     right: bool,
     pub orbit: f32,
+    #[serde(skip)]
     pub preview_yaw: Option<f32>,
     /// Orbit azimuth (radians) around the hero; right-drag swings it during play.
     pub yaw: f32,

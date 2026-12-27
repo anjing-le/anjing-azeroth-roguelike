@@ -2,7 +2,7 @@
 pub(super) const MIN_INTERVAL: f32 = 0.2;
 pub(super) const REDUCTION_LIMIT: f32 = 0.80;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Combat {
     pub flat: f32,
     pub crit_bonus: f32,
@@ -75,7 +75,7 @@ pub(super) fn cadence(base: f32, haste: f32) -> (f32, f32) {
     (raw.max(MIN_INTERVAL), (MIN_INTERVAL / raw).max(1.))
 }
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct Vulnerability {
     pub stacks: u8,
     pub next: f32,

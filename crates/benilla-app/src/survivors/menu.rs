@@ -152,6 +152,7 @@ pub(super) enum MenuAction {
     Randomize,
     Enter,
     Train,
+    Continue,
     Home,
     Tab(ArmoryTab),
     Page(bool),
@@ -275,7 +276,11 @@ fn menu_clicks(
     mut lobby: ResMut<Lobby>,
     zones: Res<LobbyCatalog>,
     mut difficulty: ResMut<DifficultyPick>,
-    (mut room, mut options): (ResMut<armory_ui::Room>, ResMut<options_ui::Options>),
+    (mut room, mut options, mut saves): (
+        ResMut<armory_ui::Room>,
+        ResMut<options_ui::Options>,
+        ResMut<super::resume::Store>,
+    ),
 ) {
     if *phase.get() != Phase::Menu || focus.modal {
         return;
@@ -315,6 +320,18 @@ fn menu_clicks(
                 account.active_map = i;
                 selection.map = i;
                 selection.version += 1;
+            }
+        }
+        MenuAction::Continue => {
+            if saves.request(
+                &catalog,
+                &mut account,
+                &mut selection,
+                &mut difficulty,
+                &mut run,
+            ) {
+                run.fresh = false;
+                next.set(Phase::Playing);
             }
         }
         MenuAction::Train => {

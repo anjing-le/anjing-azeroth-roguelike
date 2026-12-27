@@ -9,7 +9,7 @@ use super::{
 };
 use bevy::prelude::*;
 
-#[derive(Default, Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Difficulty(u8);
 const KEYS: [&str; 7] = [
     "normal", "heroic_1", "heroic_2", "heroic_3", "heroic_4", "heroic_5", "turbo",
@@ -170,6 +170,7 @@ pub(super) fn setup(
     sel: Res<Selection>,
     mut time: ResMut<Time<Virtual>>,
 ) {
+    r.avatar = Some(Box::new(super::resume::Avatar::new(&a)));
     if r.training {
         r.difficulty = Difficulty::default();
         time.set_relative_speed(1.);

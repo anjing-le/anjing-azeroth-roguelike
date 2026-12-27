@@ -18,7 +18,8 @@ pub(super) use trees::Spec;
 use trees::{Branch, TREES};
 
 pub(super) use effects::{
-    after_cast, impact, modify_cast, modify_damage_taken, on_wound, pulse, summon_tick, Ally, Build,
+    after_cast, impact, modify_cast, modify_damage_taken, on_wound, pulse, summon_tick, Ally,
+    Build, SavedAlly,
 };
 const LIMIT: u32 = 51;
 const COST: u32 = 100;

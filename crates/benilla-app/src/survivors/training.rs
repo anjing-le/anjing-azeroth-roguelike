@@ -181,7 +181,7 @@ fn configure(r: &mut Run, d: &mut Session) -> bool {
         };
         r.bonuses
             .enhancements
-            .insert(key, o.damage_mult() * (d.quality.factor() - 1.));
+            .insert(key.to_owned(), o.damage_mult() * (d.quality.factor() - 1.));
         r.abilities.push(o);
     }
     d.items

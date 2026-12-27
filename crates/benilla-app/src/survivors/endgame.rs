@@ -25,7 +25,7 @@ use bevy::prelude::*;
 pub(super) const PORTAL: u32 = 4713;
 pub(super) const FLOOR_SECONDS: f32 = 90.;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Journey {
     pub zone: usize,
     pub hall: Option<usize>,

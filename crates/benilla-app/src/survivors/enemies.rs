@@ -15,8 +15,9 @@ use super::{chest, Notice, Rng, Run, Selection};
 use crate::creature_anim::{move_flags, MovementState};
 use crate::net::{FieldChanged, Guid, ObjectStore};
 
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Enemy {
+    #[serde(with = "super::resume::enemy")]
     pub def: &'static EnemyDef,
     pub hp: f32,
     pub max_hp: f32,
@@ -41,6 +42,7 @@ pub(super) struct Enemy {
     pub dead: bool,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Dot {
     pub spell: u32,
     pub dps: f32,
@@ -52,7 +54,7 @@ pub(super) struct Dot {
 #[derive(Component)]
 pub(super) struct Dying(f32);
 
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Spawner {
     timer: f32,
     elites: f32,
@@ -78,7 +80,7 @@ pub(super) struct Loot {
     pub name: &'static str,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) enum GemKind {
     Xp(u32),
     Heal(f32),
@@ -86,7 +88,7 @@ pub(super) enum GemKind {
     Gold(u32),
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Gem {
     pub kind: GemKind,
     pub pulled: bool,
@@ -769,24 +771,26 @@ pub(super) fn drop_loot(
 }
 
 fn spawn_gem(commands: &mut Commands, serial: u64, pos: Vec3, kind: GemKind) {
-    let (display, scale) = look_for(kind);
-    let e = units::spawn_object(
+    spawn_pickup(
         commands,
         serial,
-        display,
-        scale,
         pos + Vec3::Y
             * if matches!(kind, GemKind::Gold(_)) {
                 0.08
             } else {
                 0.5
             },
+        Gem {
+            kind,
+            pulled: false,
+            speed: 6.,
+        },
     );
-    commands.entity(e).insert(Gem {
-        kind,
-        pulled: false,
-        speed: 6.0,
-    });
+}
+pub(super) fn spawn_pickup(commands: &mut Commands, serial: u64, pos: Vec3, gem: Gem) {
+    let (display, scale) = look_for(gem.kind);
+    let e = units::spawn_object(commands, serial, display, scale, pos);
+    commands.entity(e).insert(gem);
 }
 
 /// Gems in the magnet's reach fly to the hero; levels bank as they land.

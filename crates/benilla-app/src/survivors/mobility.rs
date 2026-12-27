@@ -138,7 +138,7 @@ static MOBILITY: &[(u8, Mobility)] = &[
 ];
 
 /// The mobility's run state, on [`Run`]: cooldown left, and the haste or vanish still running.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct MobilityState {
     pub cd: f32,
     pub haste: f32,

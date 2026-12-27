@@ -40,7 +40,7 @@ pub(super) const OPTIONS:[[OptionDef;2];5]=[
     ],
 ];
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(in crate::survivors) struct Defense {
     pub dodge: f32,
     ward: bool,

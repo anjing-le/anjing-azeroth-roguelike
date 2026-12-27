@@ -51,7 +51,7 @@ pub(super) const IGNITE: u32 = 12654;
 
 /// Pain releases stored shadow damage only on a crit. Only original effective hits
 /// feed it, so secondary impacts can never amplify their own next generation.
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct Shadow {
     pub stored: f32,
 }
