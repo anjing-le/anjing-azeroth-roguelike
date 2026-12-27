@@ -83,7 +83,7 @@ fn power(def: &data::AbilityDef) -> Option<f32> {
 
 /// Where a new spell stands among its class's: the strongest third Epic, the weakest third
 /// Uncommon, the rest (and the defensive spells) Rare.
-fn spell_tier(def: &data::AbilityDef, run: &Run) -> Rarity {
+pub(super) fn spell_tier(def: &data::AbilityDef, run: &Run) -> Rarity {
     let Some(mine) = power(def) else {
         return Rarity::Rare;
     };
@@ -109,9 +109,8 @@ fn spell_tier(def: &data::AbilityDef, run: &Run) -> Rarity {
 pub(super) fn rarity(choice: Choice, run: &Run) -> Rarity {
     match choice {
         Choice::NewAbility(def) => spell_tier(def, run),
-        Choice::Upgrade(k) => {
+        Choice::Upgrade(k, next) => {
             let o = &run.abilities[k];
-            let next = o.level + 1;
             let targets = [3, 5, 7].contains(&next)
                 && matches!(
                     o.def.kind,
@@ -126,13 +125,14 @@ pub(super) fn rarity(choice: Choice, run: &Run) -> Rarity {
             }
         }
         Choice::NewPassive(_) => Rarity::Uncommon,
-        Choice::UpPassive(k) => match run.passives[k].1 + 1 {
+        Choice::UpPassive(_, next) => match next {
             n if n == data::MAX_PASSIVE_LEVEL => Rarity::Epic,
             n if n + 1 == data::MAX_PASSIVE_LEVEL => Rarity::Rare,
             2 => Rarity::Common,
             _ => Rarity::Uncommon,
         },
         Choice::Heal => Rarity::Common,
+        Choice::Blessing(_) => Rarity::Legendary,
     }
 }
 
@@ -181,7 +181,11 @@ pub(super) fn deal_cards(
     commands.entity(row).with_children(|row| {
         for (i, &choice) in offer.choices().iter().enumerate() {
             let card = hud::describe_card(choice, &run, spells.as_deref());
-            let rarity = rarity(choice, &run);
+            let rarity = if offer.kind == hud::OfferKind::BossChest {
+                super::chest::rarity(choice, &run)
+            } else {
+                rarity(choice, &run)
+            };
             let rc = rarity.color();
             row.spawn((
                 Card {
@@ -313,7 +317,7 @@ pub(super) fn deal_cards(
                 ));
                 c.spawn(hud::centered_bundle(f, card.tag, 14.0, card.tag_color));
                 // The pips: rank now, and the one this pick fills.
-                if let Some((have, max)) = card.ranks {
+                if let Some((have, awarded, max)) = card.ranks {
                     c.spawn(Node {
                         column_gap: Val::Px(4.0),
                         margin: UiRect::vertical(Val::Px(2.0)),
@@ -323,7 +327,7 @@ pub(super) fn deal_cards(
                         for r in 0..max {
                             let color = if r < have {
                                 hud::GOLD_TONE
-                            } else if r == have {
+                            } else if r < awarded {
                                 rc
                             } else {
                                 Color::srgba(1.0, 1.0, 1.0, 0.12)
@@ -493,6 +497,11 @@ pub(super) fn animate_cards(
             continue;
         };
         let u = ((t - DEAL_SECS * 0.6) / 0.5).clamp(0.0, 1.0);
+        node.display = if u >= 1.0 {
+            Display::None
+        } else {
+            Display::Flex
+        };
         node.left = Val::Px(-120.0 + u * (CARD_W + 200.0));
     }
     if let Some((i, t)) = pending.0.as_mut() {

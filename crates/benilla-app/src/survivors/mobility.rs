@@ -10,7 +10,6 @@ use super::{Phase, Run};
 use benilla_world::world_point::WorldPoint;
 
 pub(super) const LEARN_LEVEL: u32 = 5;
-pub(super) const KEY: KeyCode = KeyCode::KeyF;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Move {
@@ -174,6 +173,7 @@ impl Run {
 pub(super) fn cast_mobility(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    prefs: Res<super::settings::SurvivorsSettings>,
     phase: Res<State<Phase>>,
     mut run: ResMut<Run>,
     world: WorldPoint,
@@ -188,7 +188,10 @@ pub(super) fn cast_mobility(
     m.cd = (m.cd - dt).max(0.0);
     m.haste_t = (m.haste_t - dt).max(0.0);
     m.vanish_t = (m.vanish_t - dt).max(0.0);
-    if *phase.get() != Phase::Playing || run.dead_t.is_some() || !keys.just_pressed(KEY) {
+    if *phase.get() != Phase::Playing
+        || run.dead_t.is_some()
+        || !keys.just_pressed(super::settings::key(prefs.key_mobility))
+    {
         return;
     }
     let Some(def) = run.mobility() else { return };

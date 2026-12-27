@@ -1,0 +1,193 @@
+//! Survivors preferences. The browser uses the same virtual paths in localStorage.
+use crate::local_state;
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+const FILE: &str = "survivors-settings.json";
+
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum CameraMode {
+    #[default]
+    Fixed,
+    Orbit,
+}
+
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum TextMode {
+    #[default]
+    Rising,
+    Left,
+    Right,
+}
+
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct SurvivorsSettings {
+    pub click_to_open_chest: bool,
+    pub bank_level_ups: bool,
+    pub max_camera_dist: f32,
+    pub click_to_move: bool,
+    pub camera_follow_mode: CameraMode,
+    pub mouse_sensitivity: f32,
+    pub invert_mouse: bool,
+    pub pin_dps_meter: bool,
+    pub hud_scale: f32,
+    pub show_timer: bool,
+    pub detailed_tooltips: bool,
+    pub floating_combat_text: bool,
+    pub combat_text_mode: TextMode,
+    pub show_auras: bool,
+    pub disable_spell_fx: bool,
+    pub level_up_glow: bool,
+    pub menu_bg_black: bool,
+    pub render_scale: f32,
+    pub vsync: bool,
+    pub sound_enabled: bool,
+    pub master_vol: f32,
+    pub sfx_vol: f32,
+    pub music_vol: f32,
+    pub ambient_vol: f32,
+    pub sound_in_background: bool,
+    pub key_reroll: char,
+    pub key_banked_levelup: char,
+    pub key_mobility: char,
+}
+
+impl Default for SurvivorsSettings {
+    fn default() -> Self {
+        Self {
+            click_to_open_chest: false,
+            bank_level_ups: false,
+            max_camera_dist: 70.0,
+            click_to_move: false,
+            camera_follow_mode: CameraMode::Fixed,
+            mouse_sensitivity: 1.0,
+            invert_mouse: false,
+            pin_dps_meter: true,
+            hud_scale: 1.0,
+            show_timer: true,
+            detailed_tooltips: true,
+            floating_combat_text: true,
+            combat_text_mode: TextMode::Rising,
+            show_auras: true,
+            disable_spell_fx: false,
+            level_up_glow: true,
+            menu_bg_black: false,
+            render_scale: 1.0,
+            vsync: true,
+            sound_enabled: true,
+            master_vol: 1.0,
+            sfx_vol: 1.0,
+            music_vol: 0.5,
+            ambient_vol: 0.6,
+            sound_in_background: false,
+            key_reroll: 'R',
+            key_banked_levelup: 'L',
+            key_mobility: 'F',
+        }
+    }
+}
+
+const LETTERS: [KeyCode; 26] = {
+    use KeyCode::*;
+    [
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO,
+        KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+    ]
+};
+pub(super) fn key(c: char) -> KeyCode {
+    LETTERS
+        .get((c as usize).saturating_sub('A' as usize))
+        .copied()
+        .unwrap_or(KeyCode::KeyF)
+}
+
+pub(super) fn bindable(c: char) -> bool {
+    c.is_ascii_uppercase() && !"WASDCG".contains(c)
+}
+
+impl SurvivorsSettings {
+    fn normalize(&mut self) {
+        self.max_camera_dist = self.max_camera_dist.clamp(10.0, 100.0);
+        self.mouse_sensitivity = self.mouse_sensitivity.clamp(0.2, 3.0);
+        self.hud_scale = self.hud_scale.clamp(0.7, 1.4);
+        self.render_scale = self.render_scale.clamp(0.5, 1.5);
+        for v in [
+            &mut self.master_vol,
+            &mut self.sfx_vol,
+            &mut self.music_vol,
+            &mut self.ambient_vol,
+        ] {
+            *v = v.clamp(0.0, 1.0);
+        }
+        let [a, b, c] = [self.key_reroll, self.key_banked_levelup, self.key_mobility]
+            .map(|k| k.to_ascii_uppercase());
+        (self.key_reroll, self.key_banked_levelup, self.key_mobility) =
+            if [a, b, c].into_iter().all(bindable) && a != b && a != c && b != c {
+                (a, b, c)
+            } else {
+                ('R', 'L', 'F')
+            };
+    }
+
+    pub fn load() -> Self {
+        let Some(text) =
+            local_state::home().and_then(|p| local_state::read_to_string(&p.join(FILE)).ok())
+        else {
+            return Self::default();
+        };
+        match serde_json::from_str::<Self>(&text) {
+            Ok(mut prefs) => {
+                prefs.normalize();
+                prefs
+            }
+            Err(e) => {
+                warn!("survivors: cannot parse {FILE}: {e}");
+                Self::default()
+            }
+        }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let dir =
+            local_state::home().ok_or_else(|| std::io::Error::other("settings unavailable"))?;
+        local_state::write_atomic(&dir.join(FILE), &serde_json::to_string_pretty(self)?)
+    }
+}
+
+/// Changes are saved once the interaction finishes, not on every slider motion.
+pub(super) fn persist(
+    prefs: Res<SurvivorsSettings>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut saved: Local<Option<SurvivorsSettings>>,
+) {
+    if saved.is_none() {
+        *saved = Some(prefs.clone());
+        return;
+    }
+    if mouse.pressed(MouseButton::Left) || saved.as_ref() == Some(&*prefs) {
+        return;
+    }
+    if let Err(e) = prefs.save() {
+        warn!("survivors: could not save preferences: {e}");
+    }
+    *saved = Some(prefs.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn old_preferences_keep_defaults_and_repair_invalid_values() {
+        let mut p: SurvivorsSettings =
+            serde_json::from_str(r#"{"key_mobility":"L","hud_scale":9}"#).unwrap();
+        p.normalize();
+        assert_eq!(p.key_mobility, 'F');
+        assert_eq!(p.hud_scale, 1.4);
+        assert!(p.show_timer);
+        assert_eq!(
+            p,
+            serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap()
+        );
+    }
+}

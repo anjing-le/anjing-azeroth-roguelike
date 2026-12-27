@@ -14,7 +14,7 @@ use bevy::window::PrimaryWindow;
 use super::data::{self, AbilityDef, Effect, Kind, PassiveDef, Stat};
 use super::hero::{self, Hero};
 use super::minimap::{self, MiniMap};
-use super::{Owned, Phase, Rng, Run, Selection, Stats};
+use super::{chest, Notice, Owned, Phase, Rng, Run, Selection, Stats};
 
 const GOLD: Color = Color::srgb(1.0, 0.82, 0.0);
 /// The mobility button's edge, an action button's 36 units.
@@ -71,6 +71,8 @@ pub(super) struct OfferRow;
 /// The line under LEVEL UP: which level this is.
 #[derive(Component)]
 pub(super) struct LevelUpSub;
+#[derive(Component)]
+pub(super) struct OfferTitle;
 
 /// A radial cooldown sweep over one ability icon: `sweep` is the remaining fraction
 /// (1.0 = just cast, 0.0 = ready), drawn by `ui_sweep.wgsl`.
@@ -173,15 +175,24 @@ pub(super) struct BaseColor(Color);
 #[derive(Clone, Copy)]
 pub(super) enum Choice {
     NewAbility(&'static AbilityDef),
-    Upgrade(usize),
+    Upgrade(usize, u8),
     NewPassive(&'static PassiveDef),
-    UpPassive(usize),
+    UpPassive(usize, u8),
+    Blessing(chest::Blessing),
     Heal,
 }
 
-/// The level-up cards on offer.
+#[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
+pub(super) enum OfferKind {
+    #[default]
+    LevelUp,
+    BossChest,
+}
+
+/// Roll one offer at a time, after the previous pick has changed the build.
 #[derive(Resource, Default)]
 pub(super) struct Offer {
+    pub kind: OfferKind,
     choices: Vec<Choice>,
 }
 
@@ -672,29 +683,27 @@ pub(super) fn setup_hud(
                     ),
                     ..default()
                 },
-                BackgroundGradient(vec![
-                    Gradient::Conic(ConicGradient::new(
-                        UiPosition::CENTER,
-                        (0..24)
-                            .map(|i| {
-                                let a = i as f32 / 24.0 * std::f32::consts::TAU;
-                                let on = i % 2 == 0;
-                                AngularColorStop::new(
-                                    if on {
-                                        Color::srgba(1.0, 0.8, 0.3, 0.07)
-                                    } else {
-                                        Color::srgba(1.0, 0.8, 0.3, 0.0)
-                                    },
-                                    a,
-                                )
-                            })
-                            .collect(),
-                    )),
-                ]),
+                BackgroundGradient(vec![Gradient::Conic(ConicGradient::new(
+                    UiPosition::CENTER,
+                    (0..24)
+                        .map(|i| {
+                            let a = i as f32 / 24.0 * std::f32::consts::TAU;
+                            let on = i % 2 == 0;
+                            AngularColorStop::new(
+                                if on {
+                                    Color::srgba(1.0, 0.8, 0.3, 0.07)
+                                } else {
+                                    Color::srgba(1.0, 0.8, 0.3, 0.0)
+                                },
+                                a,
+                            )
+                        })
+                        .collect(),
+                ))]),
                 UiTransform::default(),
                 bevy::ui::FocusPolicy::Pass,
             ));
-            root.spawn(centered(f, "LEVEL UP", 52.0, GOLD));
+            root.spawn((OfferTitle, centered(f, "LEVEL UP", 52.0, GOLD)));
             root.spawn((
                 LevelUpSub,
                 centered(f, "Choose your power", 16.0, Color::srgb(0.85, 0.78, 0.6)),
@@ -925,7 +934,7 @@ fn choices_for(run: &Run, rng: &mut Rng) -> Vec<Choice> {
     let mut pool: Vec<(Choice, f32)> = Vec::new();
     for (i, o) in run.abilities.iter().enumerate() {
         if o.level < data::MAX_ABILITY_LEVEL {
-            pool.push((Choice::Upgrade(i), 1.2));
+            pool.push((Choice::Upgrade(i, o.level + 1), 1.2));
         }
     }
     if run.abilities.len() < data::MAX_ABILITIES {
@@ -937,7 +946,7 @@ fn choices_for(run: &Run, rng: &mut Rng) -> Vec<Choice> {
     }
     for (i, (_, level)) in run.passives.iter().enumerate() {
         if *level < data::MAX_PASSIVE_LEVEL {
-            pool.push((Choice::UpPassive(i), 0.8));
+            pool.push((Choice::UpPassive(i, level + 1), 0.8));
         }
     }
     if run.passives.len() < data::MAX_PASSIVES {
@@ -968,7 +977,49 @@ fn choices_for(run: &Run, rng: &mut Rng) -> Vec<Choice> {
 }
 
 pub(super) fn roll_offer(run: Res<Run>, mut rng: ResMut<Rng>, mut offer: ResMut<Offer>) {
-    offer.choices = choices_for(&run, &mut rng);
+    offer.roll(&run, &mut rng);
+}
+
+impl Offer {
+    pub(super) fn roll(&mut self, run: &Run, rng: &mut Rng) {
+        if run.pending_levels > 0 && !run.hold_levels {
+            self.kind = OfferKind::LevelUp;
+            self.choices = choices_for(run, rng);
+        } else if run.pending_chests > 0 {
+            self.kind = OfferKind::BossChest;
+            self.choices = chest::rewards(run, rng);
+        } else {
+            self.choices.clear();
+        }
+    }
+}
+
+pub(super) fn offer_title(
+    offer: Res<Offer>,
+    run: Res<Run>,
+    mut title: Query<&mut Text, With<OfferTitle>>,
+    mut sub: Query<&mut Text, (With<LevelUpSub>, Without<OfferTitle>)>,
+) {
+    if !offer.is_changed() {
+        return;
+    }
+    let (t, s) = match offer.kind {
+        OfferKind::LevelUp => (
+            "LEVEL UP",
+            format!(
+                "Level {} · Choose your power",
+                run.level
+                    .saturating_sub(run.pending_levels.saturating_sub(1))
+            ),
+        ),
+        OfferKind::BossChest => ("BOSS CHEST", "Choose a reward".to_owned()),
+    };
+    if let Ok(mut text) = title.single_mut() {
+        text.0 = t.into();
+    }
+    if let Ok(mut text) = sub.single_mut() {
+        text.0 = s;
+    }
 }
 
 pub(super) fn pick(
@@ -987,17 +1038,19 @@ pub(super) fn pick(
             level: 1,
             cd: 0.3,
         }),
-        Choice::Upgrade(k) => run.abilities[k].level += 1,
+        Choice::Upgrade(k, rank) => run.abilities[k].level = rank,
         Choice::NewPassive(p) => run.passives.push((p, 1)),
-        Choice::UpPassive(k) => run.passives[k].1 += 1,
+        Choice::UpPassive(k, rank) => run.passives[k].1 = rank,
+        Choice::Blessing(gift) => chest::bless(run, gift),
         Choice::Heal => run.hp = run.stats().max_hp,
     }
     run.version += 1;
-    run.pending_levels = run.pending_levels.saturating_sub(1);
-    if run.pending_levels > 0 {
-        offer.choices = choices_for(run, rng);
-    } else {
-        offer.choices.clear();
+    match offer.kind {
+        OfferKind::LevelUp => run.pending_levels = run.pending_levels.saturating_sub(1),
+        OfferKind::BossChest => run.pending_chests = run.pending_chests.saturating_sub(1),
+    }
+    offer.roll(run, rng);
+    if offer.choices.is_empty() {
         next.set(Phase::Playing);
     }
 }
@@ -1104,8 +1157,8 @@ pub(super) struct CardText {
     pub tag: String,
     pub tag_color: Color,
     pub desc: String,
-    /// `(rank now, top rank)`, for the pips; `None` for the healthstone.
-    pub ranks: Option<(u8, u8)>,
+    /// `(rank now, awarded rank, top rank)`, for the pips; `None` for the healthstone.
+    pub ranks: Option<(u8, u8, u8)>,
 }
 
 pub(super) fn describe_card(
@@ -1123,13 +1176,12 @@ pub(super) fn describe_card(
                 name: spell_name(spells, def.spell, def.key),
                 tag: "New spell".into(),
                 tag_color: new,
-                desc: format!("{}.", ability_body(def, &c)),
-                ranks: Some((0, data::MAX_ABILITY_LEVEL)),
+                desc: ability_body(def, &c),
+                ranks: Some((0, 1, data::MAX_ABILITY_LEVEL)),
             }
         }
-        Choice::Upgrade(k) => {
+        Choice::Upgrade(k, next) => {
             let o = &run.abilities[k];
-            let next = o.level + 1;
             let stats = run.stats();
             let (a, b) = (
                 cast_at(o.def, o.level, &stats),
@@ -1167,7 +1219,7 @@ pub(super) fn describe_card(
                 tag: format!("Rank {} » {next}", o.level),
                 tag_color: Color::WHITE,
                 desc: lines.join("\n"),
-                ranks: Some((o.level, data::MAX_ABILITY_LEVEL)),
+                ranks: Some((o.level, next, data::MAX_ABILITY_LEVEL)),
             }
         }
         Choice::NewPassive(p) => CardText {
@@ -1176,9 +1228,9 @@ pub(super) fn describe_card(
             tag: "New talent".into(),
             tag_color: new,
             desc: passive_text(p.stat, p.per_level),
-            ranks: Some((0, data::MAX_PASSIVE_LEVEL)),
+            ranks: Some((0, 1, data::MAX_PASSIVE_LEVEL)),
         },
-        Choice::UpPassive(k) => {
+        Choice::UpPassive(k, next) => {
             let (p, level) = run.passives[k];
             let fmt = |v: f32| match p.stat {
                 Stat::Regen | Stat::Armor => num(v),
@@ -1187,17 +1239,41 @@ pub(super) fn describe_card(
             CardText {
                 spell: p.spell,
                 name: p.name.into(),
-                tag: format!("Rank {level} » {}", level + 1),
+                tag: format!("Rank {level} » {next}"),
                 tag_color: Color::WHITE,
                 desc: format!(
                     "{}\n{} » {}",
                     stat_label(p.stat),
                     fmt(p.per_level * f32::from(level)),
-                    fmt(p.per_level * f32::from(level + 1)),
+                    fmt(p.per_level * f32::from(next)),
                 ),
-                ranks: Some((level, data::MAX_PASSIVE_LEVEL)),
+                ranks: Some((level, next, data::MAX_PASSIVE_LEVEL)),
             }
         }
+        Choice::Blessing(chest::Blessing::Lord) => CardText {
+            spell: 19740,
+            name: "Lord's Blessing".into(),
+            tag: "For this run".into(),
+            tag_color: GOLD,
+            desc: "+10% damage, +15% maximum health. Restores all health.".into(),
+            ranks: None,
+        },
+        Choice::Blessing(chest::Blessing::Might) => CardText {
+            spell: 19740,
+            name: "Lord's Might".into(),
+            tag: "For this run".into(),
+            tag_color: GOLD,
+            desc: "+20% damage. Restores all health.".into(),
+            ranks: None,
+        },
+        Choice::Blessing(chest::Blessing::Fortitude) => CardText {
+            spell: 1243,
+            name: "Lord's Fortitude".into(),
+            tag: "For this run".into(),
+            tag_color: GOLD,
+            desc: "+30% maximum health. Restores all health.".into(),
+            ranks: None,
+        },
         Choice::Heal => CardText {
             spell: 5720,
             name: "Healthstone".into(),
@@ -1252,26 +1328,22 @@ pub(super) fn refresh_hud(
     if let Ok(mut t) = texts.p2().single_mut() {
         **t = format!("Kills {kills}");
     }
-    let banner = match run.banner.as_mut() {
-        Some((msg, t)) => {
+    let mut banner = String::new();
+    if *phase.get() == Phase::Playing {
+        if let Some((notice, t)) = run.banners.front_mut() {
+            banner = match *notice {
+                Notice::Approaching(n) => format!("{n} approaches!"),
+                Notice::Slain(n) => format!("{n} is slain! A chest has dropped."),
+                Notice::Learn(n) => format!("You learned {n}! Press F."),
+                Notice::Surrounded => "They're surrounding you!".into(),
+                Notice::Opened => "Boss chest opened!".into(),
+            };
             *t -= time.delta_secs();
-            if *t > 0.0 {
-                msg.clone()
-            } else {
-                String::new()
+            if *t <= 0.0 {
+                run.banners.pop_front();
             }
         }
-        None => String::new(),
-    };
-    if banner.is_empty() {
-        run.banner = None;
     }
-    // The picker owns the screen: an announcement waits until it closes.
-    let banner = if *phase.get() == Phase::LevelUp {
-        String::new()
-    } else {
-        banner
-    };
     if let Ok(mut t) = texts.p3().single_mut() {
         if **t != banner {
             **t = banner;
@@ -1663,7 +1735,7 @@ pub(super) fn refresh_results(
         run.level.to_string(),
         run.kills.to_string(),
         compact(run.damage_done),
-        run.bosses.to_string(),
+        run.boss_kills.to_string(),
     ];
     for (stat, mut t) in &mut over_texts.p0() {
         if let Some(v) = values.get(stat.0) {

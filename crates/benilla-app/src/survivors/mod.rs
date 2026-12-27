@@ -7,6 +7,7 @@
 mod abilities;
 mod auto;
 mod cards;
+mod chest;
 mod data;
 mod enemies;
 mod fill;
@@ -16,6 +17,7 @@ mod hud;
 mod menu;
 mod minimap;
 mod mobility;
+mod settings;
 mod units;
 
 use benilla_world::schedule::WorldStage;
@@ -44,6 +46,8 @@ impl Plugin for SurvivorsPlugin {
             .init_resource::<Rng>()
             .init_resource::<Selection>()
             .init_resource::<Run>()
+            .insert_resource(settings::SurvivorsSettings::load())
+            .add_message::<chest::BossChestOpened>()
             .init_resource::<hero::CamRig>()
             .init_resource::<hero::AimPoint>()
             .init_resource::<abilities::PendingHits>()
@@ -55,6 +59,7 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(bevy::ui_render::UiMaterialPlugin::<hud::SweepUiMaterial>::default())
             .add_plugins(bevy::ui_render::UiMaterialPlugin::<fill::FillMaterial>::default())
             .add_systems(Startup, hud::setup_hud)
+            .add_systems(Last, settings::persist)
             .add_systems(Update, hero::daylight)
             .add_systems(
                 Update,
@@ -79,6 +84,8 @@ impl Plugin for SurvivorsPlugin {
                     enemies::tick_marks,
                     enemies::drop_loot,
                     enemies::collect_gems,
+                    chest::open_nearby,
+                    chest::present_rewards,
                     hero::hero_vitals,
                 )
                     .chain()
@@ -89,7 +96,7 @@ impl Plugin for SurvivorsPlugin {
             )
             .add_systems(
                 Update,
-                (enemies::reap_dead, enemies::still_gems).after(WorldStage::Input),
+                (enemies::reap_dead, enemies::still_gems, chest::glow).after(WorldStage::Input),
             )
             .add_systems(
                 Update,
@@ -103,6 +110,7 @@ impl Plugin for SurvivorsPlugin {
                     menu::build_menu,
                     menu::menu_clicks,
                     menu::refresh_menu_ui.before(crate::glue::GlueVisuals),
+                    hud::offer_title,
                     cards::deal_cards,
                     cards::choose_card,
                     cards::animate_cards,
@@ -124,6 +132,7 @@ impl Plugin for SurvivorsPlugin {
                     hud::xp_hover,
                     hud::icon_tooltip,
                     hud::hero_plate,
+                    chest::pin_position,
                     minimap::map_buttons,
                     minimap::zone_text,
                     minimap::compose,
@@ -142,7 +151,14 @@ impl Plugin for SurvivorsPlugin {
                     Update,
                     auto::drive.after(hud::keys).before(hud::refresh_menu),
                 )
-                .add_systems(Update, auto::plan.before(WorldStage::Input));
+                .add_systems(Update, auto::plan.before(WorldStage::Input))
+                .add_systems(
+                    Update,
+                    auto::chest_smoke
+                        .after(enemies::spawn_enemies)
+                        .before(enemies::move_enemies)
+                        .run_if(in_state(Phase::Playing)),
+                );
         }
     }
 }
@@ -239,6 +255,15 @@ pub(super) const BASE_HP: f32 = 120.0;
 pub(super) const BASE_SPEED: f32 = 7.0;
 pub(super) const BASE_MAGNET: f32 = 4.5;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Notice {
+    Approaching(&'static str),
+    Surrounded,
+    Slain(&'static str),
+    Learn(&'static str),
+    Opened,
+}
+
 /// One run's state.
 #[derive(Resource)]
 pub(super) struct Run {
@@ -262,6 +287,11 @@ pub(super) struct Run {
     /// The class mobility's cooldown and running effect.
     mobile: mobility::MobilityState,
     pub pending_levels: u32,
+    pub pending_chests: u32,
+    pub hold_levels: bool,
+    pub boss_kills: u32,
+    pub blessing_damage: f32,
+    pub blessing_health: f32,
     pub bosses: u32,
     pub rings: u32,
     pub won: bool,
@@ -271,8 +301,7 @@ pub(super) struct Run {
     pub damage_done: f64,
     /// Bumped whenever abilities or passives change, so the HUD rebuilds the icon rows once.
     pub version: u32,
-    /// A centre-screen announcement and its seconds left.
-    pub banner: Option<(String, f32)>,
+    pub banners: std::collections::VecDeque<(Notice, f32)>,
 }
 
 impl Default for Run {
@@ -297,6 +326,11 @@ impl Default for Run {
             heal_t: 0.0,
             mobile: mobility::MobilityState::default(),
             pending_levels: 0,
+            pending_chests: 0,
+            hold_levels: false,
+            boss_kills: 0,
+            blessing_damage: 0.0,
+            blessing_health: 0.0,
             bosses: 0,
             rings: 0,
             won: false,
@@ -304,7 +338,7 @@ impl Default for Run {
             next_guid: 1,
             damage_done: 0.0,
             version: 0,
-            banner: None,
+            banners: default(),
         }
     }
 }
@@ -344,7 +378,23 @@ impl Run {
                 Stat::Crit => s.crit += v,
             }
         }
+        s.might *= 1.0 + self.blessing_damage;
+        s.max_hp *= 1.0 + self.blessing_health;
         s
+    }
+
+    pub fn announce(&mut self, notice: Notice, seconds: f32) {
+        self.banners.push_back((notice, seconds));
+    }
+
+    pub fn level_up(&mut self) {
+        self.level += 1;
+        self.pending_levels += 1;
+        if self.level == mobility::LEARN_LEVEL {
+            if let Some(m) = mobility::for_class(self.class.id) {
+                self.announce(Notice::Learn(m.name), 4.0);
+            }
+        }
     }
 
     pub fn guid(&mut self) -> u64 {

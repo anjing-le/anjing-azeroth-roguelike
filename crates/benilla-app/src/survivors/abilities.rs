@@ -718,11 +718,9 @@ pub(super) fn apply_hits(
                 pos,
                 xp: en.xp,
                 boss: en.boss,
+                name: en.def.name,
             });
             run.kills += 1;
-            if en.boss {
-                run.banner = Some((format!("{} is slain!", en.def.name), 3.0));
-            }
         };
 
     for h in all {

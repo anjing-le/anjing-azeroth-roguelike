@@ -11,7 +11,7 @@ use super::abilities::Hit;
 use super::data::{self, EnemyDef};
 use super::hero::{self, Hero, HERO_RADIUS};
 use super::units::{self, flat, yaw_toward, Fx, Marks, UnitSpec, COLOR_HURT};
-use super::{Phase, Rng, Run, Selection};
+use super::{chest, Notice, Rng, Run, Selection};
 use crate::creature_anim::{move_flags, MovementState};
 use crate::net::{FieldChanged, Guid, ObjectStore};
 
@@ -58,6 +58,7 @@ pub(super) struct Loot {
     pub pos: Vec3,
     pub xp: u32,
     pub boss: bool,
+    pub name: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -182,7 +183,7 @@ pub(super) fn spawn_enemies(
         );
         spawn_enemy(&mut commands, &mut run, def, pos, hpos, true);
         run.bosses += 1;
-        run.banner = Some((format!("{} approaches!", def.name), 4.0));
+        run.announce(Notice::Approaching(def.name), 4.0);
     }
 
     // Half way between bosses, a closing ring of the moment's weakest.
@@ -200,7 +201,7 @@ pub(super) fn spawn_enemies(
             );
             spawn_enemy(&mut commands, &mut run, def, pos, hpos, false);
         }
-        run.banner = Some(("They're surrounding you!".into(), 3.0));
+        run.announce(Notice::Surrounded, 3.0);
     }
 
     spawner.timer -= time.delta_secs();
@@ -415,14 +416,25 @@ const MAX_GEMS: usize = 350;
 pub(super) fn drop_loot(
     mut commands: Commands,
     mut drops: MessageReader<Loot>,
+    world: WorldPoint,
     mut rng: ResMut<Rng>,
     mut run: ResMut<Run>,
     mut gems: Query<&mut Gem>,
 ) {
     let mut count = gems.iter().count();
     for d in drops.read() {
-        if d.boss || rng.f32() < 0.015 {
-            let heal = GemKind::Heal(if d.boss { 1000.0 } else { 30.0 });
+        if d.boss {
+            run.boss_kills += 1;
+            run.announce(Notice::Slain(d.name), 3.0);
+            run.level_up();
+            chest::spawn(
+                &mut commands,
+                &mut run,
+                ground(&world, d.pos, d.pos.y),
+                d.name,
+            );
+        } else if rng.f32() < 0.015 {
+            let heal = GemKind::Heal(30.0);
             spawn_gem(&mut commands, run.guid(), d.pos + Vec3::X * 0.8, heal);
         }
         if count >= MAX_GEMS && !d.boss {
@@ -453,7 +465,6 @@ pub(super) fn collect_gems(
     mut commands: Commands,
     time: Res<Time>,
     mut run: ResMut<Run>,
-    mut next: ResMut<NextState<Phase>>,
     hero: Query<&Transform, (With<Hero>, Without<Gem>)>,
     mut gems: Query<(Entity, &mut Transform, &mut Gem)>,
 ) {
@@ -486,16 +497,7 @@ pub(super) fn collect_gems(
     }
     while run.xp >= data::xp_to_next(run.level) {
         run.xp -= data::xp_to_next(run.level);
-        run.level += 1;
-        run.pending_levels += 1;
-        if run.level == super::mobility::LEARN_LEVEL {
-            if let Some(m) = super::mobility::for_class(run.class.id) {
-                run.banner = Some((format!("You have learned {}! Press F.", m.name), 4.0));
-            }
-        }
-    }
-    if run.pending_levels > 0 {
-        next.set(Phase::LevelUp);
+        run.level_up();
     }
 }
 

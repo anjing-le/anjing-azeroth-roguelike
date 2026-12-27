@@ -362,6 +362,7 @@ pub(super) fn compose(
     phase: Res<State<super::Phase>>,
     hero: Query<&Transform, With<Hero>>,
     enemies: Query<(&Transform, &Enemy)>,
+    chests: Query<&Transform, With<super::chest::BossChest>>,
     mut images: ResMut<Assets<Image>>,
     time: Res<Time<Real>>,
     mut next_at: Local<f32>,
@@ -528,6 +529,25 @@ pub(super) fn compose(
                 Some(icons.sample(x, y))
             });
         }
+    }
+
+    // Draw above enemies and pin a distant chest just inside the circular mask.
+    for chest in &chests {
+        let delta = chest.translation - p;
+        let off = Vec2::new(delta.x, delta.z) / yd_per_px;
+        let at = center + off.clamp_length_max(half - 11.0);
+        blit(buf, at, 20.0, |q| {
+            let d = q.x.abs() + q.y.abs();
+            if d < 3.0 {
+                Some([255., 255., 205., 255.])
+            } else if d < 7.0 {
+                Some([255., 199., 12., 255.])
+            } else if d < 9.0 {
+                Some([67., 34., 3., 255.])
+            } else {
+                None
+            }
+        });
     }
 
     if let Some(image) = images.get_mut(&map.image) {

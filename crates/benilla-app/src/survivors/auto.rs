@@ -21,6 +21,10 @@ pub(super) struct Auto {
     map: usize,
     /// `<class>:idle`: stand still, to reach the results screen quickly.
     idle: bool,
+    /// A short local smoke run, using a weakened first boss and the real damage pipeline.
+    chest: bool,
+    chest_wait: f32,
+    opened: bool,
     /// `<class>:all`: the class's whole ability pool from the first second.
     all: bool,
     /// `<class>:late`: the whole pool at its top level, two thirds of the way in, for the crowd at
@@ -61,6 +65,7 @@ impl Auto {
 pub(super) fn from_env() -> Option<Auto> {
     let want = crate::webenv::var("WOW_SURVIVORS_AUTO")?;
     let (name, mode) = want.trim().split_once(':').unwrap_or((want.trim(), ""));
+    let chest = mode.eq_ignore_ascii_case("chest");
     let idle = mode.eq_ignore_ascii_case("idle");
     let late = mode.eq_ignore_ascii_case("late");
     let all = late || mode.eq_ignore_ascii_case("all");
@@ -80,6 +85,9 @@ pub(super) fn from_env() -> Option<Auto> {
                     .unwrap_or(0)
             })
     });
+    #[cfg(target_arch = "wasm32")]
+    let shots = None::<std::path::PathBuf>;
+    #[cfg(not(target_arch = "wasm32"))]
     let shots = std::env::var_os("WOW_SURVIVORS_SHOTS").map(std::path::PathBuf::from);
     if let Some(dir) = &shots {
         let _ = std::fs::create_dir_all(dir);
@@ -88,6 +96,9 @@ pub(super) fn from_env() -> Option<Auto> {
         class,
         map,
         idle,
+        chest,
+        chest_wait: 0.0,
+        opened: false,
         all,
         late,
         frames: 0,
@@ -121,6 +132,10 @@ pub(super) fn plan(
         return;
     };
     let at = hero.translation;
+    if auto.chest {
+        auto.dir = Vec3::ZERO;
+        return;
+    }
     let mut want = gems
         .iter()
         .map(|t| flat(t.translation - at))
@@ -165,9 +180,28 @@ pub(super) fn drive(
     loading: Res<crate::loading_screen::LoadingScreen>,
     heroes: Query<(), With<Hero>>,
     enemies: Query<&Enemy>,
+    mut opened: MessageReader<super::chest::BossChestOpened>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     let dt = time.delta_secs();
     auto.wait += dt;
+    for event in opened.read() {
+        auto.opened = true;
+        info!(
+            "survivors auto: opened {} map={} at {:?}, hp={}",
+            event.boss, event.map, event.pos, run.hp
+        );
+    }
+    if auto.chest && *phase.get() == Phase::Playing && auto.opened && run.pending_chests == 0 {
+        auto.chest_wait += dt;
+        if auto.chest_wait > 9.0 {
+            info!(
+                "survivors auto: smoke done level={} kills={} queued={}/{}",
+                run.level, run.boss_kills, run.pending_levels, run.pending_chests
+            );
+            exit.write(AppExit::Success);
+        }
+    }
     auto.frames += 1;
     match phase.get() {
         Phase::Menu => {
@@ -202,6 +236,13 @@ pub(super) fn drive(
                         }
                     }
                 }
+                if auto.chest {
+                    run.elapsed = data::BOSS_EVERY_SECS;
+                    run.level = 4;
+                    run.hp = run.stats().max_hp * 0.25;
+                    run.immune_t = 60.0;
+                    run.rings = 1;
+                }
                 if auto.late {
                     for o in &mut run.abilities {
                         o.level = data::MAX_ABILITY_LEVEL;
@@ -216,7 +257,9 @@ pub(super) fn drive(
         }
         Phase::LevelUp => {
             // After the deal-in, so the shot shows the cards settled.
-            if auto.wait > 1.2 && (run.level <= 3 || run.level == 10) {
+            if auto.wait > 1.2 && auto.chest {
+                auto.capture_once(&mut commands, format!("offer-{:?}", offer.kind));
+            } else if auto.wait > 1.2 && (run.level <= 3 || run.level == 10) {
                 auto.capture_once(&mut commands, format!("levelup-{}", run.level));
             }
             if auto.wait > 1.6 {
@@ -271,6 +314,44 @@ pub(super) fn drive(
             commands
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(path));
+        }
+    }
+}
+
+/// Keep the chest visible before walking to it. No fabricated loot, levels or picks.
+#[allow(clippy::type_complexity)]
+pub(super) fn chest_smoke(
+    mut auto: ResMut<Auto>,
+    mut commands: Commands,
+    time: Res<Time>,
+    mut hero: Query<&mut Transform, (With<Hero>, Without<Enemy>, Without<super::chest::BossChest>)>,
+    mut enemies: Query<(&mut Transform, &mut Enemy), Without<super::chest::BossChest>>,
+    chests: Query<&Transform, With<super::chest::BossChest>>,
+    mut staged: Local<bool>,
+) {
+    if !auto.chest || auto.opened {
+        return;
+    }
+    let Ok(mut player) = hero.single_mut() else {
+        return;
+    };
+    if !*staged {
+        if let Some((mut tf, mut enemy)) = enemies.iter_mut().find(|(_, e)| e.boss && !e.dead) {
+            enemy.hp = 1.0;
+            enemy.speed = 0.0;
+            enemy.xp = 0;
+            tf.translation = player.translation + Vec3::X * 8.0;
+            *staged = true;
+        }
+    }
+    if let Some(chest) = chests.iter().next() {
+        auto.chest_wait += time.delta_secs();
+        if auto.chest_wait > 3.8 {
+            auto.capture_once(&mut commands, "chest".into());
+        }
+        if auto.chest_wait > 4.8 {
+            let dir = flat(chest.translation - player.translation).normalize_or_zero();
+            player.translation += dir * 7.0 * time.delta_secs();
         }
     }
 }

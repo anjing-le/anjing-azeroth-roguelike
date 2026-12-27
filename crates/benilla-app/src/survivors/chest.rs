@@ -1,0 +1,438 @@
+//! Boss loot stays where the boss died. Only the chests already opened count as offers.
+use super::{
+    cards::{self, Rarity},
+    data,
+    hero::{self, Hero},
+    hud::Choice,
+    settings::{self, SurvivorsSettings},
+    units::{self, Fx},
+    Notice, Phase, Rng, Run, Selection,
+};
+use bevy::prelude::*;
+
+const OPEN_RANGE: f32 = 2.2;
+const DISPLAY: u32 = 259;
+const LIGHT: u32 = 426;
+
+#[derive(Component)]
+pub(super) struct BossChest {
+    pub boss: &'static str,
+    marker: Entity,
+    pin: Entity,
+}
+
+#[derive(Component)]
+pub(super) struct Beacon(Vec3);
+
+#[derive(Component)]
+pub(super) struct ChestPin(Vec3);
+const PIN_ICON: &str = r"Interface\Icons\INV_Misc_OrnateBox";
+
+/// Even a large dying creature cannot occlude the pickup cue.
+pub(super) fn pin_position(
+    time: Res<Time>,
+    phase: Res<State<Phase>>,
+    scale: Res<UiScale>,
+    camera: Query<(&Camera, &Transform), With<benilla_world::view::WorldCamera>>,
+    mut pins: Query<(&ChestPin, &mut Node, &mut Visibility)>,
+) {
+    let Ok((cam, tf)) = camera.single() else {
+        return;
+    };
+    for (pin, mut node, mut vis) in &mut pins {
+        *vis = Visibility::Hidden;
+        if *phase.get() != Phase::Playing {
+            continue;
+        }
+        let Ok(pos) = cam.world_to_viewport(&GlobalTransform::from(*tf), pin.0) else {
+            continue;
+        };
+        node.left = Val::Px(pos.x / scale.0 - 15.);
+        node.top = Val::Px(pos.y / scale.0 - 60. + (time.elapsed_secs() * 3.2).sin() * 4.);
+        *vis = Visibility::Inherited;
+    }
+}
+
+/// Read once with MessageReader<BossChestOpened> in a loot plugin, before the card is picked.
+#[derive(Message, Debug, Clone)]
+pub(super) struct BossChestOpened {
+    pub boss: &'static str,
+    pub map: usize,
+    pub pos: Vec3,
+}
+
+pub(super) fn on_boss_chest_opened(
+    events: &mut MessageWriter<BossChestOpened>,
+    boss: &'static str,
+    map: usize,
+    pos: Vec3,
+) {
+    events.write(BossChestOpened { boss, map, pos });
+}
+
+pub(super) fn spawn(commands: &mut Commands, run: &mut Run, pos: Vec3, boss: &'static str) {
+    let chest = units::spawn_object(commands, run.guid(), DISPLAY, 1.45, pos);
+    let at = pos + Vec3::Y * 2.7;
+    let marker = units::spawn_object(commands, run.guid(), LIGHT, 2.0, at);
+    commands.entity(marker).insert(Beacon(at));
+    let pin = commands
+        .spawn((
+            super::RunEntity,
+            ChestPin(pos),
+            GlobalZIndex(395),
+            Interaction::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Px(30.),
+                height: Val::Px(30.),
+                border: UiRect::all(Val::Px(2.)),
+                border_radius: BorderRadius::all(Val::Px(5.)),
+                ..default()
+            },
+            ImageNode::default(),
+            super::hud::UiArt::crop(PIN_ICON, [0.0, 1.0, 0.0, 1.0]),
+            BorderColor::all(super::hud::GOLD_TONE),
+            BoxShadow::new(
+                super::hud::GOLD_TONE,
+                Val::ZERO,
+                Val::ZERO,
+                Val::Px(2.),
+                Val::Px(12.),
+            ),
+            Visibility::Hidden,
+        ))
+        .id();
+    commands
+        .entity(chest)
+        .insert(BossChest { boss, marker, pin });
+}
+
+pub(super) fn glow(time: Res<Time>, mut lights: Query<(&Beacon, &mut Transform)>) {
+    for (p, mut tf) in &mut lights {
+        tf.translation = p.0 + Vec3::Y * (time.elapsed_secs() * 3.2).sin() * 0.32;
+    }
+}
+
+fn heal(run: &mut Run) -> f32 {
+    let before = run.hp;
+    let cap = run.stats().max_hp;
+    run.hp = (before + cap * 0.5).min(cap);
+    run.hp - before
+}
+
+pub(super) fn open_nearby(
+    mut commands: Commands,
+    mut run: ResMut<Run>,
+    settings: Res<SurvivorsSettings>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    aim: Res<hero::AimPoint>,
+    selection: Res<Selection>,
+    hero: Query<(Entity, &Transform), With<Hero>>,
+    chests: Query<(Entity, &Transform, &BossChest)>,
+    pins: Query<&Interaction, With<ChestPin>>,
+    mut fx: Fx,
+    mut opened: MessageWriter<BossChestOpened>,
+) {
+    let Ok((player, tf)) = hero.single() else {
+        return;
+    };
+    if run.dead_t.is_some() || run.hp <= 0.0 {
+        return;
+    }
+    let clicked = settings.click_to_open_chest;
+    if clicked && !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    let mut targets: Vec<_> = chests
+        .iter()
+        .filter(|(_, t, _)| hero::reach(tf.translation, t.translation) <= OPEN_RANGE)
+        .filter_map(|(e, t, c)| {
+            let d = if clicked && pins.get(c.pin).is_ok_and(|i| *i == Interaction::Pressed) {
+                -1.0
+            } else if clicked {
+                hero::reach(aim.0?, t.translation)
+            } else {
+                0.0
+            };
+            (d <= 1.6).then_some((d, e, t.translation, c))
+        })
+        .collect();
+    if clicked {
+        targets.sort_by(|a, b| a.0.total_cmp(&b.0));
+        targets.truncate(1);
+    }
+    for (_, entity, pos, chest) in targets {
+        commands.entity(entity).despawn();
+        commands.entity(chest.marker).despawn();
+        commands.entity(chest.pin).despawn();
+        let gained = heal(&mut run);
+        if gained > 0.0 {
+            fx.number(player, gained, false, units::COLOR_HEAL);
+        }
+        fx.impact(player, 774);
+        run.announce(Notice::Opened, 2.0);
+        run.pending_chests += 1;
+        on_boss_chest_opened(&mut opened, chest.boss, selection.map, pos);
+    }
+}
+
+/// Simultaneous levels are always dealt first unless the player explicitly banks them.
+pub(super) fn present_rewards(
+    mut run: ResMut<Run>,
+    settings: Res<SurvivorsSettings>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut next: ResMut<NextState<Phase>>,
+) {
+    if run.dead_t.is_some() || run.hp <= 0.0 {
+        return;
+    }
+    run.hold_levels =
+        settings.bank_level_ups && !keys.just_pressed(settings::key(settings.key_banked_levelup));
+    if run.pending_chests > 0 || (run.pending_levels > 0 && !run.hold_levels) {
+        next.set(Phase::LevelUp);
+    }
+}
+
+pub(super) fn rarity(choice: Choice, run: &Run) -> Rarity {
+    match choice {
+        Choice::Upgrade(_, rank) if rank == data::MAX_ABILITY_LEVEL => Rarity::Legendary,
+        Choice::UpPassive(_, rank) if rank == data::MAX_PASSIVE_LEVEL => Rarity::Legendary,
+        Choice::Blessing(_) => Rarity::Legendary,
+        Choice::NewAbility(def) if cards::spell_tier(def, run) == Rarity::Epic => Rarity::Legendary,
+        _ => Rarity::Epic,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Blessing {
+    Lord,
+    Might,
+    Fortitude,
+}
+
+pub(super) fn bless(run: &mut Run, gift: Blessing) {
+    let (damage, health) = match gift {
+        Blessing::Lord => (0.10, 0.15),
+        Blessing::Might => (0.20, 0.0),
+        Blessing::Fortitude => (0.0, 0.30),
+    };
+    run.blessing_damage += damage;
+    run.blessing_health += health;
+    run.hp = run.stats().max_hp;
+}
+
+fn take(pool: &mut Vec<Choice>, rng: &mut Rng) -> Option<Choice> {
+    if pool.is_empty() {
+        return None;
+    }
+    Some(pool.swap_remove(rng.index(pool.len())))
+}
+
+/// First sample different categories, then fill from any remaining legal upgrades.
+pub(super) fn rewards(run: &Run, rng: &mut Rng) -> Vec<Choice> {
+    let mut spells = Vec::new();
+    let mut learn = Vec::new();
+    let mut talents = Vec::new();
+    for (i, o) in run.abilities.iter().enumerate() {
+        if o.level < data::MAX_ABILITY_LEVEL {
+            spells.push(Choice::Upgrade(
+                i,
+                (o.level + 2).min(data::MAX_ABILITY_LEVEL),
+            ));
+        }
+    }
+    if run.abilities.len() < data::MAX_ABILITIES {
+        for key in run.class.pool {
+            let def = data::ability(key);
+            if !run.abilities.iter().any(|o| o.def.key == *key)
+                && matches!(cards::spell_tier(def, run), Rarity::Rare | Rarity::Epic)
+            {
+                learn.push(Choice::NewAbility(def));
+            }
+        }
+    }
+    for (i, (_, level)) in run.passives.iter().enumerate() {
+        if *level < data::MAX_PASSIVE_LEVEL {
+            talents.push(Choice::UpPassive(
+                i,
+                (level + 2).min(data::MAX_PASSIVE_LEVEL),
+            ));
+        }
+    }
+    let mut out = Vec::with_capacity(3);
+    for pool in [&mut spells, &mut learn, &mut talents] {
+        if let Some(choice) = take(pool, rng) {
+            out.push(choice);
+        }
+    }
+    if out.len() < 3 {
+        spells.extend(learn);
+        spells.extend(talents);
+        spells.push(Choice::Blessing(Blessing::Lord));
+        while out.len() < 3 {
+            let Some(choice) = take(&mut spells, rng) else {
+                break;
+            };
+            out.push(choice);
+        }
+    }
+    // A fully mastered build still gets three distinct choices, without adding a seventh slot.
+    for gift in [Blessing::Might, Blessing::Fortitude] {
+        if out.len() < 3 {
+            out.push(Choice::Blessing(gift));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        hud::{self, Offer, OfferKind},
+        Owned, RunEntity,
+    };
+    use super::*;
+
+    fn build() -> Run {
+        let mut run = Run::default();
+        run.abilities.push(Owned {
+            def: data::ability(run.class.start),
+            level: 1,
+            cd: 0.,
+        });
+        run
+    }
+
+    #[test]
+    fn simultaneous_xp_and_boss_picks_never_spend_chests() {
+        let mut run = build();
+        run.level = 3;
+        run.pending_chests = 2;
+        for _ in 0..3 {
+            run.level_up();
+        }
+        assert_eq!(run.level, 6);
+        assert_eq!(run.banners.len(), 1);
+        let mut offer = Offer::default();
+        let mut next = NextState::default();
+        let mut rng = Rng(1);
+        offer.roll(&run, &mut rng);
+        for i in 0..5 {
+            assert_eq!(
+                offer.kind,
+                if i < 3 {
+                    OfferKind::LevelUp
+                } else {
+                    OfferKind::BossChest
+                }
+            );
+            assert_eq!(offer.len(), 3);
+            hud::pick(0, &mut run, &mut offer, &mut rng, &mut next);
+        }
+        assert_eq!(
+            (run.pending_levels, run.pending_chests, offer.len()),
+            (0, 0, 0)
+        );
+        assert!(matches!(next, NextState::Pending(Phase::Playing)));
+    }
+
+    #[test]
+    fn banked_levels_survive_a_chest_and_ranks_cap() {
+        let mut run = build();
+        run.abilities[0].level = 7;
+        run.passives.push((&data::PASSIVES[0], 4));
+        run.level_up();
+        run.hold_levels = true;
+        run.pending_chests = 1;
+        let mut offer = Offer::default();
+        let mut rng = Rng(7);
+        offer.roll(&run, &mut rng);
+        assert_eq!(offer.kind, OfferKind::BossChest);
+        assert!(matches!(offer.choices()[0], Choice::Upgrade(0, 8)));
+        assert!(offer
+            .choices()
+            .iter()
+            .any(|c| matches!(c, Choice::UpPassive(0, 5))));
+        hud::pick(0, &mut run, &mut offer, &mut rng, &mut NextState::default());
+        assert_eq!(run.abilities[0].level, 8);
+        assert_eq!((run.pending_levels, run.pending_chests), (1, 0));
+        run.hold_levels = false;
+        offer.roll(&run, &mut rng);
+        assert_eq!(offer.kind, OfferKind::LevelUp);
+    }
+
+    #[test]
+    fn mastery_still_gives_three_valid_rewards_and_healing_caps() {
+        let mut run = build();
+        run.abilities = run
+            .class
+            .pool
+            .iter()
+            .take(data::MAX_ABILITIES)
+            .map(|key| Owned {
+                def: data::ability(key),
+                level: 8,
+                cd: 0.,
+            })
+            .collect();
+        run.passives = data::PASSIVES
+            .iter()
+            .take(data::MAX_PASSIVES)
+            .map(|p| (p, 5))
+            .collect();
+        let choices = rewards(&run, &mut Rng(5));
+        assert_eq!(choices.len(), 3);
+        assert!(matches!(choices[0], Choice::Blessing(Blessing::Lord)));
+        let base = run.stats();
+        run.hp = 1.0;
+        assert_eq!(heal(&mut run), base.max_hp * 0.5);
+        assert!(heal(&mut run) < base.max_hp * 0.5);
+        bless(&mut run, Blessing::Lord);
+        assert_eq!(run.stats().might, base.might * 1.10);
+        assert_eq!(run.hp, base.max_hp * 1.15);
+    }
+
+    #[test]
+    fn chest_and_light_are_run_entities_but_never_gems() {
+        let mut world = World::new();
+        spawn(&mut world.commands(), &mut Run::default(), Vec3::X, "boss");
+        world.flush();
+        assert_eq!(world.query::<&RunEntity>().iter(&world).count(), 3);
+        assert_eq!(
+            world
+                .query::<&super::super::enemies::Gem>()
+                .iter(&world)
+                .count(),
+            0
+        );
+        assert_eq!(
+            world
+                .query_filtered::<&Transform, With<BossChest>>()
+                .single(&world)
+                .unwrap()
+                .translation,
+            Vec3::X
+        );
+    }
+
+    #[test]
+    fn chest_assets_resolve_in_the_local_chain() {
+        let data = benilla_formats::wow_data_or_skip!();
+        let mut chain = benilla_formats::open_chain(&data).unwrap();
+        let models = benilla_formats::load_gameobject_catalog(&mut chain).unwrap();
+        assert!(models
+            .model_path(DISPLAY)
+            .unwrap()
+            .ends_with("TreasureChest01.mdx"));
+        for id in [DISPLAY, LIGHT] {
+            let path = models.model_path(id).unwrap().replace(".mdx", ".m2");
+            assert!(chain.read(&path).unwrap().starts_with(b"MD20"));
+        }
+        assert!(chain.read(&format!("{PIN_ICON}.blp")).is_ok());
+        let spells = benilla_formats::load_spell_catalog(&mut chain).unwrap();
+        for id in [774, 19740, 1243] {
+            let icon = spells.get(id).unwrap().icon.as_ref().unwrap();
+            assert!(chain.read(&format!("{icon}.blp")).is_ok());
+        }
+    }
+}
