@@ -26,6 +26,45 @@ use super::{
 use bevy::prelude::*;
 use codex::Mutation::{self, *};
 pub(super) use codex::{draw, Relic};
+/// The run snapshot reflects what was worn at the pull, even after a lobby edit.
+/// Slot 9 is independent of the eight armor pieces, as in sets::apply.
+pub(super) fn battle_gear(r: &Run, l: Locale) -> (String, String) {
+    let none = || {
+        (
+            l.text("No armor set", "无套装").into(),
+            l.text("Starting weapon", "初始武器").into(),
+        )
+    };
+    let Some(avatar) = r.avatar.as_ref() else {
+        return none();
+    };
+    let Some(class) = data::CLASSES.iter().position(|c| c.id == r.class.id) else {
+        return none();
+    };
+    let h = &avatar.profile;
+    let mut sets = sets::counts(class, h)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, n)| *n > 0)
+        .collect::<Vec<_>>();
+    sets.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let armor = if sets.is_empty() {
+        none().0
+    } else {
+        sets.iter()
+            .map(|(tier, n)| format!("{} ×{n}", text(l, sets::TIER_NAMES[*tier])))
+            .collect::<Vec<_>>()
+            .join("   +   ")
+    };
+    let weapon = h.equipped_gear[9]
+        .as_deref()
+        .and_then(|k| Piece::decode(class, k))
+        .filter(|p| p.slot == 9 && p.owned(h))
+        .map(|p| p.label(l, h.race))
+        .unwrap_or_else(|| none().1);
+    (armor, weapon)
+}
+
 pub(super) fn practice_pool(class: usize) -> Vec<Relic> {
     (0..4)
         .flat_map(|group| codex::category(group, class))

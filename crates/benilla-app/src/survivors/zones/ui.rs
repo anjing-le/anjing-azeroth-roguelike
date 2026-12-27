@@ -238,17 +238,23 @@ pub(in crate::survivors) fn refresh(
                 })
                 .unwrap_or_default(),
             Label::Status => {
-                let mut line = r.difficulty.label(*l).to_owned();
-                if rules.bolstering {
+                let mut line = r
+                    .daily
+                    .as_ref()
+                    .map(|d| d.title(*l))
+                    .unwrap_or_else(|| r.difficulty.label(*l).to_owned());
+                if rules.bolstering && r.daily.is_none() {
                     line.push_str(l.text("   ·   Bolstering", "   ·   激励"));
                 }
                 if rules.explosive {
-                    line.push_str(l.text("   ·   Explosive", "   ·   易爆"));
+                    if r.daily.is_none() {
+                        line.push_str(l.text("   ·   Explosive", "   ·   易爆"));
+                    }
                     if let Some((_, fuse)) = orbs.iter().find(|(e, _)| !e.dead) {
                         line += &format!(" {:.1}s", (fuse.0 - r.elapsed).max(0.));
                     }
                 }
-                if !rules.bolstering {
+                if !rules.bolstering && r.daily.is_none() {
                     if let Some(s) =
                         crate::survivors::gear::loot_table::TIMES.get(r.bosses as usize)
                     {

@@ -55,7 +55,11 @@ impl Run {
         (self.elapsed - self.journey.began).max(0.)
     }
     pub(super) fn rules(&self) -> super::difficulty::Rules {
-        self.difficulty.rules(self.journey.floor)
+        let mut rules = self.difficulty.rules(self.journey.floor);
+        if let Some(day) = &self.daily {
+            day.apply(&mut rules);
+        }
+        rules
     }
     pub(super) fn coins(&mut self, a: &mut AccountSave, n: u64) {
         self.journey.gold = self.journey.gold.saturating_add(n);
@@ -131,8 +135,11 @@ fn opened(r: &mut Run, a: &mut AccountSave, event: &BossChestOpened) {
     r.journey.cleared = true;
     r.journey.regions += 1;
     r.won = true;
-    zones::clear(a, z, r.difficulty);
-    super::mounts::reward(r, a, z);
+    // The rotating map may be locked in the campaign. It never skips gates.
+    if r.daily.is_none() {
+        zones::clear(a, z, r.difficulty);
+        super::mounts::reward(r, a, z);
+    }
     info!(
         "survivors: cleared {} at {} ({})",
         ZONES[z].key,
@@ -266,7 +273,7 @@ fn show_choice(
         fx.cast(e, 642, &[e], None);
     }
     let z = r.journey.zone;
-    let next = ZONES.get(z + 1);
+    let next = ZONES.get(z + 1).filter(|_| r.daily.is_none());
     commands
         .spawn((
             Overlay,
@@ -298,7 +305,10 @@ fn show_choice(
                     format!(
                         "{}   ·   {}",
                         lang.text(ZONES[z].name.0, ZONES[z].name.1),
-                        r.difficulty.label(*lang)
+                        r.daily
+                            .as_ref()
+                            .map(|d| d.title(*lang))
+                            .unwrap_or_else(|| r.difficulty.label(*lang).into())
                     ),
                     18.,
                     GOLD,
@@ -396,7 +406,9 @@ fn choose(
             r.immune_t = r.immune_t.max(2.);
             next.set(Phase::Playing);
         }
-        Some(Route::Expedition) if r.journey.zone + 1 < ZONES.len() => next.set(Phase::Portal),
+        Some(Route::Expedition) if r.daily.is_none() && r.journey.zone + 1 < ZONES.len() => {
+            next.set(Phase::Portal)
+        }
         _ => {}
     }
 }

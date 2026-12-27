@@ -501,7 +501,9 @@ fn handle(
         if action == Some(Action::Open) && *phase.get() == Phase::Paused {
             state.open(&mut focus);
         } else if escape && *phase.get() == Phase::Menu {
-            if lobby.difficulty_open {
+            if lobby.daily_open {
+                lobby.daily_open = false;
+            } else if lobby.difficulty_open {
                 lobby.difficulty_open = false;
             } else if lobby.tab.is_some() {
                 lobby.tab = None;

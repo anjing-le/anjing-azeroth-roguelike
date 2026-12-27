@@ -11,6 +11,7 @@ mod cards;
 mod chest;
 mod companion;
 mod cues;
+mod daily;
 mod data;
 mod difficulty;
 mod draft;
@@ -30,6 +31,7 @@ mod mobility;
 mod mounts;
 mod panel;
 mod perks;
+mod poster;
 mod privacy;
 mod profile;
 mod rare;
@@ -72,7 +74,10 @@ impl Plugin for SurvivorsPlugin {
             .insert_resource(profile::AccountSave::load())
             .add_plugins(gear::plugin)
             .add_plugins(perks::plugin)
+            .add_plugins(poster::plugin)
             .add_plugins(endgame::plugin)
+            .add_systems(OnEnter(Phase::Cleared), daily::record)
+            .add_systems(OnEnter(Phase::GameOver), daily::record)
             .add_plugins(training::plugin)
             .add_plugins(resume::plugin)
             .add_plugins(privacy::plugin)
@@ -478,6 +483,8 @@ pub(super) struct DamageStat {
 #[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Run {
     journey: endgame::Journey,
+    #[serde(default)]
+    daily: Option<daily::Challenge>,
     difficulty: difficulty::Difficulty,
     #[serde(with = "resume::class")]
     pub class: &'static ClassDef,
@@ -556,6 +563,7 @@ impl Default for Run {
     fn default() -> Self {
         Self {
             journey: default(),
+            daily: None,
             difficulty: default(),
             class: &data::CLASSES[0],
             race: 0,
@@ -785,7 +793,7 @@ fn reset_run(
         commands.entity(e).despawn();
     }
     // Guids stay unique across runs: caches keyed by guid may outlive a despawn by a frame.
-    if run.training {
+    if run.training || run.daily.is_some() {
         selection.map = account.active_map;
         selection.stage = selection.map;
     }

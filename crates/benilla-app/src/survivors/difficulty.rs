@@ -178,7 +178,7 @@ pub(super) fn setup(
     }
     let z = zones::progress_zone(sel.map).unwrap_or_default();
     let d = Difficulty::from_key(&pick.0);
-    let d = if d.playable(&a, z) {
+    let d = if r.daily.is_none() && d.playable(&a, z) {
         d
     } else {
         Difficulty::default()

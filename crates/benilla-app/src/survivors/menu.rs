@@ -5,6 +5,7 @@ mod armory_ui;
 pub(super) use armory_ui::Room;
 #[path = "dps.rs"]
 mod dps;
+pub(super) use dps::top_skill;
 #[path = "options_ui.rs"]
 mod options_ui;
 pub(super) use options_ui::Options;
@@ -139,7 +140,9 @@ fn level_range(map: usize) -> (u32, u32) {
 }
 
 #[derive(Resource, Default)]
-struct Lobby {
+pub(super) struct Lobby {
+    pub daily_open: bool,
+    today: super::daily::Challenge,
     tab: Option<ArmoryTab>,
     page: usize,
     difficulty_open: bool,
@@ -156,6 +159,8 @@ pub(super) enum MenuAction {
     Randomize,
     Enter,
     Train,
+    Daily,
+    StartDaily,
     Continue,
     Home,
     Tab(ArmoryTab),
@@ -192,6 +197,7 @@ pub(super) fn plugin(app: &mut App) {
             (
                 super::zones::refresh.run_if(in_state(Phase::Menu)),
                 restore_pick,
+                refresh_day.run_if(in_state(Phase::Menu)),
                 menu_clicks,
             )
                 .chain()
@@ -209,6 +215,18 @@ pub(super) fn plugin(app: &mut App) {
             Update,
             (highlights, empty_tabs, pool_tooltip).after(build_menu),
         );
+}
+
+fn refresh_day(mut lobby: ResMut<Lobby>, time: Res<Time<Real>>, mut last: Local<Option<u64>>) {
+    let sec = time.elapsed().as_secs();
+    if !lobby.daily_open || *last == Some(sec) {
+        return;
+    }
+    *last = Some(sec);
+    let day = super::daily::today();
+    if day != lobby.today.day {
+        lobby.today = super::daily::Challenge::for_day(day);
+    }
 }
 
 /// AccountSave migrates a legacy pick. A new run never changes a different class's appearance.
@@ -259,6 +277,7 @@ fn restore_pick(
         lobby.difficulty_open = false;
     }
     if entering {
+        lobby.daily_open = false;
         lobby.tab = None;
     }
 }
@@ -304,7 +323,29 @@ fn menu_clicks(
     if action != MenuAction::Difficulty && lobby.difficulty_open {
         lobby.difficulty_open = false;
     }
+    if !matches!(action, MenuAction::Daily | MenuAction::StartDaily) && lobby.daily_open {
+        lobby.daily_open = false;
+    }
     match action {
+        MenuAction::Daily => {
+            lobby.today = super::daily::Challenge::default();
+            lobby.daily_open = !lobby.daily_open;
+        }
+        MenuAction::StartDaily => {
+            let day = super::daily::Challenge::default();
+            if day != lobby.today {
+                lobby.today = day;
+                return;
+            }
+            if lobby.daily_open && hud::start_run(&mut run, &mut selection) {
+                day.start(&mut run, &mut rng);
+                selection.map = day.map();
+                selection.stage = selection.map;
+                selection.version += 1;
+                lobby.daily_open = false;
+                next.set(Phase::Playing);
+            }
+        }
         MenuAction::Language => lang.toggle(&fonts),
         MenuAction::Options => options.open(&mut focus),
         MenuAction::Tab(tab) => lobby.tab = (lobby.tab != Some(tab)).then_some(tab),
@@ -523,7 +564,7 @@ fn icon(ui: &mut ChildSpawnerCommands, path: &'static str, node: Node) {
         FocusPolicy::Pass,
     ));
 }
-fn atlas(
+pub(super) fn atlas(
     ui: &mut ChildSpawnerCommands,
     node: Node,
     sheet: &Option<(Handle<Image>, Vec2)>,
@@ -728,6 +769,9 @@ fn build_menu(
                             }
                         }
                         footer(ui, t, w, &selection, &lobby, &zones, &difficulty);
+                        if lobby.daily_open && lobby.tab.is_none() {
+                            daily_panel(ui, t, w, &lobby.today, &account);
+                        }
                     });
                 });
         });
@@ -1141,6 +1185,111 @@ fn zone_panel(
         }
     }
 }
+fn daily_panel(
+    ui: &mut ChildSpawnerCommands,
+    t: Theme,
+    w: f32,
+    d: &super::daily::Challenge,
+    a: &AccountSave,
+) {
+    let x = (w * 0.25 - 228.).max(26.);
+    ui.spawn((
+        frame(rect(x, 364., 490., 316.)),
+        ZIndex(9),
+        Interaction::default(),
+        FocusPolicy::Block,
+    ))
+    .with_children(|b| {
+        trim(b, t);
+        label(
+            b,
+            t,
+            rect(22., 14., 277., 34.),
+            t.t("Daily Challenge", "每日挑战"),
+            23.,
+            GOLD,
+        );
+        label(
+            b,
+            t,
+            center(rect(313., 14., 156., 34.)),
+            d.day.clone(),
+            17.,
+            PALE,
+        );
+        line(b, 20., 55., 446.);
+        label(
+            b,
+            t,
+            rect(23., 62., 438., 28.),
+            format!(
+                "{}   ·   {}",
+                t.lang.map(&data::MAPS[d.map()]),
+                t.t("Normal", "普通")
+            ),
+            18.,
+            PALE,
+        );
+        for (i, affix) in d.affixes.iter().enumerate() {
+            let top = 96. + i as f32 * 33.;
+            label(
+                b,
+                t,
+                rect(23., top, 100., 28.),
+                affix.name(t.lang),
+                15.,
+                GOLD,
+            );
+            label(
+                b,
+                t,
+                rect(124., top, 344., 28.),
+                affix.hint(t.lang),
+                14.,
+                PALE,
+            );
+        }
+        line(b, 20., 168., 446.);
+        label(
+            b,
+            t,
+            center(rect(14., 176., 460., 27.)),
+            d.best(a, t.lang),
+            16.,
+            GREEN,
+        );
+        label(
+            b,
+            t,
+            center(rect(10., 205., 468., 28.)),
+            t.t(
+                "Keep earned loot. Campaign unlocks stay separate.",
+                "保留战利品，单独计分，不解锁战役区域、难度和坐骑。",
+            ),
+            14.,
+            MUTE,
+        );
+        button(
+            b,
+            t,
+            rect(30., 247., 124., 43.),
+            MenuAction::Daily,
+            t.t("Back", "返回"),
+            false,
+            16.,
+        );
+        button(
+            b,
+            t,
+            rect(164., 247., 294., 43.),
+            MenuAction::StartDaily,
+            t.t("Begin challenge", "开始挑战"),
+            true,
+            17.,
+        );
+    });
+}
+
 fn footer(
     ui: &mut ChildSpawnerCommands,
     t: Theme,
@@ -1170,7 +1319,7 @@ fn footer(
                 button(
                     b,
                     t,
-                    rect(18., 14., 214., 38.),
+                    rect(16., 14., 177., 38.),
                     MenuAction::Difficulty,
                     format!(
                         "{}   ·   {}   {}",
@@ -1190,7 +1339,7 @@ fn footer(
             } else {
                 format!("Enter {}", sel.map_def().name)
             };
-            b.spawn(center(rect((w - 36.) / 2. - 195., 1., 390., 65.)))
+            b.spawn(center(rect((w - 36.) / 2. - 179., 1., 358., 65.)))
                 .with_children(|host| {
                     let enter = glue_button(
                         host,
@@ -1198,7 +1347,7 @@ fn footer(
                         t.f(),
                         MenuAction::Enter,
                         &caption,
-                        362.,
+                        348.,
                         58.,
                         GlueBtnKind::Normal,
                         1.,
@@ -1210,6 +1359,15 @@ fn footer(
                     }
                 });
             if !sub {
+                button(
+                    b,
+                    t,
+                    rect(203., 12., 139., 42.),
+                    MenuAction::Daily,
+                    t.t("Daily Challenge", "每日挑战"),
+                    lobby.daily_open,
+                    15.,
+                );
                 button(
                     b,
                     t,

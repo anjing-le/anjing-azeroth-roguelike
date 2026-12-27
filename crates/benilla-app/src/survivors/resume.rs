@@ -121,6 +121,9 @@ impl Snapshot {
                 .is_some_and(|c| c.id == r.class.id)
             && Difficulty::all().any(|d| d == r.difficulty)
             && self.map < data::MAPS.len()
+            && r.daily
+                .as_ref()
+                .is_none_or(|d| d.valid(self.map) && r.difficulty == Difficulty::default())
             && zones::progress_zone(self.map) == Some(r.journey.zone)
             && r.journey.hall == zones::hall(self.map).then_some(self.map)
             && r.level > 0
@@ -215,10 +218,13 @@ impl Store {
             return false;
         }
         account.active_class = avatar.class;
-        account.active_map = saved.map;
+        if saved.run.daily.is_none() {
+            account.active_map = saved.map;
+            pick.0 = saved.run.difficulty.key().into();
+        }
         sel.restore(account, cat);
+        sel.map = saved.map;
         sel.stage = saved.map;
-        pick.0 = saved.run.difficulty.key().into();
         // menu_preview runs later in this frame, before the state transition.
         r.avatar = Some(avatar.clone());
         self.requested = true;
@@ -277,6 +283,8 @@ fn lobby(
         let floor = save.run.journey.floor;
         let stage = if floor > 0 {
             format!("{} {floor}", t.t("Floor", "层数"))
+        } else if save.run.daily.is_some() {
+            t.t("Daily", "每日").into()
         } else {
             save.run.difficulty.label(*lang).to_owned()
         };

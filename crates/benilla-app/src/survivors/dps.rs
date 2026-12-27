@@ -53,6 +53,33 @@ fn rows(run: &Run) -> Vec<Row> {
     list
 }
 
+fn spell_label(spell: u32, spells: Option<&crate::ui_action::Spells>, lang: Locale) -> String {
+    data::ABILITIES
+        .iter()
+        .find(|d| d.spell == spell)
+        .map(|d| hud::ability_name(d, spells, lang))
+        .unwrap_or_else(|| {
+            match spell {
+                15473 => lang.text("Shadowy Apparition", "暗影幻灵"),
+                2818 => lang.text("Deadly Poison", "致命毒药"),
+                28158 => lang.text("Venom Pool", "剧毒之池"),
+                12654 => lang.text("Ignite", "点燃"),
+                23056 => lang.text("Infernal", "地狱火"),
+                _ => lang.text("Other", "其他"),
+            }
+            .into()
+        })
+}
+
+pub(in crate::survivors) fn top_skill(
+    r: &Run,
+    spells: Option<&crate::ui_action::Spells>,
+    l: Locale,
+) -> Option<(u32, String, f64)> {
+    let row = rows(r).into_iter().find(|r| r.total > 0.)?;
+    Some((row.spell, spell_label(row.spell, spells, l), row.dps))
+}
+
 fn number(value: f64) -> String {
     if value >= 1e6 {
         format!("{:.2}M", value / 1e6)
@@ -221,21 +248,7 @@ fn paint(
     }
     for (i, row) in list.iter().enumerate() {
         let y = if result { 53. } else { 31. } + i as f32 * pitch;
-        let name = data::ABILITIES
-            .iter()
-            .find(|d| d.spell == row.spell)
-            .map(|d| hud::ability_name(d, spells, t.lang))
-            .unwrap_or_else(|| {
-                match row.spell {
-                    15473 => t.t("Shadowy Apparition", "暗影幻灵"),
-                    2818 => t.t("Deadly Poison", "致命毒药"),
-                    28158 => t.t("Venom Pool", "剧毒之池"),
-                    12654 => t.t("Ignite", "点燃"),
-                    23056 => t.t("Infernal", "地狱火"),
-                    _ => t.t("Other", "其他"),
-                }
-                .into()
-            });
+        let name = spell_label(row.spell, spells, t.lang);
         let school = spells
             .and_then(|s| s.catalog.get(row.spell))
             .map_or(0, |s| s.school as usize);

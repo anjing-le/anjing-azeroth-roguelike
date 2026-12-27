@@ -169,6 +169,7 @@ pub(super) struct TipBody;
 pub(super) enum UiAction {
     Resume,
     Suspend,
+    Poster,
     Language,
     MainMenu,
     Quit,
@@ -899,27 +900,42 @@ pub(super) fn setup_hud(
                 }
             });
             root.spawn((OverStats, centered(f, "", 15.0, DIM)));
-            root.spawn((
-                edged_button(UiAction::MainMenu, BUTTON, GOLD),
-                Node {
-                    width: Val::Px(260.0),
-                    justify_content: JustifyContent::Center,
-                    padding: UiRect::axes(Val::Px(20.0), Val::Px(11.0)),
-                    margin: UiRect::top(Val::Px(8.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    border_radius: BorderRadius::all(Val::Px(4.0)),
-                    ..default()
-                },
-                BoxShadow::new(
-                    Color::srgba(1.0, 0.7, 0.2, 0.35),
-                    Val::Px(0.0),
-                    Val::Px(0.0),
-                    Val::Px(0.0),
-                    Val::Px(16.0),
-                ),
-            ))
-            .with_children(|b| {
-                b.spawn((Words("Play again", "再来一局"), text(f, "", 22.0, GOLD)));
+            root.spawn(Node {
+                column_gap: px(16.),
+                ..default()
+            })
+            .with_children(|row| {
+                for (action, en, zh) in [
+                    (UiAction::Poster, "Battle record", "战绩总览卡"),
+                    (UiAction::MainMenu, "Play again", "再来一局"),
+                ] {
+                    row.spawn((
+                        edged_button(action, BUTTON, GOLD),
+                        Node {
+                            width: px(242.),
+                            height: px(48.),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(px(2.)),
+                            border_radius: BorderRadius::all(px(4.)),
+                            ..default()
+                        },
+                        BoxShadow::new(
+                            Color::srgba(1., 0.7, 0.2, 0.23),
+                            px(0.),
+                            px(0.),
+                            px(0.),
+                            px(12.),
+                        ),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Words(en, zh),
+                            text(f, "", 20., GOLD),
+                            bevy::ui::FocusPolicy::Pass,
+                        ));
+                    });
+                }
             });
             root.spawn((
                 button(UiAction::Quit, Color::NONE),
@@ -1346,6 +1362,7 @@ pub(super) fn looks_for(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn buttons(
+    album: Option<Res<super::poster::Album>>,
     mut presses: Query<
         (&Interaction, &UiAction, &BaseColor, &mut BackgroundColor),
         Changed<Interaction>,
@@ -1356,6 +1373,9 @@ pub(super) fn buttons(
     fonts: Res<HudFont>,
     phase: Res<State<Phase>>,
 ) {
+    if album.is_some_and(|a| a.open) {
+        return;
+    }
     for (interaction, action, base, mut bg) in &mut presses {
         match interaction {
             Interaction::Hovered => bg.0 = BUTTON_HOT,
@@ -1377,6 +1397,8 @@ pub(super) fn buttons(
 }
 
 pub(super) fn keys(
+    album: Option<Res<super::poster::Album>>,
+    lobby: Option<Res<super::menu::Lobby>>,
     focus: Res<super::settings::UiFocus>,
     keys: Res<ButtonInput<KeyCode>>,
     phase: Res<State<Phase>>,
@@ -1385,12 +1407,13 @@ pub(super) fn keys(
     mut run: ResMut<Run>,
     mut next: ResMut<NextState<Phase>>,
 ) {
-    if focus.typing || focus.modal || run.training_panel {
+    if focus.typing || focus.modal || run.training_panel || album.is_some_and(|a| a.open) {
         return;
     }
     match phase.get() {
         Phase::Menu => {
             if keys.just_pressed(KeyCode::Enter)
+                && !lobby.is_some_and(|x| x.daily_open)
                 && catalog.available(selection.map)
                 && start_run(&mut run, &mut selection)
             {
@@ -1723,13 +1746,26 @@ pub(super) fn refresh_hud(
     if let Ok(mut t) = texts.p4().single_mut() {
         **t = title;
     }
-    let summary = format!(
-        "{} {}  ·  {}   —   {}",
-        lang.race(run.race),
-        lang.class(run.class),
-        lang.map(selection.map_def()),
-        lang.text("Press Enter to play again", "按回车键再来一局"),
-    );
+    let summary = if let Some(day) = run
+        .daily
+        .as_ref()
+        .filter(|_| *phase.get() == Phase::GameOver)
+    {
+        format!(
+            "{}   ·   {}   ·   {}",
+            day.day,
+            day.title(*lang),
+            day.best(&account, *lang)
+        )
+    } else {
+        format!(
+            "{} {}  ·  {}   —   {}",
+            lang.race(run.race),
+            lang.class(run.class),
+            lang.map(selection.map_def()),
+            lang.text("Press Enter to play again", "按回车键再来一局"),
+        )
+    };
     if let Ok(mut t) = texts.p5().single_mut() {
         if **t != summary {
             **t = summary;
