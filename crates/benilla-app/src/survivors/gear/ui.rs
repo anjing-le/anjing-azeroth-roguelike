@@ -32,6 +32,10 @@ struct View {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::survivors) enum Action {
     Piece(usize, usize),
+    Batch(usize, usize),
+    Save(usize),
+    Load(usize),
+    Name(usize),
     Wear,
     Look,
     Outfit(bool),
@@ -58,23 +62,76 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 fn missing(a: &AccountSave) -> Vec<Piece> {
-    let mut items = Vec::new();
-    for tier in 1..TIERS {
-        for slot in 0..SLOTS {
-            let p = Piece {
-                class: a.active_class,
-                tier,
-                slot,
-            };
-            if !p.owned(a.hero())
-                && loot_table::sources(tier, slot)
-                    .any(|(z, _)| a.unlocked_zones.iter().any(|s| s == ZONES[z].key))
-            {
-                items.push(p);
+    let class = a.active_class;
+    (0..TIERS)
+        .flat_map(|tier| (0..SLOTS).map(move |slot| Piece { class, tier, slot }))
+        .chain(weapons::pieces(class))
+        .filter(|p| {
+            !p.owned(a.hero())
+                && a.unlocked_zones
+                    .iter()
+                    .any(|s| s == ZONES[p.source().0].key)
+        })
+        .collect()
+}
+
+fn preset(a: &mut AccountSave, n: usize, save: bool) {
+    use crate::survivors::profile::Preset;
+    let class = a.active_class;
+    let h = a.hero_mut();
+    if save {
+        h.presets[n] = Preset {
+            name: h.presets[n].name.clone(),
+            saved: true,
+            book: h.talent_loadouts[h.active_loadout].clone(),
+            choices: h.choices[h.active_loadout],
+            gear: h.equipped_gear.clone(),
+            looks: h.transmog_gear.clone(),
+            helm: h.cosmetic_helm.clone(),
+            cloak: h.cosmetic_cloak.clone(),
+        };
+    } else if h.presets[n].saved {
+        let p = &h.presets[n];
+        h.active_loadout = n;
+        h.talent_loadouts[n] = p.book.clone();
+        h.choices[n] = p.choices;
+        h.equipped_gear = p.gear.clone();
+        h.transmog_gear = p.looks.clone();
+        h.cosmetic_helm = p.helm.clone();
+        h.cosmetic_cloak = p.cloak.clone();
+        sets::normalize(class, h);
+    }
+}
+
+fn batch(a: &mut AccountSave, tier: usize, kind: usize) {
+    let class = a.active_class;
+    if tier >= TIERS {
+        return;
+    }
+    let h = a.hero_mut();
+    let slots = match kind {
+        0 => &solver::ARMOR[..4],
+        1 => &solver::ARMOR[4..],
+        2 => &solver::ARMOR[..],
+        _ => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9][..],
+    };
+    for &slot in slots {
+        let part = Piece { class, tier, slot };
+        if !part.owned(h) {
+            continue;
+        }
+        if kind == 3 {
+            h.transmog_gear[slot] = Some(part.key());
+            if slot == 0 {
+                h.cosmetic_helm = None;
             }
+            if slot == 2 {
+                h.cosmetic_cloak = None;
+            }
+        } else {
+            h.equipped_gear[slot] = Some(part.key());
         }
     }
-    items
 }
 
 fn apply(v: &mut View, a: &mut AccountSave, action: Action) {
@@ -90,26 +147,14 @@ fn apply(v: &mut View, a: &mut AccountSave, action: Action) {
         }
         Action::Wear | Action::Look => p.equip(a.hero_mut(), action == Action::Look),
         Action::Preview => v.preview = !v.preview,
-        Action::Outfit(look) => {
-            for slot in 0..SLOTS {
-                let part = Piece { slot, ..p };
-                if !part.owned(a.hero()) {
-                    continue;
-                }
-                let h = a.hero_mut();
-                if look {
-                    h.transmog_gear[slot] = Some(part.key());
-                    if slot == 0 {
-                        h.cosmetic_helm = None;
-                    }
-                    if slot == 2 {
-                        h.cosmetic_cloak = None;
-                    }
-                } else {
-                    h.equipped_gear[slot] = Some(part.key());
-                }
-            }
+        Action::Outfit(look) => batch(a, v.tier, if look { 3 } else { 2 }),
+        Action::Batch(t, kind) => {
+            v.tier = t;
+            batch(a, t, kind);
         }
+        Action::Save(n) => preset(a, n, true),
+        Action::Load(n) => preset(a, n, false),
+        Action::Name(_) => {}
         Action::Clear => {
             let h = a.hero_mut();
             h.transmog_gear = default();
@@ -136,18 +181,52 @@ fn apply(v: &mut View, a: &mut AccountSave, action: Action) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn click(
-    focus: Res<UiFocus>,
+    mut focus: ResMut<UiFocus>,
     clicks: Res<GlueClicks>,
     mut v: ResMut<View>,
     mut a: ResMut<AccountSave>,
-    buttons: Query<(Entity, &Action)>,
+    buttons: Query<(Entity, &Action, &Interaction)>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    time: Res<Time<Real>>,
+    mut room: ResMut<crate::survivors::menu::Room>,
+    mut last: Local<Option<(usize, f32)>>,
 ) {
-    if focus.modal {
+    if focus.modal || focus.typing {
         return;
     }
-    if let Some((_, action)) = buttons.iter().find(|(e, _)| clicks.hit(*e)) {
-        apply(&mut v, &mut a, *action);
+    if mouse.just_pressed(MouseButton::Right) {
+        for (_, action, interaction) in &buttons {
+            if *interaction == Interaction::None {
+                continue;
+            }
+            if let Action::Piece(tier, slot) = *action {
+                let piece = Piece {
+                    class: a.active_class,
+                    tier,
+                    slot,
+                };
+                if piece.owned(a.hero()) {
+                    a.hero_mut().equipped_gear[slot] = Some(piece.key());
+                }
+                apply(&mut v, &mut a, *action);
+                return;
+            }
+        }
+    }
+    if let Some((_, action, _)) = buttons.iter().find(|(e, _, _)| clicks.hit(*e)) {
+        if let Action::Name(n) = *action {
+            let now = time.elapsed_secs();
+            if last.is_some_and(|(i, t)| i == n && now - t <= 0.45) {
+                room.begin_preset(n, &a.hero().presets[n].name, &mut focus);
+                *last = None;
+            } else {
+                *last = Some((n, now));
+            }
+        } else {
+            apply(&mut v, &mut a, *action);
+        }
     }
 }
 
@@ -198,6 +277,7 @@ fn draw(
     items: Option<Res<crate::entities::ItemDisplays>>,
     spells: Option<Res<crate::ui_action::Spells>>,
     difficulty: Res<DifficultyPick>,
+    room: Res<crate::survivors::menu::Room>,
 ) {
     let Some((parent, tab, node)) = tab.iter().find(|(_, t, _)| {
         matches!(
@@ -209,6 +289,7 @@ fn draw(
     };
     if !pages.is_empty()
         && !v.is_changed()
+        && !room.is_changed()
         && !a.is_changed()
         && !lang.is_changed()
         && !difficulty.is_changed()
@@ -232,7 +313,7 @@ fn draw(
     let child = cmd
         .spawn((Page, at(0., 0., w, H)))
         .with_children(|p| match tab.0 {
-            ArmoryTab::Collection => collection(p, t, &a, &v, w, &mut icons),
+            ArmoryTab::Collection => collection(p, t, &a, &v, w, &mut icons, &room, &font),
             ArmoryTab::Drops => drops(p, t, &a, &v, w, &mut icons, &difficulty.0),
             ArmoryTab::Codex => codex_page(p, t, &a, &v, w, &mut icons, spells.as_deref()),
             _ => {}
@@ -241,6 +322,7 @@ fn draw(
     cmd.entity(parent).add_child(child);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collection(
     p: &mut ChildSpawnerCommands,
     t: Theme,
@@ -248,17 +330,20 @@ fn collection(
     v: &View,
     w: f32,
     icons: &mut Icons,
+    room: &crate::survivors::menu::Room,
+    fonts: &HudFont,
 ) {
-    let c = a.active_class;
+    let class = a.active_class;
     let h = a.hero();
-    let side = 322.;
-    let left = if v.preview { side } else { w - side - 14. };
+    let side = 294.;
+    let left = if v.preview { side } else { w - side - 10. };
     let selected = Piece {
-        class: c,
+        class,
         tier: v.tier,
         slot: v.slot,
     };
-    let counts = sets::counts(c, h);
+    let counts = sets::counts(class, h);
+    let unowned = missing(a).len();
     if v.preview {
         p.spawn((
             at(side, 0., w - 2. * side, H),
@@ -266,299 +351,250 @@ fn collection(
             Interaction::default(),
         ));
     }
-    let name = t.lang.class(&data::CLASSES[c]);
-    let missing = missing(a);
-    p.spawn(frame(at(0., 0., left, H), EDGE, DARK))
-        .with_children(|l| {
+    p.spawn(frame(at(0.,0.,left,H),EDGE,DARK)).with_children(|l|{
+        recommend_button(l,t,9.,5.,155.);
+        t.button(l,at(left-119.,6.,109.,34.),Action::Preview,if v.preview{t.t("All items","返回总表")}else{t.t("3D view","试衣间")},v.preview);
+        if v.preview{
+            for (tier,n) in counts.into_iter().enumerate(){
+                let piece=Piece{class,tier,slot:v.slot};
+                t.button(l,at(10.,51.+48.*tier as f32,left-22.,42.),Action::Piece(tier,v.slot),
+                    format!("{}   {}   {n}/8",text(t.lang,TIER_NAMES[tier]),piece.set_name(t.lang,h.race)),tier==v.tier);
+            }
+            for (i,part) in weapons::pieces(class).enumerate(){
+                t.button(l,at(10.,395.+43.*i as f32,left-22.,39.),Action::Piece(part.tier,9),part.label(t.lang,h.race),part==selected);
+            }
+            t.center(l,at(8.,533.,left-16.,42.),t.t("Drag the character to rotate.","拖动角色旋转模型"),14.,MUTE);
+            return;
+        }
+        t.center(l,at(169.,6.,left-416.,34.),t.t("Left: inspect    Right: equip","左键看详情    右键直接穿戴"),14.,MUTE);
+        t.button(l,at(left-248.,6.,122.,34.),Action::Track,format!("{} {unowned}",t.t("Missing","追踪缺件")),false);
+        for (i,label) in SLOT_NAMES.into_iter().enumerate(){
+            t.center(l,at(90.+i as f32*46.,44.,46.,24.),text(t.lang,label),12.,GOLD);
+        }
+        let bx=554.;
+        let bw=(left-bx-12.)*0.5;
+        for (tier,n) in counts.into_iter().enumerate() {
+            let y=71.+tier as f32*49.;
+            let part=Piece{class,tier,slot:0};
+            t.center(l,at(4.,y,84.,21.),text(t.lang,TIER_NAMES[tier]),14.,if n>=2{GREEN}else{GOLD});
+            t.center(l,at(4.,y+21.,84.,22.),format!("{n}/8"),14.,if n>=4{GREEN}else{MUTE});
+            for slot in 0..SLOTS{
+                let piece=Piece{slot,..part};
+                cell_button(l,t,a,piece,piece==selected,91.+slot as f32*46.,y,icons);
+            }
+            for (k,caption) in [t.t("Upper 4","穿上半4件"),t.t("Lower 4","穿下半4件"),t.t("Full set","穿整套"),t.t("Set look","整套幻化")].into_iter().enumerate(){
+                t.button(l,at(bx+(k%2) as f32*bw,y+(k/2) as f32*23.,bw-3.,21.),Action::Batch(tier,k),caption,false);
+            }
+        }
+        line(l,at(8.,417.,left-16.,1.),EDGE);
+        let col=(left-18.)/3.;
+        for (i,part) in weapons::pieces(class).enumerate(){
+            let x=9.+i as f32*col;
+            cell_button(l,t,a,part,part==selected,x,425.,icons);
+            t.label(l,at(x+50.,425.,col-56.,43.),part.label(t.lang,h.race),15.,if part.owned(h){part.tint(a)}else{MUTE});
+        }
+        line(l,at(8.,477.,left-16.,1.),EDGE);
+        t.center(l,at(7.,482.,left-14.,26.),t.t("Loadouts   ·   Talents, armor, weapon and looks   ·   Double-click a name, then Enter","流派预设    ·    天赋、防具、武器与幻化    ·    双击名称编辑，回车确认"),14.,GOLD);
+        for (n,plan) in h.presets.iter().enumerate(){
+            let x=9.+n as f32*col;
+            let draft=room.draft_for(n);
+            let title=draft.clone().unwrap_or_else(||if plan.name.is_empty(){format!("{} {}",t.t("Preset","方案"),n+1)}else{plan.name.clone()});
+            let caption=if !title.is_ascii() && fonts.has_zh{Theme{font:&fonts.zh,..t}}else{t};
+            caption.button(l,at(x,515.,col-116.,51.),Action::Name(n),title,draft.is_some());
+            t.button(l,at(x+col-113.,515.,51.,51.),Action::Save(n),t.t("Save","保存"),false);
+            t.button(l,at(x+col-59.,515.,51.,51.),Action::Load(n),t.t("Load","载入"),plan.saved);
+        }
+    });
+    p.spawn(frame(at(w - side, 0., side, H), EDGE, DARK))
+        .with_children(|r| {
+            let owned = selected.owned(h);
+            let rank = selected.rank(a);
+            let tint = selected.tint(a);
+            let visual = selected.visual(h.race);
+            icons.item(r, at(12., 14., 46., 46.), visual.display, owned);
             t.label(
-                l,
-                at(18., 10., left - 132., 30.),
+                r,
+                at(66., 6., side - 76., 46.),
+                selected.label(t.lang, h.race),
+                17.,
+                tint,
+            );
+            t.label(
+                r,
+                at(66., 49., side - 76., 22.),
                 format!(
-                    "{}  ·  {}   {}/70",
-                    name,
-                    t.t("Sets", "收藏"),
-                    h.collected_gear.len()
-                ),
-                20.,
-                GOLD,
-            );
-            t.button(
-                l,
-                at(left - 120., 9., 104., 33.),
-                Action::Preview,
-                if v.preview {
-                    t.t("Matrix", "完整矩阵")
-                } else {
-                    t.t("3D view", "试衣间")
-                },
-                v.preview,
-            );
-            if v.preview {
-                let cell = (left - 30.) / 5.;
-                for (tier, n) in counts.into_iter().enumerate() {
-                    let piece = Piece { tier, ..selected };
-                    let name = format!(
-                        "{}    {}    {}/10",
-                        text(t.lang, TIER_NAMES[tier]),
-                        piece.set_name(t.lang, h.race),
-                        n
-                    );
-                    t.button(
-                        l,
-                        at(16., 56. + tier as f32 * 39., left - 32., 34.),
-                        Action::Piece(tier, v.slot),
-                        name,
-                        v.tier == tier,
-                    );
-                }
-                for (s, slot_name) in SLOT_NAMES.iter().enumerate() {
-                    let (x, y) = (16. + (s % 5) as f32 * cell, 340. + (s / 5) as f32 * 74.);
-                    let part = Piece {
-                        slot: s,
-                        ..selected
-                    };
-                    t.center(l, at(x, y, cell, 18.), text(t.lang, *slot_name), 12., MUTE);
-                    cell_button(l, t, h, part, part == selected, x + 6., y + 22., icons);
-                }
-            } else {
-                let cell = (left - 134.) / 10.;
-                for (i, n) in SLOT_NAMES.iter().enumerate() {
-                    t.center(
-                        l,
-                        at(116. + i as f32 * cell, 53., cell, 20.),
-                        text(t.lang, *n),
-                        13.,
-                        MUTE,
-                    );
-                }
-                for tier in 0..TIERS {
-                    let y = 81. + tier as f32 * 55.;
-                    let piece = Piece { tier, ..selected };
-                    let col = sets::color(tier);
-                    t.label(
-                        l,
-                        at(14., y, 102., 21.),
-                        piece.set_name(t.lang, h.race),
-                        14.,
-                        col,
-                    );
-                    t.label(
-                        l,
-                        at(14., y + 22., 102., 20.),
-                        format!("{}  {}/10", text(t.lang, TIER_NAMES[tier]), counts[tier]),
-                        12.,
-                        MUTE,
-                    );
-                    for s in 0..SLOTS {
-                        let part = Piece { slot: s, ..piece };
-                        cell_button(
-                            l,
-                            t,
-                            h,
-                            part,
-                            part == selected,
-                            116. + s as f32 * cell + (cell - 44.) / 2.,
-                            y,
-                            icons,
-                        );
+                    "{}  ·  {}",
+                    text(t.lang, sets::rank_name(rank)),
+                    if owned {
+                        t.t("Collected", "已收藏")
+                    } else {
+                        t.t("Missing", "未获得")
                     }
-                }
+                ),
+                14.,
+                if owned { GREEN } else { MUTE },
+            );
+            let (attack, hp) = sets::stats(rank, v.slot);
+            t.label(
+                r,
+                at(13., 76., side - 26., 26.),
+                format!(
+                    "{} +{attack:.1}%    {} +{hp:.1}%",
+                    t.t("Damage", "伤害"),
+                    t.t("Health", "生命")
+                ),
+                15.,
+                PALE,
+            );
+            line(r, at(11., 109., side - 23., 1.), EDGE);
+            if let Some(weapon) = selected.weapon() {
+                let stage = 1 + u8::from(rank >= 2) + u8::from(rank == 5);
                 t.label(
-                    l,
-                    at(15., 466., left - 30., 20.),
+                    r,
+                    at(13., 117., side - 27., 30.),
+                    format!("{}   {stage}/3", t.t("Artifact", "神兵机制")),
+                    18.,
+                    GOLD,
+                );
+                t.label(
+                    r,
+                    at(13., 151., side - 27., 50.),
+                    text(t.lang, weapon.description()),
+                    15.,
+                    GREEN,
+                );
+                t.label(
+                    r,
+                    at(13., 204., side - 27., 52.),
                     t.t(
-                        "W  Equipped     L  Pinned look     Dim  Undiscovered",
-                        "穿  已穿戴       观  已固定外观       暗色  未收藏",
+                        "Normal / Heroic II / V activate ranks 1 / 2 / 3.",
+                        "普通、英雄 II、英雄 V 分别开启一、二、三阶。",
                     ),
                     14.,
                     MUTE,
                 );
+            } else {
+                let n = counts[v.tier];
+                t.label(
+                    r,
+                    at(13., 117., side - 27., 30.),
+                    format!("{}   {n}/8", text(t.lang, TIER_NAMES[v.tier])),
+                    17.,
+                    GOLD,
+                );
+                for (i, bonus) in sets::BONUSES[v.tier].iter().enumerate() {
+                    let need = 2 + i * 2;
+                    t.label(
+                        r,
+                        at(13., 143. + i as f32 * 46., side - 26., 48.),
+                        format!("({}/{need})  {}", n.min(need), text(t.lang, *bonus)),
+                        14.,
+                        if n >= need { GREEN } else { MUTE },
+                    );
+                }
+                t.label(
+                    r,
+                    at(13., 242., side - 27., 25.),
+                    t.t("Only the eight armor slots count.", "仅八件防具计入套装。"),
+                    13.,
+                    MUTE,
+                );
             }
-            line(l, at(15., 498., left - 30., 1.), EDGE);
+            line(r, at(11., 273., side - 23., 1.), EDGE);
+            let (zone, boss) = selected.source();
+            let z = &ZONES[zone];
+            let time = TIMES[boss];
             t.label(
-                l,
-                at(15., 508., left - 30., 20.),
+                r,
+                at(13., 282., side - 28., 27.),
+                text(t.lang, z.name),
+                16.,
+                GOLD,
+            );
+            t.label(
+                r,
+                at(13., 310., side - 28., 39.),
                 format!(
-                    "{}   {}",
-                    t.t("Missing in open regions", "已开放区域尚缺"),
-                    missing.len()
+                    "{}:{:02}   {}",
+                    time / 60,
+                    time % 60,
+                    text(t.lang, z.bosses[boss])
                 ),
                 15.,
-                GOLD,
-            );
-            t.button(
-                l,
-                at(15., 538., left - 30., 32.),
-                Action::Track,
-                if missing.is_empty() {
-                    t.t("All collected", "已全部收集")
-                } else {
-                    t.t("Track next missing piece", "追踪下一件缺失装备")
-                },
-                false,
-            );
-        });
-    p.spawn(frame(at(w - side, 0., side, H), EDGE, DARK))
-        .with_children(|b| {
-            let x = 16.;
-            let sw = side - 2. * x;
-            let col = sets::color(v.tier);
-            let key = selected.key();
-            let owned = selected.owned(h);
-            icons.item(
-                b,
-                at(x, 16., 52., 52.),
-                selected.visual(h.race).display,
-                true,
-            );
-            t.label(
-                b,
-                at(80., 10., sw - 62., 46.),
-                selected.label(t.lang, h.race),
-                17.,
-                col,
-            );
-            t.label(
-                b,
-                at(80., 50., sw - 62., 20.),
-                if owned {
-                    t.t("Collected", "已收藏")
-                } else {
-                    t.t("Not found", "尚未获得")
-                },
-                14.,
-                if owned { GREEN } else { MUTE },
-            );
-            let (attack, hp) = sets::stats(v.tier, v.slot);
-            t.label(
-                b,
-                at(x, 80., sw, 24.),
-                format!(
-                    "{} +{}%      {} +{}%",
-                    t.t("Damage", "伤害"),
-                    attack,
-                    t.t("Max HP", "生命上限"),
-                    hp
-                ),
-                16.,
                 PALE,
             );
-            line(b, at(x, 114., sw, 1.), EDGE);
             t.label(
-                b,
-                at(x, 123., sw, 25.),
-                format!(
-                    "{}   ·   {}/10",
-                    selected.set_name(t.lang, h.race),
-                    counts[v.tier]
+                r,
+                at(13., 349., side - 28., 43.),
+                t.t(
+                    "Clear this region on Heroic to upgrade all its drops.",
+                    "通关原产地英雄难度，自动提升本区全部装备品质。",
                 ),
-                18.,
-                col,
+                14.,
+                MUTE,
             );
-            for (i, bonus) in sets::BONUSES[v.tier].iter().enumerate() {
-                let n = 2 * (i + 1);
-                t.label(
-                    b,
-                    at(x, 151. + i as f32 * 41., sw, 39.),
-                    format!("({n})  {}", text(t.lang, *bonus)),
-                    15.,
-                    if counts[v.tier] >= n { GREEN } else { MUTE },
-                );
-            }
-            line(b, at(x, 282., sw, 1.), EDGE);
-            t.label(
-                b,
-                at(x, 292., sw, 22.),
-                t.t("Sources", "获取途径"),
-                16.,
-                GOLD,
-            );
-            if v.tier == 0 {
-                t.label(
-                    b,
-                    at(x, 318., sw, 28.),
-                    t.t("Starter collection", "创建角色时获得"),
-                    15.,
-                    PALE,
-                );
-            }
-            for (n, (zone, boss)) in loot_table::sources(v.tier, v.slot).enumerate() {
-                let z = &ZONES[zone];
-                t.label(
-                    b,
-                    at(x, 315. + n as f32 * 37., sw, 37.),
-                    format!(
-                        "{} · {}",
-                        text(t.lang, z.name),
-                        text(t.lang, z.bosses[boss])
-                    ),
-                    14.,
-                    PALE,
-                );
-            }
-            let ww = (sw - 10.) / 2.;
+            let key = selected.key();
+            let worn = h.equipped_gear[v.slot].as_ref() == Some(&key);
+            let pinned = h.transmog_gear[v.slot].as_ref() == Some(&key);
             if owned {
-                let worn = h.equipped_gear[v.slot].as_ref() == Some(&key);
-                let pinned = h.transmog_gear[v.slot].as_ref() == Some(&key);
                 t.button(
-                    b,
-                    at(x, 399., ww, 36.),
+                    r,
+                    at(10., 402., 133., 37.),
                     Action::Wear,
                     if worn {
                         t.t("Unequip", "脱下")
                     } else {
-                        t.t("Equip", "穿 · 装备")
+                        t.t("Equip", "穿戴")
                     },
                     worn,
                 );
                 t.button(
-                    b,
-                    at(x + ww + 10., 399., ww, 36.),
+                    r,
+                    at(149., 402., 133., 37.),
                     Action::Look,
                     if pinned {
                         t.t("Unpin", "解除幻化")
                     } else {
-                        t.t("Use look", "观 · 幻化")
+                        t.t("Use look", "单件幻化")
                     },
                     pinned,
                 );
             } else {
                 t.center(
-                    b,
-                    at(x, 399., sw, 36.),
-                    t.t("Open the boss chest to collect", "开启对应首领宝箱获取"),
+                    r,
+                    at(10., 402., side - 20., 37.),
+                    t.t("Open this boss's chest", "开启对应首领宝箱获取"),
                     15.,
-                    MUTE,
+                    GOLD,
+                );
+            }
+            if v.tier < TIERS {
+                t.button(
+                    r,
+                    at(10., 448., 133., 36.),
+                    Action::Outfit(false),
+                    t.t("Equip set", "穿整套"),
+                    false,
+                );
+                t.button(
+                    r,
+                    at(149., 448., 133., 36.),
+                    Action::Outfit(true),
+                    t.t("Set look", "整套幻化"),
+                    false,
                 );
             }
             t.button(
-                b,
-                at(x, 447., ww, 34.),
-                Action::Outfit(false),
-                t.t("Equip set", "穿戴已收集套装"),
-                false,
-            );
-            t.button(
-                b,
-                at(x + ww + 10., 447., ww, 34.),
-                Action::Outfit(true),
-                t.t("Use set look", "幻化已收集套装"),
-                false,
-            );
-            t.button(
-                b,
-                at(x, 491., sw, 34.),
+                r,
+                at(10., 494., side - 22., 34.),
                 Action::Clear,
-                t.t("Clear all looks", "清空所有幻化"),
+                t.t("Clear all looks", "清除全部幻化"),
                 false,
             );
             t.center(
-                b,
-                at(x, 531., sw, 43.),
-                t.t(
-                    "Only worn pieces grant stats.\nPinned looks stay when gear changes.",
-                    "只有穿戴才获得属性和套装效果。\n固定的外观不随装备更换。",
-                ),
+                r,
+                at(10., 532., side - 22., 42.),
+                t.t("W = equipped   L = appearance", "穿为属性，观为独立外观"),
                 13.,
                 MUTE,
             );
@@ -569,13 +605,14 @@ fn collection(
 fn cell_button(
     p: &mut ChildSpawnerCommands,
     t: Theme,
-    h: &crate::survivors::profile::HeroProfile,
+    a: &AccountSave,
     part: Piece,
     selected: bool,
     x: f32,
     y: f32,
     icons: &mut Icons,
 ) {
+    let h = a.hero();
     let key = part.key();
     let worn = h.equipped_gear[part.slot].as_ref() == Some(&key);
     let pinned = h.transmog_gear[part.slot].as_ref() == Some(&key);
@@ -583,7 +620,7 @@ fn cell_button(
     let edge = if selected {
         GOLD
     } else if owned {
-        sets::color(part.tier)
+        part.tint(a)
     } else {
         Color::srgb(0.3, 0.27, 0.26)
     };
@@ -624,16 +661,9 @@ fn count(a: &AccountSave, zone: usize) -> (usize, usize) {
     let mut total = 0;
     let mut found = 0;
     for b in 0..5 {
-        for slot in loot_table::slots(zone, b) {
+        for p in loot_table::drops(a.active_class, zone, b) {
             total += 1;
-            found += usize::from(
-                Piece {
-                    class: a.active_class,
-                    tier: ZONES[zone].tier,
-                    slot,
-                }
-                .owned(a.hero()),
-            );
+            found += usize::from(p.owned(a.hero()));
         }
     }
     (found, total)
@@ -720,16 +750,18 @@ fn drops(
             r.spawn(frame(at(10.,y,rw-20.,77.),if b==4{EDGE}else{Color::srgb(0.21,0.16,0.10)},DIM)).with_children(|row|{
                 t.label(row,at(8.,2.,49.,70.),format!("{}:{:02}",time/60,time%60),15.,GOLD);
                 t.label(row,at(61.,2.,x-77.,70.),text(t.lang,z.bosses[b]),15.,if b==4{GOLD}else{PALE});
-                for (j,slot) in loot_table::slots(v.zone,b).enumerate(){
-                    let top=if v.zone==10{3.+j as f32*36.}else{21.};
-                    let piece=Piece{class,tier,slot};
+                let items=loot_table::drops(class,v.zone,b).collect::<Vec<_>>();
+                let height=(71./items.len().max(1) as f32).min(34.);
+                let start=(74.-height*items.len() as f32)*0.5;
+                for (j,piece) in items.into_iter().enumerate(){
+                    let top=start+j as f32*height;
                     let entry=Entry{piece,zone:v.zone,boss:b};
                     let got=piece.owned(h);
-                    icons.item(row,at(x-10.,top+1.,31.,31.),piece.visual(h.race).display,true);
-                    t.label(row,at(x+28.,top,rw*0.21-34.,32.),text(t.lang,SLOT_NAMES[slot]),15.,color);
-                    t.label(row,at(rw*0.615-9.,top,82.,32.),format!("{:.1}%",100.*entry.target(a,mult)),15.,PALE);
-                    t.label(row,at(rw*0.75-10.,top,82.,32.),format!("{:.1}%",100.*entry.next(a,mult)),15.,GOLD);
-                    t.label(row,at(rw*0.875-10.,top,74.,32.),if got{t.t("Yes","已收藏")}else{t.t("No","未获得")},14.,if got{GREEN}else{MUTE});
+                    icons.item(row,at(x-10.,top+1.,height-2.,height-2.),piece.visual(h.race).display,true);
+                    t.label(row,at(x+26.,top,rw*0.23-30.,height),piece.weapon().map_or(text(t.lang,SLOT_NAMES[piece.slot]),|w|text(t.lang,w.name)),if piece.weapon().is_some(){11.}else{14.},piece.tint(a));
+                    t.label(row,at(rw*0.615-9.,top,82.,height),format!("{:.1}%",100.*entry.target(a,mult)),15.,PALE);
+                    t.label(row,at(rw*0.75-10.,top,82.,height),format!("{:.1}%",100.*entry.next(a,mult)),15.,GOLD);
+                    t.label(row,at(rw*0.875-10.,top,74.,height),if got{t.t("Yes","已收藏")}else{t.t("No","未获得")},14.,if got{GREEN}else{MUTE});
                 }
             });
         }

@@ -2,10 +2,15 @@
 //! enter the new run. Relics are the inverse: the discovery persists, the power does not.
 mod codex;
 pub(super) mod loot_table;
+mod planner;
 mod sets;
+mod solver;
 #[cfg(test)]
 mod tests;
 mod ui;
+pub(super) use planner::{active_sets, recommend_button};
+mod weapons;
+pub(super) use weapons::offhand;
 
 use super::{
     abilities::{self, Hit, Params, PendingHits},
@@ -32,12 +37,6 @@ fn text(lang: Locale, s: Name) -> &'static str {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Loadout {
-    four: [bool; 7],
-    six: Option<usize>,
-    casts: u32,
-    mend_ready: f32,
-    leech_left: f32,
-    leech_reset: f32,
     mutations: HashMap<u32, Mutation>,
     relics: HashSet<Relic>,
     receipts: std::collections::VecDeque<Receipt>,
@@ -52,7 +51,7 @@ struct Receipt {
 
 pub(super) fn plugin(app: &mut App) {
     app.insert_resource(sets::catalog())
-        .add_plugins(ui::plugin)
+        .add_plugins((ui::plugin, planner::plugin))
         .add_systems(OnEnter(Phase::Playing), equip.in_set(RunSetup))
         .add_systems(
             Update,
@@ -63,7 +62,7 @@ pub(super) fn plugin(app: &mut App) {
         );
 }
 fn equip(mut run: ResMut<Run>, a: Res<AccountSave>) {
-    sets::apply(&mut run.bonuses, a.active_class, a.hero());
+    sets::apply(&mut run.bonuses, &a);
 }
 fn rewards(
     mut run: ResMut<Run>,
@@ -169,15 +168,6 @@ impl Loadout {
             _ => {}
         }
     }
-    fn finisher(&mut self) -> Option<usize> {
-        let tier = self.six?;
-        self.casts += 1;
-        if self.casts < [8, 7, 6, 6, 5, 5, 4][tier] {
-            return None;
-        }
-        self.casts = 0;
-        Some(tier)
-    }
 }
 
 fn ward(run: &mut Run, scale: f32) {
@@ -201,8 +191,7 @@ pub(super) fn after_cast(
     hits: &mut MessageWriter<Hit>,
 ) {
     let power = run.bonuses.gear.mutations.get(&d.spell).copied();
-    let finish = run.bonuses.gear.finisher();
-    if power.is_none() && finish.is_none() {
+    if power.is_none() {
         return;
     }
     let mult = run.stats().might;
@@ -224,35 +213,6 @@ pub(super) fn after_cast(
             });
         }
     };
-    if let Some(t) = finish {
-        let effect = [
-            Effect::Slow(0.55, 1.5),
-            Effect::Root(1.5),
-            Effect::None,
-            Effect::Fear(2.),
-            Effect::Stun(1.5),
-            Effect::Weaken(0.55, 3.),
-            Effect::Execute(0.35),
-        ][t];
-        let key = [
-            "thunder_clap",
-            "frost_nova",
-            "blast_wave",
-            "psychic_scream",
-            "holy_wrath",
-            "holy_nova",
-            "arcane_explosion",
-        ][t];
-        if t == 5 {
-            ward(run, 0.12)
-        }
-        pulse(
-            data::ability(key).spell,
-            8. + t as f32,
-            28. + t as f32 * 14.,
-            effect,
-        );
-    }
     match power {
         Some(Guard) => {
             ward(run, 0.15);
@@ -287,42 +247,10 @@ fn burn(h: &mut Hit, time: f32) {
     h.dot_dur = h.dot_dur.max(time);
 }
 
-pub(super) fn impact(run: &mut Run, h: &mut Hit, en: &mut Enemy, dist: f32) {
+pub(super) fn impact(run: &mut Run, h: &mut Hit, en: &mut Enemy, _dist: f32) {
     let now = run.elapsed;
-    let gear = &mut run.bonuses.gear;
+    let gear = &run.bonuses.gear;
     let mut heal = 0.;
-    if gear.four[0] && now >= gear.mend_ready {
-        gear.mend_ready = now + 3.;
-        heal += 3.;
-    }
-    if gear.four[1] && dist <= 5. {
-        h.damage *= 1.2;
-        h.dot *= 1.2;
-    }
-    if gear.four[2] && h.crit {
-        burn(h, 3.);
-    }
-    if gear.four[3] && (en.stun_t > 0. || en.root_t > 0. || en.slow_t > 0. || en.fear_t > 0.) {
-        h.damage *= 1.30;
-        h.dot *= 1.30;
-    }
-    if gear.four[4] && en.boss {
-        h.damage *= 1.35;
-        h.dot *= 1.35;
-    }
-    if gear.four[5] {
-        if now >= gear.leech_reset {
-            gear.leech_reset = now + 1.;
-            gear.leech_left = 6.;
-        }
-        let leech = (h.damage.min(en.hp) * 0.08).min(gear.leech_left);
-        heal += leech;
-        gear.leech_left -= leech;
-    }
-    if gear.four[6] && en.hp <= 0.5 * en.max_hp {
-        h.damage *= 1.4;
-        h.dot *= 1.4;
-    }
     match gear.mutations.get(&h.spell) {
         Some(Brand) => burn(h, 4.),
         Some(Ice) => en.root_t = en.root_t.max(if en.boss { 0.45 } else { 1.5 }),
@@ -345,5 +273,37 @@ pub(super) fn impact(run: &mut Run, h: &mut Hit, en: &mut Enemy, dist: f32) {
     }
     if heal > 0. {
         run.hp = (run.hp + heal).min(run.stats().max_hp);
+    }
+}
+
+/// PLAYER_VISIBLE_ITEM enchant slot zero feeds the regular DBC item-glow resolver.
+pub(super) fn enchants(a: &AccountSave) -> [u32; 3] {
+    let profile = a.hero();
+    let Some(p) = profile.equipped_gear[9]
+        .as_ref()
+        .and_then(|k| Piece::decode(a.active_class, k))
+    else {
+        return [0; 3];
+    };
+    if p.rank(a) < 3 {
+        return [0; 3];
+    }
+    let v = profile.transmog_gear[9]
+        .as_ref()
+        .and_then(|k| Piece::decode(a.active_class, k))
+        .unwrap_or(p)
+        .visual(profile.race);
+    let id = if p.rank(a) == 5 {
+        803
+    } else if v.subclass == 10 {
+        2504
+    } else {
+        1900
+    };
+    match v.inventory_type {
+        15 => [0, 0, id],
+        14 => [0, id, 0],
+        _ if offhand(profile, a.active_class).is_some() => [id, id, 0],
+        _ => [id, 0, 0],
     }
 }

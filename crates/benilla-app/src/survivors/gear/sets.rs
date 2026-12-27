@@ -130,17 +130,9 @@ const SETS: [[Name; 7];9] = [
     [("Novice","新手"),("Wildheart","野性之心"),("Cenarion","塞纳里奥"),("Stormrage","怒风"),("Sanctuary","圣装"),("Feralheart","狂野之心"),("Dreamwalker","梦游者")],
 ];
 #[rustfmt::skip]
-const WEAPONS:[Name;9]=[
-    ("Thunderfury","雷霆之怒，逐风者的祝福之剑"),("Corrupted Ashbringer","堕落的灰烬使者"),
-    ("Rhok'delar","伦鲁迪洛尔，上古守护者的长弓"),("Thunderfury","雷霆之怒，逐风者的祝福之剑"),
-    ("Benediction","祈福"),("Sulfuras","萨弗拉斯，炎魔拉格纳罗斯之手"),
-    ("Atiesh","埃提耶什，守护者的传说之杖"),("Atiesh","埃提耶什，守护者的传说之杖"),
-    ("Atiesh","埃提耶什，守护者的传说之杖"),
-];
-#[rustfmt::skip]
 pub(super) const SLOT_NAMES:[Name;10]=[("Head","头部"),("Shoulder","肩部"),("Back","背部"),("Chest","胸部"),("Wrist","手腕"),("Hands","手部"),("Waist","腰部"),("Legs","腿部"),("Feet","脚部"),("Weapon","武器")];
 #[rustfmt::skip]
-pub(super) const TIER_NAMES:[Name;7]=[("Common","普通"),("Dungeon","优秀"),("T1","精良 T1"),("T2","史诗 T2"),("PvP","军衔"),("T0.5","T0.5"),("T3","传说 T3")];
+pub(super) const TIER_NAMES:[Name;7]=[("Journey","启程"),("Wilds","荒野"),("Molten","熔火 T1"),("Blackwing","黑翼 T2"),("Warlord","督军 PvP"),("Dusk","幽暗 T0.5"),("Naxx","纳克 T3")];
 
 pub(in crate::survivors) fn color(tier: usize) -> Color {
     let [r, g, b] = [
@@ -182,13 +174,13 @@ impl Piece {
         }
         let tier = fields.next()?.parse().ok()?;
         let slot = fields.next()?.parse().ok()?;
-        (tier < TIERS && slot < SLOTS && fields.next().is_none()).then_some(Self {
-            class,
-            tier,
-            slot,
-        })
+        ((tier < TIERS && slot < SLOTS || tier < TIERS + 3 && slot == 9) && fields.next().is_none())
+            .then_some(Self { class, tier, slot })
     }
     pub(super) fn set_name(self, lang: Locale, race: u8) -> &'static str {
+        if let Some(w) = self.weapon() {
+            return text(lang, w.name);
+        }
         if self.tier == PVP {
             if horde(race) {
                 lang.text("High Warlord", "高阶督军")
@@ -200,8 +192,8 @@ impl Piece {
         }
     }
     pub(in crate::survivors) fn label(self, lang: Locale, race: u8) -> String {
-        if self.slot == 9 && self.tier == 6 {
-            return text(lang, WEAPONS[self.class]).into();
+        if let Some(w) = self.weapon() {
+            return text(lang, w.name).into();
         }
         let set = self.set_name(lang, race);
         let slot = text(lang, SLOT_NAMES[self.slot]);
@@ -212,6 +204,9 @@ impl Piece {
         }
     }
     pub(super) fn visual(self, race: u8) -> GearVisual {
+        if let Some(w) = self.weapon() {
+            return w.visual();
+        }
         let c = self.class;
         let display = if self.tier == PVP && horde(race) {
             HORDE[c][self.slot]
@@ -255,7 +250,7 @@ impl Piece {
         }
     }
     pub(super) fn owned(self, h: &HeroProfile) -> bool {
-        self.tier == 0 || h.collected_gear.contains(&self.key())
+        h.collected_gear.contains(&self.key())
     }
     /// A look can be pinned even when no item is worn. A second press clears the pin.
     pub(super) fn equip(self, h: &mut HeroProfile, look: bool) {
@@ -283,6 +278,9 @@ impl Piece {
 pub(super) fn catalog() -> GearCatalog {
     let mut cat = GearCatalog::default();
     for class in 0..data::CLASSES.len() {
+        for p in weapons::pieces(class) {
+            cat.0.insert(p.key(), p.visual(1));
+        }
         for tier in 0..TIERS {
             for slot in 0..SLOTS {
                 let p = Piece { class, tier, slot };
@@ -301,14 +299,6 @@ pub(in crate::survivors) fn normalize(class: usize, h: &mut HeroProfile) {
         !key.starts_with("set.") || Piece::decode(class, key).is_some_and(|p| p.key() == *key)
     });
     for slot in 0..SLOTS {
-        h.collected_gear.insert(
-            Piece {
-                class,
-                tier: 0,
-                slot,
-            }
-            .key(),
-        );
         for key in [&mut h.equipped_gear[slot], &mut h.transmog_gear[slot]] {
             if key.as_ref().is_some_and(|k| {
                 k.starts_with("set.")
@@ -329,65 +319,140 @@ pub(super) fn counts(class: usize, h: &HeroProfile) -> [usize; TIERS] {
             .and_then(|s| Piece::decode(class, s))
             .filter(|p| p.slot == slot && p.owned(h))
         {
-            out[p.tier] += 1;
+            if solver::ARMOR.contains(&slot) {
+                out[p.tier] += 1;
+            }
         }
     }
     out
 }
 
-// Each tier has its own two-piece passive, four-piece combat trigger and six-piece finisher.
 #[rustfmt::skip]
-pub(super) const BONUSES:[[Name;3];TIERS]=[
-    [("Regenerate 1 HP/s","每秒恢复 1 点生命"),("Hits heal 3 HP every 3s","命中回血 3 点，冷却 3 秒"),("Each 8th cast releases a shockwave","每 8 次施法释放冲击波")],
-    [("+25% pickup range","拾取范围 +25%"),("+20% damage within 5 yd","5 码内伤害 +20%"),("Each 7th cast sends out a freezing wave","每 7 次施法释放冰冻波")],
-    [("+6% critical chance","暴击率 +6%"),("Critical hits ignite for 3s","暴击点燃目标 3 秒"),("Each 6th cast erupts in fire","每 6 次施法引爆烈焰")],
-    [("+16% area radius","范围半径 +16%"),("+30% damage to impaired foes","对受控目标伤害 +30%"),("Each 6th cast fears nearby enemies","每 6 次施法恐惧周围敌人")],
-    [("+10% movement speed","移动速度 +10%"),("+35% damage against bosses","对首领伤害 +35%"),("Each 5th cast stuns nearby enemies","每 5 次施法震晕周围敌人")],
-    [("+3 armor","护甲 +3"),("Hits steal 8% HP, up to 6 per second","命中吸血 8%，每秒至多 6 点"),("Each 5th cast shields and strikes","每 5 次施法获得护盾并震击")],
-    [("+12% haste","急速 +12%"),("+40% damage below half enemy HP","对半血以下目标伤害 +40%"),("Each 4th cast unleashes a lethal nova","每 4 次施法释放斩杀新星")],
+pub(super) const BONUSES:[[Name;2];TIERS]=[
+    [("Cooldown −10%","冷却时间 −10%"),("12–25% chance to cast again","12%–25% 几率再次施放")],
+    [("Speed +15%","移速 +15%"),("+1–2 targets, spare shots focus a lone boss for 45%","+1 至 2 目标，单首领多余弹道 45% 集火")],
+    [("Radius +20%","范围 +20%"),("+5–12% damage per second hit, 10 stacks","每秒叠加 5%–12% 易伤，最多 10 层")],
+    [("Crit +10%","暴击 +10%"),("Critical damage +35–80%","暴击伤害 +35%–80%")],
+    [("Health +25%","最大生命 +25%"),("15–30% mitigation, reflect and HP/armor to damage","15%–30% 减伤、反伤及血甲转基础伤")],
+    [("Periodic speed and duration +20%","持续时间和跳速 +20%"),("Periodic damage +30–70% with leech","持续伤害 +30%–70% 并吸血")],
+    [("Damage +15%","总伤 +15%"),("Elite and boss damage +25–60%","精英和首领独立增伤 +25%–60%")],
 ];
 
-/// Aggregate the ten pieces linearly. A weapon trades stamina for a larger attack budget.
-pub(super) fn stats(tier: usize, slot: usize) -> (f32, f32) {
-    let points = [1., 2., 3., 4., 5., 6., 8.][tier];
-    if slot == 9 {
-        (points * 2., 0.)
-    } else if matches!(slot, 0 | 3 | 7) {
-        (points * 0.5, points * 1.5)
-    } else {
-        (points, points)
+pub(super) fn rarity(rank: u8) -> usize {
+    [0, 1, 2, 3, 3, 6][usize::from(rank.min(5))]
+}
+pub(super) fn rank_name(rank: u8) -> Name {
+    [
+        ("Common", "普通"),
+        ("Uncommon", "优秀"),
+        ("Rare", "精良"),
+        ("Epic I", "史诗 I"),
+        ("Epic II", "史诗 II"),
+        ("Legendary", "传说"),
+    ][usize::from(rank.min(5))]
+}
+impl Piece {
+    pub(super) fn source(self) -> (usize, usize) {
+        if let Some(w) = self.weapon() {
+            (w.origin, 4)
+        } else {
+            loot_table::sources(self.tier, self.slot)
+                .next()
+                .expect("piece in drop table")
+        }
+    }
+    pub(in crate::survivors) fn rank(self, a: &AccountSave) -> u8 {
+        let zone = &loot_table::ZONES[self.source().0];
+        a.max_heroic_by_zone
+            .get(zone.key)
+            .copied()
+            .unwrap_or_default()
+            .min(5)
+    }
+    pub(in crate::survivors) fn tint(self, a: &AccountSave) -> Color {
+        color(rarity(self.rank(a)))
     }
 }
-pub(super) fn apply(b: &mut RunBonuses, c: usize, h: &HeroProfile) {
-    let count = counts(c, h);
-    for (slot, key) in h.equipped_gear.iter().enumerate() {
-        if let Some(piece) = key
-            .as_deref()
-            .and_then(|k| Piece::decode(c, k))
-            .filter(|p| p.slot == slot && p.owned(h))
-        {
-            let (d, hp) = stats(piece.tier, slot);
-            b.might += d * 0.01;
-            b.max_hp += hp * 0.01;
-        }
+pub(super) fn stats(rank: u8, slot: usize) -> (f32, f32) {
+    let value = 1. + f32::from(rank) * 0.6;
+    if slot == 9 {
+        (value * 2., 0.)
+    } else if matches!(slot, 0 | 3 | 7) {
+        (value * 0.5, value * 1.5)
+    } else {
+        (value, value)
     }
-    for (tier, n) in count.into_iter().enumerate() {
-        if n >= 2 {
-            match tier {
-                0 => b.regen += 1.,
-                1 => b.magnet += 0.25,
-                2 => b.crit += 0.06,
-                3 => b.area += 0.16,
-                4 => b.speed += 0.10,
-                5 => b.armor += 3.,
-                _ => b.haste += 0.12,
+}
+
+pub(super) fn apply(b: &mut RunBonuses, a: &AccountSave) {
+    let h = a.hero();
+    let mut rank_sum = [0u32; TIERS];
+    let count = counts(a.active_class, h);
+    for (slot, k) in h.equipped_gear.iter().enumerate() {
+        let Some(p) = k
+            .as_ref()
+            .and_then(|k| Piece::decode(a.active_class, k))
+            .filter(|p| p.slot == slot && p.owned(h))
+        else {
+            continue;
+        };
+        let rank = p.rank(a);
+        let (attack, hp) = stats(rank, slot);
+        b.might += attack * 0.01;
+        b.max_hp += hp * 0.01;
+        if let Some(w) = p.weapon() {
+            w.apply(b, rank);
+        }
+        if solver::ARMOR.contains(&slot) {
+            rank_sum[p.tier] += u32::from(rank);
+            match p.visual(h.race).subclass {
+                4 => b.armor += 0.35,
+                3 => b.max_hp += 0.012,
+                2 => b.speed += 0.008,
+                _ => b.haste += 0.008,
             }
         }
-        if n >= 4 {
-            b.gear.four[tier] = true;
+    }
+    for (i, n) in count.into_iter().enumerate() {
+        if n < 2 {
+            continue;
         }
-        if n >= 6 {
-            b.gear.six = Some(tier);
+        let m = &mut b.combat;
+        match i {
+            0 => m.cooldown_cut += 0.1,
+            1 => b.speed += 0.15,
+            2 => b.area += 0.2,
+            3 => b.crit += 0.1,
+            4 => b.max_hp += 0.25,
+            5 => {
+                m.periodic_speed += 0.2;
+                m.duration += 0.2;
+            }
+            _ => b.might += 0.15,
+        }
+        if n < 4 {
+            continue;
+        }
+        let scale = rank_sum[i] as f32 / (n * 5) as f32;
+        match i {
+            0 => m.repeat += 0.12 + 0.13 * scale,
+            1 => {
+                m.extra_targets += if scale >= 0.8 { 2 } else { 1 };
+                m.focus = true;
+            }
+            2 => m.vulnerability = 0.05 + 0.07 * scale,
+            3 => m.crit_bonus += 0.35 + 0.45 * scale,
+            4 => {
+                let rate = 0.15 + 0.15 * scale;
+                m.reduction += rate;
+                m.reflect += rate;
+                m.vital_power += rate;
+            }
+            5 => {
+                m.periodic_damage += 0.30 + 0.40 * scale;
+                m.leech += 0.006 + 0.006 * scale;
+            }
+            _ => m.elite_damage += 0.25 + 0.35 * scale,
         }
     }
 }

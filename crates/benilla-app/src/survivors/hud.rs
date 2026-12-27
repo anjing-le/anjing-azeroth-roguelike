@@ -965,7 +965,7 @@ pub(super) fn menu_preview(
     profile.sex = sex;
     profile.clamp_appearance(&catalog.0);
     let key = Some((class, display, profile.appearance, selection.stage));
-    let Some(set) = super::units::GearDisplays::resolve(
+    let Some(mut set) = super::units::GearDisplays::resolve(
         &profile,
         class,
         &catalog.0,
@@ -975,6 +975,7 @@ pub(super) fn menu_preview(
     ) else {
         return;
     };
+    set.enchant = super::gear::enchants(&account);
     if *phase.get() != Phase::Menu || key == *shown {
         if let Ok((_, mut worn, mut store)) = heroes.single_mut() {
             if *worn != set {
@@ -1575,6 +1576,7 @@ pub(super) fn describe_card(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn refresh_hud(
     mut commands: Commands,
+    account: Res<super::profile::AccountSave>,
     time: Res<Time>,
     phase: Res<State<Phase>>,
     mut run: ResMut<Run>,
@@ -1641,7 +1643,7 @@ pub(super) fn refresh_hud(
     if *phase.get() == Phase::Playing {
         if let Some((notice, t)) = run.banners.front_mut() {
             color = match *notice {
-                super::Notice::Gear(p, _) => super::gear::quality(p.tier),
+                super::Notice::Gear(p, _) => p.tint(&account),
                 super::Notice::Relic(r) => {
                     super::gear::quality(if r.skill().is_some() { 6 } else { 3 })
                 }

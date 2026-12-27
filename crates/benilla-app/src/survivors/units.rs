@@ -455,6 +455,7 @@ pub(super) struct GearDisplays {
     pub class: usize,
     pub body: u32,
     pub entries: [u32; 19],
+    pub enchant: [u32; 3],
 }
 
 fn slot_for(inv: u8) -> Option<u8> {
@@ -532,12 +533,15 @@ impl GearDisplays {
         }
         for (i, expected) in GEAR_SLOTS.into_iter().enumerate() {
             if let Some(item) = gear.visual(profile, i) {
-                if let Some(slot) =
-                    slot_for(item.inventory_type).filter(|s| *s == expected || (i == 9 && *s == 17))
+                if let Some(slot) = slot_for(item.inventory_type)
+                    .filter(|s| *s == expected || (i == 9 && matches!(*s, 16 | 17)))
                 {
                     wear(slot, item);
                 }
             }
+        }
+        if let Some(v) = super::gear::offhand(profile, class) {
+            wear(16, v);
         }
         // Two-handed skins cannot share the off hand with a starter shield.
         if gear
@@ -550,6 +554,7 @@ impl GearDisplays {
             class,
             body,
             entries,
+            enchant: [0; 3],
         })
     }
 
@@ -558,6 +563,12 @@ impl GearDisplays {
             .iter()
             .enumerate()
             .map(|(slot, &entry)| (260 + 12 * slot as u16, entry))
+            .chain(
+                self.enchant
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &id)| (261 + 12 * (15 + i as u16), id)),
+            )
     }
     pub fn apply(&self, store: &mut ObjectStore) {
         store

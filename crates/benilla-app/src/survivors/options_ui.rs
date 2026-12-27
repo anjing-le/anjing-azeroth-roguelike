@@ -469,7 +469,7 @@ fn handle(
         }
         return;
     }
-    if focus.typing {
+    if focus.typing || focus.planning {
         return;
     }
     let action = actions
@@ -628,7 +628,7 @@ fn sliders(
     values: Query<&Children, With<Value>>,
     mut text: Query<&mut Text>,
 ) {
-    if !focus.modal {
+    if !focus.modal || focus.planning {
         return;
     }
     for (Slider(bar), pressed, pos, kids) in &bars {
@@ -864,7 +864,7 @@ fn draw(
     art: Res<GlueArt>,
     s: Res<SurvivorsSettings>,
 ) {
-    if !focus.modal {
+    if !focus.modal || focus.planning {
         for e in &roots {
             commands.entity(e).despawn();
         }
@@ -1071,7 +1071,7 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .insert_resource(UiFocus {
                 modal: true,
-                typing: false,
+                ..default()
             })
             .insert_resource(Options {
                 binding: Some(Binding::Levels),

@@ -17,6 +17,12 @@ pub(super) struct Combat {
     pub repeat: f32,
     pub extra_targets: usize,
     pub independent: f32,
+    pub summon: f32,
+    pub cooldown_cut: f32,
+    pub focus: bool,
+    pub vulnerability: f32,
+    pub vital_power: f32,
+    pub duration: f32,
 }
 
 impl Combat {
@@ -69,8 +75,44 @@ pub(super) fn cadence(base: f32, haste: f32) -> (f32, f32) {
     (raw.max(MIN_INTERVAL), (MIN_INTERVAL / raw).max(1.))
 }
 
+#[derive(Clone, Copy, Default, Debug)]
+pub(super) struct Vulnerability {
+    pub stacks: u8,
+    pub next: f32,
+    pub until: f32,
+}
+impl Vulnerability {
+    pub fn hit(&mut self, now: f32, rate: f32) -> f32 {
+        if rate <= 0. {
+            return 1.;
+        }
+        if self.until < now {
+            self.stacks = 0;
+        }
+        if self.stacks == 0 || now + 0.0001 >= self.next {
+            self.next = now + 1.;
+            self.stacks = (self.stacks + 1).min(10);
+        }
+        self.until = now + 2.2;
+        1. + rate * f32::from(self.stacks)
+    }
+}
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn simultaneous_damage_ticks_only_build_one_stack_per_second() {
+        let mut v = Vulnerability::default();
+        for i in 0..31 {
+            v.hit(i as f32 / 10., 0.05);
+        }
+        assert_eq!(v.stacks, 4);
+        for i in 4..40 {
+            v.hit(i as f32, 0.12);
+        }
+        assert_eq!(v.stacks, 10);
+        assert!((v.hit(40., 0.12) - 2.2).abs() < 0.0001);
+        assert_eq!(v.hit(44., 0.05), 1.05);
+    }
     use super::*;
     #[test]
     fn uncapped_haste_conserves_throughput() {

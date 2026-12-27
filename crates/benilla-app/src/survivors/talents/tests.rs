@@ -213,6 +213,7 @@ fn dummy() -> Enemy {
             tick: 1.,
         }],
         exposed_until: 0.,
+        vulnerability: default(),
         bolstered: 0,
         dead: false,
     }

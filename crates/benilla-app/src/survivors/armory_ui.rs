@@ -27,7 +27,8 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 #[derive(Resource, Default)]
-pub(super) struct Room {
+pub(in crate::survivors) struct Room {
+    preset: Option<usize>,
     yaw: f32,
     draft: Option<String>,
     composition: String,
@@ -57,10 +58,31 @@ fn random_name(rng: &mut Rng, lang: Locale) -> String {
 }
 
 impl Room {
+    pub(in crate::survivors) fn begin_preset(&mut self, n: usize, name: &str, focus: &mut UiFocus) {
+        self.preset = Some(n);
+        self.draft = Some(name.to_owned());
+        self.composition.clear();
+        focus.typing = true;
+    }
+    pub(in crate::survivors) fn draft_for(&self, n: usize) -> Option<String> {
+        (self.preset == Some(n)).then(|| {
+            format!(
+                "{}{}|",
+                self.draft.as_deref().unwrap_or_default(),
+                self.composition
+            )
+        })
+    }
     pub(super) fn finish(&mut self, account: &mut AccountSave, focus: &mut UiFocus, save: bool) {
         if let Some(name) = self.draft.take().filter(|_| save) {
-            account.hero_mut().name = name.trim().to_owned();
+            let h = account.hero_mut();
+            if let Some(n) = self.preset {
+                h.presets[n].name = name.trim().to_owned();
+            } else {
+                h.name = name.trim().to_owned();
+            }
         }
+        self.preset = None;
         self.composition.clear();
         focus.typing = false;
     }
@@ -231,7 +253,7 @@ fn draw_name(
         return;
     }
     let saved = &account.hero().name;
-    let (s, col) = if let Some(name) = &room.draft {
+    let (s, col) = if let Some(name) = room.draft.as_ref().filter(|_| room.preset.is_none()) {
         let cursor = if time.elapsed_secs() % 1. < 0.55 {
             "|"
         } else {
@@ -682,9 +704,11 @@ pub(super) fn hero_panel(
         t.lang.race(profile.race),
         t.lang.class(class)
     );
-    ui.spawn(frame(rect(cx - 129., 0., 258., 38.)))
+    let theme = super::super::panel::Theme::new(t.lang, t.fonts);
+    super::super::gear::recommend_button(ui, theme, cx + 4., 0., 190.);
+    ui.spawn(frame(rect(cx - 195., 0., 196., 38.)))
         .with_children(|b| {
-            label(b, t, center(fill()), title, 19., hud::rgb(class.color));
+            label(b, t, center(fill()), title, 16., hud::rgb(class.color));
         });
     let y = if dressing { 506. } else { 351. };
     ui.spawn((
@@ -705,6 +729,7 @@ pub(super) fn hero_panel(
     }
     name_box(ui, t, cx, y);
     if dressing {
+        super::super::gear::active_sets(ui, theme, account, cx, 381.);
         label(
             ui,
             t,

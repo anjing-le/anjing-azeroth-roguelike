@@ -328,7 +328,7 @@ fn draw(
             });
         }
         p.spawn(frame(at(w-side,0.,side,H),EDGE,DARK)).with_children(|b|{
-            t.center(b,at(0.,7.,side,30.),t.t(suggested.name.0,suggested.name.1),20.,GOLD);
+            crate::survivors::gear::recommend_button(b,t,9.,3.,side-18.);
             for i in 0..3 {t.button(b,at(8.+63.*i as f32,44.,58.,34.),Action::Plan(i),["I","II","III"][i],hero.active_loadout==i);}
             t.label(b,at(14.,89.,side-28.,24.),format!("{}   {left} / {budget}",t.t("Available","可用点数")),16.,GREEN);
             t.label(b,at(14.,117.,side-28.,22.),format!("{}   {budget} / 51",t.t("Account","账号点数")),15.,PALE);
@@ -337,7 +337,8 @@ fn draw(
             line(b,at(14.,148.,(side-28.)*xp as f32/COST as f32,21.),hud::rgb(0x67449c));
             t.center(b,at(12.,148.,side-24.,21.),format!("{}   {xp} / 100",t.t("Talent XP","天赋经验")),13.,PALE);
             t.button(b,at(13.,181.,side-26.,34.),Action::Reset,t.t("Reset for free","免费重置本方案"),false);
-            line(b,at(13.,231.,side-26.,1.),EDGE);
+            t.center(b,at(4.,216.,side-8.,25.),t.t(suggested.name.0,suggested.name.1),15.,GOLD);
+            line(b,at(13.,242.,side-26.,1.),EDGE);
             for (part,y,h,size,col) in [(Detail::Title,244.,50.,18.,GOLD),(Detail::Body,298.,176.,15.,PALE)]{
                 b.spawn((at(15.,y,side-30.,h),FocusPolicy::Pass)).with_children(|c|{
                     c.spawn((part,hud::text_bundle(t.font,"",size,col),FocusPolicy::Pass));

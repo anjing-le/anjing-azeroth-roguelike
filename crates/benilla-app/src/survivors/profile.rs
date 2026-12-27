@@ -63,7 +63,21 @@ impl Default for CompanionSave {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub(super) struct Preset {
+    pub name: String,
+    pub saved: bool,
+    pub book: HashMap<String, u8>,
+    pub choices: super::talents::Choices,
+    pub gear: [Option<String>; 10],
+    pub looks: [Option<String>; 10],
+    pub helm: Option<String>,
+    pub cloak: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub(super) struct HeroProfile {
+    pub presets: [Preset; 3],
     pub name: String,
     pub race: u8,
     pub sex: u8,

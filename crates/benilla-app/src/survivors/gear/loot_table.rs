@@ -9,34 +9,34 @@ pub(in crate::survivors) struct Zone {
 pub(in crate::survivors) const TIMES: [u32; 5] = [90, 210, 330, 450, 600];
 #[rustfmt::skip]
 pub(in crate::survivors) static ZONES:[Zone;13]=[
-    Zone {key:"elwynn_forest",name:("Elwynn Forest","艾尔文森林"),tier:1,bosses:[
+    Zone {key:"elwynn_forest",name:("Elwynn Forest","艾尔文森林"),tier:0,bosses:[
         ("Hogger","霍格"), ("Mother Fang","毒牙之母"), ("Rhahk'Zor","拉克佐"), ("Mr. Smite","斯迈特先生"), ("Edwin VanCleef","艾德温·范克里夫"),
     ]},
-    Zone {key:"duskwood",name:("Duskwood","暮色森林"),tier:1,bosses:[
+    Zone {key:"duskwood",name:("Duskwood","暮色森林"),tier:0,bosses:[
         ("Naraxis","纳拉克西斯"), ("Mor'Ladim","莫拉迪姆"), ("Stitches","缝合怪"), ("Lupos","卢普斯"), ("Morbent Fel","莫本特·费尔"),
     ]},
-    Zone {key:"warsong_gulch",name:("Warsong Gulch","战歌峡谷"),tier:2,bosses:[
+    Zone {key:"warsong_gulch",name:("Warsong Gulch","战歌峡谷"),tier:1,bosses:[
         ("Doomguard Commander","末日守卫指挥官"), ("Emissary of Mannoroth","玛诺洛斯使者"), ("Varimathras","瓦里玛萨斯"), ("Lord Hel'nurath","赫尔努拉斯"), ("Lord Kazzak","卡扎克领主"),
     ]},
-    Zone {key:"ungoro_crater",name:("Un'Goro Crater","安戈洛环形山"),tier:2,bosses:[
+    Zone {key:"ungoro_crater",name:("Un'Goro Crater","安戈洛环形山"),tier:1,bosses:[
         ("Ravasaur Matriarch","暴掠龙女王"), ("Uhk'loc","乌克洛克"), ("Lar'korwi","拉克洛维"), ("Tyrant Devilsaur","暴君魔暴龙"), ("King Mosh","暴龙之王摩什"),
     ]},
-    Zone {key:"arathi_basin",name:("Arathi Basin","阿拉希盆地"),tier:3,bosses:[
+    Zone {key:"arathi_basin",name:("Arathi Basin","阿拉希盆地"),tier:2,bosses:[
         ("Kovork","科沃克"), ("Nimar the Slayer","尼玛尔"), ("Marez Cowl","马雷兹考尔"), ("Lord Falconcrest","法尔科克雷斯"), ("Lord Perenolde","佩瑞诺德领主"),
     ]},
-    Zone {key:"feralas",name:("Feralas","菲拉斯"),tier:3,bosses:[
+    Zone {key:"feralas",name:("Feralas","菲拉斯"),tier:2,bosses:[
         ("Thelemus Stinghoof","瑟雷姆刺蹄"), ("Alzzin the Wildshaper","奥兹恩"), ("Tendris Warpwood","特迪斯扭木"), ("Immol'thar","伊莫塔尔"), ("King Gordok","戈多克大王"),
     ]},
-    Zone {key:"gurubashi_arena",name:("Gurubashi Arena","古拉巴什竞技场"),tier:4,bosses:[
+    Zone {key:"gurubashi_arena",name:("Gurubashi Arena","古拉巴什竞技场"),tier:3,bosses:[
         ("High Priestess Jeklik","耶克里克"), ("High Priest Venoxis","温诺希斯"), ("Bloodlord Mandokir","血领主曼多基尔"), ("Jin'do the Hexxer","妖术师金度"), ("Hakkar","夺灵者哈卡"),
     ]},
-    Zone {key:"scarlet_monastery",name:("Scarlet Monastery","血色修道院"),tier:4,bosses:[
+    Zone {key:"scarlet_monastery",name:("Scarlet Monastery","血色修道院"),tier:3,bosses:[
         ("Houndmaster Loksey","洛克希"), ("Arcanist Doan","奥法师杜安"), ("Herod","赫洛德"), ("Scarlet Commander Mograine","莫格莱尼"), ("High Inquisitor Whitemane","大检察官怀特迈恩"),
     ]},
-    Zone {key:"alterac_valley",name:("Alterac Valley","奥特兰克山谷"),tier:5,bosses:[
+    Zone {key:"alterac_valley",name:("Alterac Valley","奥特兰克山谷"),tier:4,bosses:[
         ("Korrak the Bloodrager","科尔拉克"), ("Ivus the Forest Lord","伊弗斯"), ("Lokholar the Ice Lord","洛克霍拉"), ("Grizzle","格拉希尔斯"), ("Azuregos","艾索雷苟斯"),
     ]},
-    Zone {key:"blackrock_mountain",name:("Blackrock Mountain","黑石山"),tier:5,bosses:[
+    Zone {key:"blackrock_mountain",name:("Blackrock Mountain","黑石山"),tier:4,bosses:[
         ("General Angerforge","安格弗将军"), ("Rend Blackhand","雷德黑手"), ("Emperor Dagran Thaurissan","索瑞森大帝"), ("Majordomo Executus","埃克索图斯"), ("Nefarian","奈法利安"),
     ]},
     Zone {key:"scholomance",name:("Scholomance","通灵学院"),tier:5,bosses:[
@@ -72,7 +72,7 @@ pub(in crate::survivors) fn translation(name: &str) -> Option<&'static str> {
         .map(|pair| pair.1)
 }
 
-// Five parts from each region. The Scholomance cache has an independent roll for
+// Five parts from each region. The undead city cache has an independent roll for
 // each half of the upgraded dungeon set.
 pub(super) fn slots(zone: usize, boss: usize) -> impl Iterator<Item = usize> {
     let a = [4, 8, 6, 7, 1][boss];
@@ -113,7 +113,11 @@ impl Entry {
     }
 
     pub(super) fn target(self, a: &AccountSave, mult: f32) -> f64 {
-        let rate = [0., 0.60, 0.50, 0.40, 0.30, 0.25, 0.20][self.piece.tier];
+        let rate = if self.piece.weapon().is_some() {
+            0.20
+        } else {
+            [0.60, 0.55, 0.50, 0.40, 0.30, 0.25, 0.20][self.piece.tier]
+        };
         let sharp = f64::from(a.perks.get("sharp_eye").copied().unwrap_or_default().min(5));
         (rate * f64::from(mult) + 0.02 * sharp).clamp(0., 1.)
     }
@@ -133,7 +137,9 @@ impl Entry {
                 .collected_gear
                 .insert(self.piece.key());
             if !fresh {
-                a.gold = a.gold.saturating_add(5 * self.piece.tier as u64);
+                a.gold = a
+                    .gold
+                    .saturating_add(5 * self.piece.tier.clamp(1, 6) as u64);
             }
             fresh
         } else {
@@ -192,12 +198,7 @@ pub(super) fn open(
     let boss = ZONES[zi].bosses.iter().position(|p| p.0 == event.boss);
     let Some(boss) = boss else { return };
     let mult = run.bonuses.nums.get("gear_drop").copied().unwrap_or(1.);
-    for slot in slots(zi, boss) {
-        let piece = Piece {
-            class: c,
-            tier: ZONES[zi].tier,
-            slot,
-        };
+    for piece in drops(c, zi, boss) {
         let entry = Entry {
             piece,
             zone: zi,
@@ -209,4 +210,17 @@ pub(super) fn open(
             run.announce(Notice::Gear(piece, run.race), 2.8);
         }
     }
+}
+
+pub(super) fn drops(class: usize, zone: usize, boss: usize) -> impl Iterator<Item = Piece> {
+    slots(zone, boss)
+        .map(move |slot| Piece {
+            class,
+            tier: ZONES[zone].tier,
+            slot,
+        })
+        .chain(
+            weapons::pieces(class)
+                .filter(move |p| boss == 4 && p.weapon().is_some_and(|w| w.origin == zone)),
+        )
 }

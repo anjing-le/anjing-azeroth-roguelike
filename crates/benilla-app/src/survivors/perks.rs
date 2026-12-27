@@ -30,7 +30,7 @@ const GOALS:&[Goal]=&[
     Goal{key:"hunter",name:("Boss hunter","首领猎手"),hint:("Defeat a boss","击败一位首领"),unlocked:|r,_|r.boss_kills>=1},
     Goal{key:"companions",name:("Fetch!","寻宝搭档"),hint:("Have pets fetch 25 pickups in one run","单局伙伴拾取 25 个掉落物"),unlocked:|r,_|r.journey.pet_pickups>=25},
     Goal{key:"specialist",name:("Specialist","专精之路"),hint:("Earn 10 talent points","获得 10 点天赋"),unlocked:|_,a|a.shared_talent_points>=10},
-    Goal{key:"wardrobe",name:("Dressed for battle","整装待发"),hint:("Find 5 new pieces for one class","同一职业获得 5 件新装备"),unlocked:|_,a|a.heroes.iter().any(|h|h.collected_gear.len()>=15)},
+    Goal{key:"wardrobe",name:("Dressed for battle","整装待发"),hint:("Find 5 new pieces for one class","同一职业获得 5 件新装备"),unlocked:|_,a|a.heroes.iter().any(|h|h.collected_gear.len()>=5)},
     Goal{key:"elwynn",name:("Westfall bound","森林卫士"),hint:("Clear Elwynn Forest","通关艾尔文森林"),unlocked:|_,a|a.max_heroic_by_zone.contains_key("elwynn_forest")},
     Goal{key:"march",name:("On the march","远征先锋"),hint:("Clear two regions in one expedition","一次远征连过两区"),unlocked:|r,_|r.journey.regions>=2},
     Goal{key:"hero",name:("Hero of Azeroth","艾泽拉斯的英雄"),hint:("Clear any Heroic region","通关任意英雄区域"),unlocked:|_,a|a.max_heroic_by_zone.values().any(|v|*v>=1)},

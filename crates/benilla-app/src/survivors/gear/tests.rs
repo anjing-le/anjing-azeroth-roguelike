@@ -178,7 +178,7 @@ fn prd_converges_and_pity_is_keyed_by_boss_item_and_character() {
 fn every_slot_can_be_found_and_a_failed_drop_is_not_a_collection() {
     let mut a = AccountSave::default();
     for class in 0..9 {
-        for tier in 1..7 {
+        for tier in 0..7 {
             for slot in 0..10 {
                 let p = Piece { class, tier, slot };
                 let (zone, boss) = loot_table::sources(tier, slot).next().unwrap();
@@ -193,7 +193,18 @@ fn every_slot_can_be_found_and_a_failed_drop_is_not_a_collection() {
                 assert!(entry.roll(&mut a, 1., 0.));
             }
         }
-        assert_eq!(a.heroes[class].collected_gear.len(), 70);
+        for weapon in weapons::pieces(class) {
+            let (zone, boss) = weapon.source();
+            assert_eq!(boss, 4);
+            assert!(loot_table::drops(class, zone, boss).any(|p| p == weapon));
+            assert!(Entry {
+                piece: weapon,
+                zone,
+                boss
+            }
+            .roll(&mut a, 1., 0.));
+        }
+        assert_eq!(a.heroes[class].collected_gear.len(), 73);
     }
     assert!(a.gear_misses.is_empty());
 }
@@ -212,7 +223,7 @@ fn independent_transmog_and_equipment_survive_import() {
     let fancy = Piece { tier: 6, ..p };
     rare.equip(h, false);
     assert!(h.equipped_gear[1].is_none());
-    h.collected_gear.extend([rare.key(), fancy.key()]);
+    h.collected_gear.extend([p.key(), rare.key(), fancy.key()]);
     p.equip(h, false);
     fancy.equip(h, true);
     rare.equip(h, false);
@@ -246,6 +257,7 @@ fn dummy() -> Enemy {
         weaken_t: 0.,
         dots: vec![],
         exposed_until: 0.,
+        vulnerability: default(),
         bolstered: 0,
         dead: false,
     }
@@ -293,51 +305,41 @@ fn cast(r: Run) -> (Run, Vec<Hit>, usize) {
 }
 
 #[test]
-fn twenty_one_set_thresholds_change_combat_only_when_worn() {
+fn eight_armor_slots_stack_two_pairs_of_bonuses_and_promote_by_origin() {
     for tier in 0..7 {
         let mut a = AccountSave::default();
-        for n in 1..=10 {
-            let h = a.hero_mut();
-            let p = Piece {
+        let second = (tier + 1) % 7;
+        for (i, slot) in solver::ARMOR.into_iter().chain([2, 9]).enumerate() {
+            let part = Piece {
                 class: 0,
-                tier,
-                slot: n - 1,
+                tier: if i < 4 { tier } else { second },
+                slot,
             };
-            h.collected_gear.insert(p.key());
-            p.equip(h, false);
-            let mut run = Run {
-                hp: 25.,
-                ..default()
-            };
-            sets::apply(&mut run.bonuses, 0, h);
-            let b = &mut run.bonuses;
-            assert_eq!(b.gear.four[tier], n >= 4);
-            assert_eq!(b.gear.six, (n >= 6).then_some(tier));
-            let v = [b.regen, b.magnet, b.crit, b.area, b.speed, b.armor, b.haste][tier];
-            assert_eq!(v > 0., n >= 2);
-            if n == 4 {
-                let mut h = Hit::direct(116, Entity::PLACEHOLDER, 20., true);
-                let mut en = dummy();
-                en.boss = true;
-                en.root_t = 1.;
-                impact(&mut run, &mut h, &mut en, 2.);
-                assert!(run.hp > 25. || h.damage > 20. || h.dot > 0., "tier {tier}");
-            } else if n == 6 {
-                let d = data::ability("cleave");
-                run.abilities.push(Owned {
-                    def: d,
-                    level: 1,
-                    cd: 0.,
-                });
-                run.bonuses.gear.casts = [8, 7, 6, 6, 5, 5, 4][tier] - 1;
-                let (run, hits, _) = cast(run);
-                assert_eq!(run.bonuses.gear.casts, 0);
-                assert!(hits.iter().filter(|h| h.secondary && h.damage > 0.).count() >= 5);
-                if tier == 5 {
-                    assert!(run.shield > 0.);
-                }
-            }
+            a.hero_mut().collected_gear.insert(part.key());
+            part.equip(a.hero_mut(), false);
+            assert_eq!(part.rank(&a), 0);
         }
+        let n = sets::counts(0, a.hero());
+        assert_eq!((n[tier], n[second]), (4, 4));
+        let mut b = RunBonuses::default();
+        sets::apply(&mut b, &a);
+        for zone in ZONES.iter() {
+            a.max_heroic_by_zone.insert(zone.key.into(), 5);
+        }
+        let mut top = RunBonuses::default();
+        sets::apply(&mut top, &a);
+        let m = &b.combat;
+        let high = &top.combat;
+        assert!(top.might > b.might);
+        assert!(match tier {
+            0 => m.cooldown_cut >= 0.1 && high.repeat > m.repeat,
+            1 => m.focus && high.extra_targets > m.extra_targets,
+            2 => b.area >= 0.2 && high.vulnerability > m.vulnerability,
+            3 => b.crit >= 0.1 && high.crit_bonus > m.crit_bonus,
+            4 => b.max_hp >= 0.25 && high.vital_power > m.vital_power,
+            5 => m.periodic_speed >= 0.2 && high.periodic_damage > m.periodic_damage,
+            _ => b.might >= 0.15 && high.elite_damage > m.elite_damage,
+        });
     }
 }
 
@@ -482,10 +484,7 @@ fn one_open_event_rolls_only_once_and_prefers_a_learned_spell() {
     assert!(r.bonuses.gear.mutations.contains_key(&def.spell));
     assert_eq!(r.bonuses.gear.relics.len(), 2);
     assert_eq!(save.codex_discovered.len(), 2);
-    assert_eq!(
-        save.gear_misses.len() + save.hero().collected_gear.len(),
-        11
-    );
+    assert_eq!(save.gear_misses.len() + save.hero().collected_gear.len(), 1);
     app.update();
     assert_eq!(*app.world().resource::<AccountSave>(), save);
 }
@@ -496,7 +495,7 @@ fn simultaneous_chests_show_each_receipt_once_and_in_order() {
     let mut a = AccountSave::default();
     for (boss, slot) in [(0, 4), (1, 8)] {
         a.gear_misses
-            .insert(format!("elwynn_forest:{boss}:set.1.1.{slot}"), 2);
+            .insert(format!("elwynn_forest:{boss}:set.1.0.{slot}"), 2);
     }
     let mut r = Run {
         pending_chests: 2,

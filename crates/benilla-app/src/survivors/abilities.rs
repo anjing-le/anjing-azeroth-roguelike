@@ -143,6 +143,7 @@ pub(super) struct Totem {
 
 #[derive(Clone, Copy)]
 struct Foe {
+    boss: bool,
     orb: bool,
     e: Entity,
     pos: Vec3,
@@ -196,7 +197,9 @@ impl Params {
         }
         super::talents::modify_cast(bonuses, def, &mut p);
         bonuses.gear.modify(def, &mut p);
-        let (interval, power) = super::math::cadence(p.cooldown, stats.haste);
+        p.duration *= 1. + stats.combat.duration;
+        let (interval, power) =
+            super::math::cadence(p.cooldown * (1. - stats.combat.cooldown_cut), stats.haste);
         p.cooldown = interval;
         p.dmg *= power;
         p.dot *= power;
@@ -336,6 +339,7 @@ pub(super) fn cast_abilities(
         .iter()
         .filter(|(_, _, e)| !e.dead)
         .map(|(e, tf, en)| Foe {
+            boss: en.boss,
             orb: en.orb(),
             e,
             pos: tf.translation,
@@ -654,6 +658,35 @@ pub(super) fn cast_abilities(
             }
         }
         if fired {
+            // With the Wilds four-piece, spend otherwise unused missiles on a lone boss.
+            if stats.combat.focus
+                && matches!(
+                    def.kind,
+                    Kind::Bolt | Kind::Strike | Kind::Melee | Kind::Dot | Kind::Chain | Kind::Orbit
+                )
+            {
+                let range = match def.kind {
+                    Kind::Melee => def.range + 0.5,
+                    Kind::Orbit => p.radius,
+                    _ => def.range,
+                };
+                let mut available = foes.iter().filter(|f| f.dist <= range + f.radius);
+                if let Some(boss) = available
+                    .next()
+                    .filter(|b| b.boss && available.next().is_none())
+                {
+                    let count = p.count + usize::from(def.kind == Kind::Chain);
+                    for extra in 1..count {
+                        let (amount, crit) = roll(&mut rng, &stats, p.dmg * 0.45);
+                        let mut focus = hit_for(def, &p, boss.e, amount, crit);
+                        focus.secondary = true;
+                        focus.dot *= 0.45;
+                        focus.splash = 0.;
+                        let delay = if speed > 0. { boss.dist / speed } else { 0. };
+                        pending.0.push((now + delay + extra as f32 * 0.045, focus));
+                    }
+                }
+            }
             super::talents::after_cast(&mut run, def);
             super::gear::after_cast(
                 &mut run,
@@ -694,6 +727,7 @@ pub(super) fn tick_areas(
         .iter()
         .filter(|(_, _, e)| !e.dead)
         .map(|(e, tf, en)| Foe {
+            boss: en.boss,
             orb: en.orb(),
             e,
             pos: tf.translation,
@@ -952,7 +986,13 @@ pub(super) fn apply_hits(
         let mut dmg = if h.spell == styles::SHADE {
             h.damage
         } else {
-            h.damage * stats.combat.against(en.elite || en.boss)
+            h.damage
+                * stats.combat.against(en.elite || en.boss)
+                * if h.damage > 0. {
+                    en.vulnerability.hit(now, stats.combat.vulnerability)
+                } else {
+                    1.
+                }
         };
         if let Effect::Execute(threshold) = h.effect {
             if !en.boss && en.hp / en.max_hp <= threshold {
@@ -1023,7 +1063,10 @@ pub(super) fn apply_hits(
         }
         let mut dealt = 0.0;
         let hp = en.hp;
-        let elite = stats.combat.against(en.elite || en.boss);
+        let mut elite = stats.combat.against(en.elite || en.boss);
+        if en.dots.iter().any(|d| d.tick - dt.min(d.left) <= 0.0001) {
+            elite *= en.vulnerability.hit(now, stats.combat.vulnerability);
+        }
         let mut critical = false;
         let eclipse = primary == Spec::Balance
             && en.dots.iter().any(|d| d.spell == 5570)

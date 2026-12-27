@@ -121,9 +121,14 @@ pub(in crate::survivors) fn route(
     secondary: Spec,
     budget: u32,
 ) -> Ranks {
+    let caps = if primary == Spec::Fire && secondary == Spec::Frost {
+        [20, 20, 11]
+    } else {
+        [31, 20, 51]
+    };
     let mut result = Ranks::new();
     let mut remaining = budget.min(LIMIT);
-    for (spec, cap) in [(primary, 31), (secondary, 20), (primary, 51)] {
+    for (spec, cap) in [(primary, caps[0]), (secondary, caps[1]), (primary, caps[2])] {
         let Some(tree) = TREES.iter().find(|t| t.spec == spec) else {
             continue;
         };

@@ -831,7 +831,7 @@ pub(in crate::survivors) fn summon_tick(
     let pos = tf.translation;
     let t = &r.bonuses.talents;
     let stats = r.stats();
-    let power = stats.might;
+    let power = stats.might * (1. + stats.combat.summon);
     let active_totems = allies.iter().filter(|(_, a, ..)| a.spec == Tides).count();
     for (e, mut a, mut body, mut movement) in &mut allies {
         let target = enemies

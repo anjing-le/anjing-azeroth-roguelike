@@ -2,6 +2,7 @@
 //! Keep the normal in-world player and camera for both the lobby and the dressing room.
 #[path = "armory_ui.rs"]
 mod armory_ui;
+pub(super) use armory_ui::Room;
 #[path = "dps.rs"]
 mod dps;
 #[path = "options_ui.rs"]

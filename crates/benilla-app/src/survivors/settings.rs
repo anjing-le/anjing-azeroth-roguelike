@@ -9,6 +9,7 @@ const FILE: &str = "survivors-settings.json";
 #[derive(Resource, Default)]
 pub(super) struct UiFocus {
     pub modal: bool,
+    pub planning: bool,
     pub typing: bool,
 }
 

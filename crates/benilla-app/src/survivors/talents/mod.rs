@@ -44,6 +44,22 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(OnEnter(Phase::GameOver), settle);
 }
 
+pub(super) fn allocation(ts: &TalentCatalog, book: &Ranks) -> [u8; 27] {
+    let mut points = [0; 27];
+    for tree in TREES {
+        points[tree.spec as usize] = ts
+            .talents_in_tab(tree.tab)
+            .iter()
+            .map(|n| rank(book, n.id))
+            .fold(0u8, u8::saturating_add);
+    }
+    points
+}
+
+pub(super) fn option_name(row: usize, right: bool) -> (&'static str, &'static str) {
+    forks::OPTIONS[row][usize::from(right)].name
+}
+
 fn branch(tab: u32) -> Option<&'static Branch> {
     TREES.iter().find(|b| b.tab == tab)
 }

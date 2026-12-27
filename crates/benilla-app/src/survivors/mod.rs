@@ -616,6 +616,7 @@ impl Run {
         }
         s.might *= (1.0 + self.blessing_damage) * (1. + s.combat.independent);
         s.max_hp *= 1.0 + self.blessing_health;
+        s.combat.flat += s.combat.vital_power * (s.max_hp + s.armor);
         s
     }
 
