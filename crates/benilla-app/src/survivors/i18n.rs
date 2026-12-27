@@ -90,6 +90,7 @@ impl Locale {
         self.text(
             m.victory,
             match m.name {
+                "Stormwind Training Grounds" | "Orgrimmar Training Grounds" => "训练结束。",
                 "The Barrens" => "贫瘠之地已被你征服。",
                 "The Dark Portal" => "黑暗之门归于沉寂。",
                 "Gates of Ahn'Qiraj" => "其拉虫人退回了甲虫之墙。",
@@ -437,6 +438,10 @@ pub(super) fn location(key: &str) -> &'static str {
         "Alterac Mountains" => "奥特兰克山脉",
         "Burning Steppes" => "燃烧平原",
         "Western Plaguelands" => "西瘟疫之地",
+        "Stormwind Training Grounds" => "暴风城训练场",
+        "Orgrimmar Training Grounds" => "奥格瑞玛训练场",
+        "Stormwind City" => "暴风城",
+        "Orgrimmar" => "奥格瑞玛",
         "The Barrens" => "贫瘠之地",
         "Kalimdor" => "卡利姆多",
         "The Dark Portal" => "黑暗之门",

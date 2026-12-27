@@ -1005,8 +1005,10 @@ pub(super) fn apply_hits(
             if stats.combat.leech > 0. {
                 run.hp = (run.hp + effective * stats.combat.leech).min(stats.max_hp);
             }
-            en.hp -= dmg;
-            if feedback.show(en.boss || en.orb()) {
+            if !run.training {
+                en.hp -= dmg;
+            }
+            if feedback.show(en.boss || en.orb(), h.crit || dmg >= 450.) {
                 fx.number(e, dmg, h.crit, h.color);
             }
             if let Effect::Drain(frac) = h.effect {
@@ -1101,8 +1103,10 @@ pub(super) fn apply_hits(
             if stats.combat.leech > 0. {
                 run.hp = (run.hp + dealt.min(hp) * stats.combat.leech).min(stats.max_hp);
             }
-            en.hp -= dealt;
-            if feedback.show(en.boss || en.orb()) {
+            if !run.training {
+                en.hp -= dealt;
+            }
+            if feedback.show(en.boss || en.orb(), critical || dealt >= 450.) {
                 fx.number(e, dealt, critical, COLOR_SPELL);
             }
             if en.hp <= 0.0 {
@@ -1122,6 +1126,7 @@ pub(super) struct Feedback {
     beat: f32,
     regular: u8,
     bosses: u8,
+    critical: u8,
     marks: u8,
 }
 impl Feedback {
@@ -1133,7 +1138,11 @@ impl Feedback {
             };
         }
     }
-    fn show(&mut self, boss: bool) -> bool {
+    fn show(&mut self, boss: bool, priority: bool) -> bool {
+        if priority && self.critical < 2 {
+            self.critical += 1;
+            return true;
+        }
         let (used, limit) = if boss {
             (&mut self.bosses, 2)
         } else {

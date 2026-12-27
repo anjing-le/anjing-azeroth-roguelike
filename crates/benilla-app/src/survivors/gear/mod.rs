@@ -26,6 +26,11 @@ use super::{
 use bevy::prelude::*;
 use codex::Mutation::{self, *};
 pub(super) use codex::{draw, Relic};
+pub(super) fn practice_pool(class: usize) -> Vec<Relic> {
+    (0..4)
+        .flat_map(|group| codex::category(group, class))
+        .collect()
+}
 pub(super) use sets::{color as quality, normalize, Piece};
 use std::collections::{HashMap, HashSet};
 pub(super) use ui::Action as GearAction;

@@ -151,6 +151,7 @@ pub(super) enum MenuAction {
     Language,
     Randomize,
     Enter,
+    Train,
     Home,
     Tab(ArmoryTab),
     Page(bool),
@@ -314,6 +315,19 @@ fn menu_clicks(
                 account.active_map = i;
                 selection.map = i;
                 selection.version += 1;
+            }
+        }
+        MenuAction::Train => {
+            if hud::start_run(&mut run, &mut selection) {
+                run.training = true;
+                selection.map = if matches!(run.race, 2 | 5 | 6 | 8) {
+                    24
+                } else {
+                    23
+                };
+                selection.stage = selection.map;
+                selection.version += 1;
+                next.set(Phase::Playing);
             }
         }
         MenuAction::Enter => {
@@ -1172,12 +1186,27 @@ fn footer(
                             .insert(crate::glue::widgets::GlueDisabled(true));
                     }
                 });
+            if !sub {
+                button(
+                    b,
+                    t,
+                    rect(w - 350., 12., 144., 42.),
+                    MenuAction::Train,
+                    t.t("Training", "木桩训练场"),
+                    false,
+                    16.,
+                );
+            }
             label(
                 b,
                 t,
                 Node {
                     justify_content: JustifyContent::FlexEnd,
-                    ..rect(w - 358., 8., 295., 48.)
+                    ..if sub {
+                        rect(w - 358., 8., 295., 48.)
+                    } else {
+                        rect(w - 197., 8., 140., 48.)
+                    }
                 },
                 if sub {
                     t.t(
@@ -1185,10 +1214,7 @@ fn footer(
                         "ESC 返回     ·     ENTER 进入",
                     )
                 } else {
-                    t.t(
-                        "ENTER   Play    ·    ESC   Options",
-                        "ENTER 进入     ·     ESC 选项",
-                    )
+                    t.t("ESC   Options", "ESC   选项")
                 },
                 14.,
                 MUTE,

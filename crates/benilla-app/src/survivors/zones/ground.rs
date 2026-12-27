@@ -1,10 +1,21 @@
-//! Stratholme's square is an outdoor WMO above the ADT. Rasterize just its
+//! The training squares and Stratholme's street are WMOs above the ADT. Rasterize just its
 //! walkable street once from the local mesh. Ordinary maps use the native terrain.
 use crate::survivors::{hero, Selection};
 use benilla_world::world_point::WorldPoint;
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 const STREET: &str = r"world\wmo\dungeon\ld_stratholme\stratholme_b.wmo";
+fn building(stage: usize) -> Option<(&'static str, &'static str)> {
+    match stage {
+        22 => Some(("Stratholme", STREET)),
+        23 => Some((
+            "Azeroth",
+            r"world\wmo\azeroth\buildings\stormwind\stormwind.wmo",
+        )),
+        24 => Some(("Kalimdor", r"world\wmo\kalimdor\ogrimmar\ogrimmar.wmo")),
+        _ => None,
+    }
+}
 const N: usize = 61;
 const HALF: f32 = (N / 2) as f32;
 
@@ -15,19 +26,21 @@ pub(in crate::survivors) struct Street {
 }
 impl Street {
     pub(super) fn from_mpq(chain: &mut benilla_formats::Chain, center: Vec3) -> Option<Self> {
-        let tiles =
-            benilla_formats::load_tiles_around(chain, "Stratholme", -center.z, -center.x, 0)
-                .ok()?;
+        let stage = crate::survivors::data::MAPS
+            .iter()
+            .position(|m| hero::arena(m) == center)?;
+        let (dir, path) = building(stage)?;
+        let tiles = benilla_formats::load_tiles_around(chain, dir, -center.z, -center.x, 0).ok()?;
         let building = tiles
             .iter()
             .flat_map(|(_, t)| &t.wmos)
-            .find(|w| w.model.eq_ignore_ascii_case(STREET))?;
+            .find(|w| w.model.eq_ignore_ascii_case(path))?;
         let origin = benilla_assets::coords::wow_to_bevy(building.position);
         let rotation = benilla_assets::coords::placement_rotation(building.rotation);
         let mut grid = vec![f32::NEG_INFINITY; N * N];
         let offset = Vec3::new(HALF, 0., HALF);
         // Some of these stone faces are marked DETAIL; the walking BSP by itself has holes.
-        for part in benilla_formats::load_wmo(chain, STREET).ok()? {
+        for part in benilla_formats::load_wmo(chain, path).ok()? {
             for tri in part.indices.chunks_exact(3) {
                 let [a, b, c] = [0, 1, 2].map(|i| {
                     origin
@@ -96,7 +109,9 @@ pub(in crate::survivors) fn prepare(
     mut street: ResMut<Street>,
     assets: Option<Res<benilla_assets::WorldAssets>>,
 ) {
-    if sel.stage_def().map != 329 || !street.grid.is_empty() {
+    if building(sel.stage).is_none()
+        || (!street.grid.is_empty() && street.center == hero::arena(sel.stage_def()))
+    {
         return;
     }
     let Some(assets) = assets else {
@@ -116,17 +131,18 @@ pub(in crate::survivors) fn prepare(
 pub(in crate::survivors) struct Ground<'w, 's> {
     world: WorldPoint<'w, 's>,
     street: Option<Res<'w, Street>>,
-    map: Option<Res<'w, benilla_world::world_map::CurrentMap>>,
+    stage: Option<Res<'w, Selection>>,
 }
 impl Ground<'_, '_> {
     pub(in crate::survivors) fn terrain_height_under(&self, p: Vec3) -> Option<f32> {
-        if self.map.as_ref().is_some_and(|m| m.0 == 329) {
+        if let Some(sel) = self.stage.as_ref().filter(|s| building(s.stage).is_some()) {
+            let center = hero::arena(sel.stage_def());
             let floor = self
                 .street
                 .as_ref()
-                .filter(|s| !s.grid.is_empty())
+                .filter(|s| !s.grid.is_empty() && s.center == center)
                 .map(|s| s.height(p));
-            return floor.or(Some(crate::survivors::data::MAPS[22].center[2]));
+            return floor.or(Some(center.y));
         }
         self.world.terrain_height_under(p)
     }

@@ -118,6 +118,7 @@ pub(super) enum Rank {
     Boss,
     Lord,
     Orb,
+    Practice(bool),
 }
 pub(super) static ORB: EnemyDef = EnemyDef {
     name: "Explosive",
@@ -155,7 +156,7 @@ pub(super) fn spawn_enemy(
 ) -> Entity {
     let rules = run.rules();
     let elapsed = run.clock();
-    let boss = matches!(rank, Rank::Lord | Rank::Boss);
+    let boss = matches!(rank, Rank::Lord | Rank::Boss | Rank::Practice(true));
     let elite = rank == Rank::Elite;
     let orb = rank == Rank::Orb;
     let scale = def.scale * if elite { 1.28 } else { 1. };
@@ -224,7 +225,7 @@ pub(super) fn spawn_enemy(
         },
         Marks::debuffs(),
     ));
-    if boss {
+    if boss && !matches!(rank, Rank::Practice(_)) {
         commands.entity(e).insert(super::zones::combat::Boss::new(
             rank == Rank::Lord,
             run.journey.floor,
@@ -301,7 +302,7 @@ pub(super) fn spawn_enemies(
     world: Ground,
 ) {
     let Ok(h) = hero.single() else { return };
-    if run.dead_t.is_some() {
+    if run.dead_t.is_some() || run.training {
         return;
     }
     let h = h.translation;
@@ -417,6 +418,14 @@ pub(super) fn spawn_enemies(
     }
 }
 
+#[derive(Default)]
+pub(super) struct Neighbors {
+    bodies: Vec<(Entity, Vec3, f32)>,
+    heads: HashMap<(i32, i32), usize>,
+    previous: Vec<usize>,
+    pushes: HashMap<Entity, Vec3>,
+}
+
 /// The chase: straight at the hero, pushed apart from each other, stopped by crowd control, and
 /// swinging when in reach.
 #[allow(clippy::type_complexity)]
@@ -429,11 +438,12 @@ pub(super) fn move_enemies(
     mut enemies: Query<(Entity, &mut Transform, &mut Enemy, &mut MovementState), Without<Hero>>,
     selection: Res<Selection>,
     bosses: Query<(&super::zones::combat::Boss, Has<super::zones::combat::Dash>)>,
+    mut nearby: Local<Neighbors>,
     mut fx: Fx,
     mut hits: MessageWriter<Hit>,
 ) {
     let dt = time.delta_secs();
-    if dt <= 0.0 {
+    if dt <= 0.0 || run.training {
         return;
     }
     let Ok((hero_e, htf)) = hero.single() else {
@@ -444,33 +454,50 @@ pub(super) fn move_enemies(
 
     // Separation over a coarse grid: only neighbours in the same or adjacent cells push.
     const CELL: f32 = 3.0;
-    let bodies: Vec<(Entity, Vec3, f32)> = enemies
-        .iter()
-        .filter(|(_, _, e, _)| !e.dead)
-        .map(|(ent, tf, e, _)| (ent, tf.translation, e.radius))
-        .collect();
+    // Retain allocations across frames. Each cell points at a chain of dense body indices.
+    let Neighbors {
+        bodies,
+        heads,
+        previous,
+        pushes: push,
+    } = &mut *nearby;
+    bodies.clear();
+    heads.clear();
+    previous.clear();
+    push.clear();
+    bodies.extend(
+        enemies
+            .iter()
+            .filter(|(_, _, e, _)| !e.dead)
+            .map(|(ent, tf, e, _)| (ent, tf.translation, e.radius)),
+    );
     let key = |p: Vec3| ((p.x / CELL).floor() as i32, (p.z / CELL).floor() as i32);
-    let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
     for (i, b) in bodies.iter().enumerate() {
-        grid.entry(key(b.1)).or_default().push(i);
+        previous.push(heads.insert(key(b.1), i).unwrap_or(usize::MAX));
     }
-    let mut push: HashMap<Entity, Vec3> = HashMap::with_capacity(bodies.len());
     for (i, &(ent, pos, r)) in bodies.iter().enumerate() {
         let (cx, cz) = key(pos);
         let mut acc = Vec3::ZERO;
         for dx in -1..=1 {
             for dz in -1..=1 {
-                let Some(cell) = grid.get(&(cx + dx, cz + dz)) else {
-                    continue;
-                };
-                for &j in cell {
+                let mut head = heads
+                    .get(&(cx + dx, cz + dz))
+                    .copied()
+                    .unwrap_or(usize::MAX);
+                while head != usize::MAX {
+                    let j = head;
+                    head = previous[j];
                     if j == i {
                         continue;
                     }
                     let (_, other, or) = bodies[j];
                     let d = flat(pos - other);
-                    let len = d.length();
                     let min = r + or;
+                    let sq = d.length_squared();
+                    if sq >= min * min {
+                        continue;
+                    }
+                    let len = sq.sqrt();
                     if len < min && len > 1e-4 {
                         acc += d / len * (min - len);
                     } else if len <= 1e-4 {
@@ -535,12 +562,22 @@ pub(super) fn move_enemies(
         let mut step = Vec3::ZERO;
         let mut speed = 0.0;
         if !held && !hero_down {
-            let dir = if e.fear_t > 0.0 {
+            let fleeing = e.def.name == super::events::THIEF.name;
+            let dir = if fleeing {
+                let away = -to_hero.normalize_or_zero();
+                let radial = flat(pos - hero::arena(selection.map_def()));
+                if radial.length() > selection.map_def().leash - 4. {
+                    let normal = radial.normalize_or_zero();
+                    (Vec3::Y.cross(normal) - normal * 0.4).normalize_or_zero()
+                } else {
+                    away
+                }
+            } else if e.fear_t > 0.0 {
                 -to_hero.normalize_or_zero()
             } else {
                 to_hero.normalize_or_zero()
             };
-            if !contact || e.fear_t > 0.0 {
+            if !contact || e.fear_t > 0.0 || fleeing {
                 speed = e.speed * e.slow;
                 step = dir * speed;
             }
@@ -562,6 +599,7 @@ pub(super) fn move_enemies(
         }
 
         if contact
+            && e.def.name != super::events::THIEF.name
             && !lost
             && e.stun_t <= 0.0
             && e.fear_t <= 0.0
@@ -661,9 +699,18 @@ pub(super) fn drop_loot(
     mut rng: ResMut<Rng>,
     mut run: ResMut<Run>,
     mut gems: Query<&mut Gem>,
+    mut account: ResMut<super::profile::AccountSave>,
 ) {
     let mut count = gems.iter().count();
     for d in drops.read() {
+        if d.name == super::events::THIEF.name {
+            run.coins(&mut account, 175);
+            run.events.escape = 0.;
+            let necklace = rng.f32() < 0.35;
+            if super::gear::draw(&mut run, &mut account, &mut rng, necklace).is_none() {
+                run.coins(&mut account, 100);
+            }
+        }
         if !d.boss {
             run.journey.slaughter =
                 (run.journey.slaughter + if d.elite { 2. } else { 1. }).min(SLAUGHTER * 2.);
@@ -700,7 +747,7 @@ pub(super) fn drop_loot(
             let heal = GemKind::Heal(30.0);
             spawn_gem(&mut commands, run.guid(), d.pos + Vec3::X * 0.8, heal);
         }
-        if d.elite && !d.boss && rng.f32() < 0.035 {
+        if d.elite && !d.boss && d.name != super::events::THIEF.name && rng.f32() < 0.035 {
             spawn_gem(
                 &mut commands,
                 run.guid(),

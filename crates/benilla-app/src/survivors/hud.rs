@@ -1127,6 +1127,9 @@ impl Offer {
                 Rarity::Common
             };
         }
+        if r.training {
+            return r.training_quality;
+        }
         let chest = kind == OfferKind::BossChest;
         let roll = r.luck(chest).draw(&mut r.bonuses.dry_cards, rng.f32());
         if chest {
@@ -1335,7 +1338,7 @@ pub(super) fn keys(
     mut run: ResMut<Run>,
     mut next: ResMut<NextState<Phase>>,
 ) {
-    if focus.typing || focus.modal {
+    if focus.typing || focus.modal || run.training_panel {
         return;
     }
     match phase.get() {

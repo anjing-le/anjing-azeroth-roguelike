@@ -37,7 +37,7 @@ impl Rarity {
         }
     }
 
-    fn label(self, lang: Locale) -> &'static str {
+    pub(super) fn label(self, lang: Locale) -> &'static str {
         match self {
             Self::Common => lang.text("Common", "普通"),
             Self::Uncommon => lang.text("Uncommon", "优秀"),
@@ -563,7 +563,14 @@ pub(super) fn controls(
                         r,
                         button(312.),
                         Control::Reroll,
-                        if b.rerolls > 0 {
+                        if run.training {
+                            format!(
+                                "[{}]  {}  ({})",
+                                prefs.key_reroll,
+                                t.t("Reroll", "重抽"),
+                                t.t("Free", "免费")
+                            )
+                        } else if b.rerolls > 0 {
                             format!(
                                 "[{}]   {}   ({})",
                                 prefs.key_reroll,
@@ -580,7 +587,7 @@ pub(super) fn controls(
                                 a.gold
                             )
                         },
-                        b.rerolls > 0 || a.gold >= cost,
+                        run.training || b.rerolls > 0 || a.gold >= cost,
                     );
                 }
                 if b.skips > 0 {
@@ -613,6 +620,10 @@ fn act(
     }
     match control {
         Control::Reroll if offer.choices().iter().any(|c| c.power(run).is_some()) => {
+            if run.training {
+                offer.roll(run, rng);
+                return;
+            }
             if run.bonuses.rerolls > 0 {
                 run.bonuses.rerolls -= 1;
             } else {
@@ -628,7 +639,9 @@ fn act(
         Control::Banish(i) => offer.banish(i, run, rng),
         Control::Skip if run.bonuses.skips > 0 => {
             run.bonuses.skips -= 1;
-            run.coins(a, 20);
+            if !run.training {
+                run.coins(a, 20);
+            }
             hud::finish_offer(run, offer, rng, next);
         }
         _ => {}

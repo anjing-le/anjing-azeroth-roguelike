@@ -360,9 +360,9 @@ impl Relic {
         text(lang, desc).into()
     }
 
-    pub(super) fn gain(self, run: &mut Run, account: &mut AccountSave) {
+    pub(in crate::survivors) fn apply(self, run: &mut Run) -> bool {
         if !run.bonuses.gear.relics.insert(self) {
-            return;
+            return false;
         }
         let max = run.stats().max_hp;
         if let Some(c) = self.charm() {
@@ -373,6 +373,12 @@ impl Relic {
         }
         run.hp += run.stats().max_hp - max;
         run.version += 1;
+        true
+    }
+    pub(super) fn gain(self, run: &mut Run, account: &mut AccountSave) {
+        if !self.apply(run) {
+            return;
+        }
         let key = self.key();
         if !account.codex_discovered.contains(&key) {
             account.codex_discovered.insert(key);

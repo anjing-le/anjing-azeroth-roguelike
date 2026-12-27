@@ -14,7 +14,13 @@ struct Row {
     total: f64,
     dps: f64,
     crits: u32,
+    hits: u32,
     share: f64,
+}
+impl Row {
+    fn crit_rate(&self) -> f64 {
+        100. * f64::from(self.crits) / f64::from(self.hits.max(1))
+    }
 }
 fn per_second(total: f64, seconds: f32) -> f64 {
     if seconds > 0. {
@@ -33,8 +39,9 @@ fn rows(run: &Run) -> Vec<Row> {
         .map(|(spell, stat)| Row {
             spell,
             total: stat.total,
-            dps: per_second(stat.total, run.elapsed),
+            dps: per_second(stat.total, run.elapsed - run.meter_began),
             crits: stat.crits,
+            hits: stat.hits,
             share: if run.damage_done > 0. {
                 stat.total / run.damage_done
             } else {
@@ -75,22 +82,22 @@ impl Cell {
             Cell::Summary => format!(
                 "{}   ·   {} DPS",
                 number(run.damage_done),
-                number(per_second(run.damage_done, run.elapsed))
+                number(per_second(run.damage_done, run.elapsed - run.meter_began))
             ),
             Cell::Live(i) => {
                 let r = rows[i];
                 format!(
-                    "{}    {} DPS    {} {}    {:.1}%",
+                    "{}   {} DPS   {:.0}% {}   {:.1}%",
                     number(r.total),
                     number(r.dps),
-                    r.crits,
-                    lang.text("crits", "暴击"),
+                    r.crit_rate(),
+                    lang.text("crit", "暴击"),
                     r.share * 100.
                 )
             }
             Cell::Total(i) => format!("{:.0}", rows[i].total),
             Cell::Dps(i) => format!("{:.1}", rows[i].dps),
-            Cell::Crit(i) => rows[i].crits.to_string(),
+            Cell::Crit(i) => format!("{:.1}%", rows[i].crit_rate()),
             Cell::Share(i) => format!("{:.1}%", rows[i].share * 100.),
         }
     }
@@ -130,9 +137,43 @@ fn paint(
     spells: Option<&crate::ui_action::Spells>,
     result: bool,
 ) {
-    const COLORS: [u32; 6] = [0x276fa9, 0x93702b, 0x398151, 0x8051aa, 0xb34632, 0x318d8f];
+    // Spell.dbc has a school index, not a school mask.
+    const COLORS: [u32; 7] = [
+        0x95683b, 0xffc942, 0xf46718, 0x37a753, 0x42abec, 0x9550cf, 0xf482be,
+    ];
     let width = if result { 688. } else { 274. };
     let pitch = if result { 29. } else { 41. };
+    let height = if result {
+        62. + pitch * list.len() as f32
+    } else {
+        39. + pitch * list.len() as f32
+    };
+    let d = 12.;
+    // Eight horizontal segments in the classic backdrop. Keep its corners square.
+    for (i, n) in [
+        rect(-4., 8., d, height - 16.),
+        rect(width - 8., 8., d, height - 16.),
+        rect(8., -4., width - 16., d),
+        rect(8., height - 8., width - 16., d),
+        rect(-4., -4., d, d),
+        rect(width - 8., -4., d, d),
+        rect(-4., height - 8., d, d),
+        rect(width - 8., height - 8., d, d),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = i as f32 / 8.;
+        ui.spawn((
+            n,
+            ImageNode::default(),
+            UiArt::crop(
+                r"Interface\Tooltips\UI-Tooltip-Border",
+                [x, x + 0.125, 0., 1.],
+            ),
+            FocusPolicy::Pass,
+        ));
+    }
     label(
         ui,
         t,
@@ -154,7 +195,7 @@ fn paint(
         for (x, name) in [
             (260., t.t("Damage", "总伤害")),
             (365., "DPS"),
-            (470., t.t("Crits", "暴击次数")),
+            (470., t.t("Crit", "暴击率")),
             (575., t.t("Share", "占比")),
         ] {
             label(
@@ -195,7 +236,10 @@ fn paint(
                 }
                 .into()
             });
-        let col = hud::rgb(COLORS[i % COLORS.len()]).with_alpha(0.75);
+        let school = spells
+            .and_then(|s| s.catalog.get(row.spell))
+            .map_or(0, |s| s.school as usize);
+        let col = hud::rgb(*COLORS.get(school).unwrap_or(&COLORS[0])).with_alpha(0.84);
         ui.spawn((
             rect(8., y, width - 18., pitch - 3.),
             BackgroundColor(Color::srgba(0., 0., 0., 0.43)),
@@ -209,7 +253,8 @@ fn paint(
                     height: percent(100.),
                     ..default()
                 },
-                BackgroundColor(col),
+                ImageNode::default(),
+                UiArt::tinted(r"Interface\TargetingFrame\UI-StatusBar", col),
                 FocusPolicy::Pass,
             ));
         });
@@ -287,7 +332,7 @@ fn meter(
     mut snap: Local<Snapshot>,
 ) {
     let result = *phase.get() == Phase::GameOver;
-    if !result && (*phase.get() != Phase::Playing || !prefs.pin_dps_meter) {
+    if !result && (*phase.get() != Phase::Playing || (!prefs.pin_dps_meter && !run.training)) {
         for e in &meters {
             cmds.entity(e).despawn();
         }
@@ -307,7 +352,8 @@ fn meter(
         return;
     }
     snap.next = run.elapsed + 0.25;
-    let list = rows(&run);
+    let mut list = rows(&run);
+    list.truncate(if result { 8 } else { 7 });
     let layout = (
         result,
         *lang,

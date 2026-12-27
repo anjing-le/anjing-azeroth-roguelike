@@ -500,6 +500,8 @@ pub(super) fn place_camera(
     phase: Res<State<Phase>>,
     mut rig: ResMut<CamRig>,
     player: Res<crate::player::Player>,
+    run: Res<Run>,
+    prefs: Res<super::settings::SurvivorsSettings>,
     world: Ground,
     hero: Query<(&Transform, &MovementState), CameraSubject>,
     mut cams: Query<&mut Transform, With<WorldCamera>>,
@@ -546,7 +548,16 @@ pub(super) fn place_camera(
     } else {
         Vec3::Y
     };
-    let placed = Transform::from_translation(eye).looking_at(look, up);
+    let mut placed = Transform::from_translation(eye).looking_at(look, up);
+    if *phase.get() == Phase::Playing && prefs.hit_shake && !run.training_panel {
+        let (when, amount) = run.events.shake;
+        let t = run.elapsed - when;
+        if (0.0..0.14).contains(&t) {
+            let impulse = amount * (1. - t / 0.14).powi(2);
+            placed.translation +=
+                placed.rotation * Vec3::new((t * 108.).sin(), (t * 139.).cos(), 0.) * impulse;
+        }
+    }
     for mut cam in &mut cams {
         *cam = placed;
     }

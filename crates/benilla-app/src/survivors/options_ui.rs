@@ -210,6 +210,11 @@ impl Page {
                         ),
                         ("Scroll direction", "战斗信息滚动方式", Field::Scroll),
                         ("Show auras", "显示光环", Switch(|s| &mut s.show_auras)),
+                        (
+                            "Impact shake",
+                            "暴击与重击震屏",
+                            Switch(|s| &mut s.hit_shake),
+                        ),
                     ]
                 }
             }

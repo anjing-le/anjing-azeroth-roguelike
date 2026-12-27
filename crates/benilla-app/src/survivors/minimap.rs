@@ -110,12 +110,15 @@ struct Art {
     mask: Option<Rgba>,
     arrow: Option<Rgba>,
     icons: Option<Rgba>,
+    poi: Option<Rgba>,
+    targets: Option<Rgba>,
 }
 
 #[derive(Resource)]
 pub(super) struct MiniMap {
     zoom: usize,
     shown: bool,
+    big: bool,
     image: Handle<Image>,
     art: Option<Art>,
     /// Decoded 256² tiles by ADT index, `None` where no art was authored, for the map `dir` names.
@@ -140,6 +143,7 @@ impl MiniMap {
         Self {
             zoom: START_ZOOM,
             shown: true,
+            big: false,
             image: images.add(image),
             art: None,
             tiles: HashMap::new(),
@@ -172,6 +176,29 @@ pub(super) fn spawn_cluster(root: &mut ChildSpawnerCommands, font: &Handle<Font>
             UiArt::crop(path, coords),
         )
     };
+    root.spawn((
+        FullMap,
+        GlobalZIndex(23),
+        Node {
+            position_type: PositionType::Absolute,
+            top: percent(50),
+            left: percent(50),
+            width: px(508),
+            height: px(508),
+            margin: UiRect {
+                left: px(-254),
+                top: px(-254),
+                ..default()
+            },
+            display: Display::None,
+            ..default()
+        },
+        ImageNode {
+            color: Color::srgba(1., 1., 1., 0.83),
+            ..ImageNode::new(map.image.clone())
+        },
+        bevy::ui::FocusPolicy::Pass,
+    ));
     root.spawn(Node {
         position_type: PositionType::Absolute,
         right: Val::Px(0.0),
@@ -262,11 +289,19 @@ pub(super) fn spawn_cluster(root: &mut ChildSpawnerCommands, font: &Handle<Font>
     });
 }
 
+#[derive(Component)]
+pub(super) struct FullMap;
+#[derive(Component)]
+pub(super) struct RareStar;
 /// The zoom and minimize buttons: their `Up`/`Down`/`Disabled` art, and a press acts.
 pub(super) fn map_buttons(
     mut map: ResMut<MiniMap>,
     mut buttons: Query<(Ref<Interaction>, &MapButton, &mut ImageNode)>,
-    mut bodies: Query<&mut Node, With<MapBody>>,
+    mut bodies: Query<&mut Node, (With<MapBody>, Without<FullMap>)>,
+    mut full: Query<&mut Node, With<FullMap>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    phase: Res<State<super::Phase>>,
+    run: Res<Run>,
     assets: Option<ResMut<WorldAssets>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -301,7 +336,22 @@ pub(super) fn map_buttons(
             }
         }
     }
-    let display = if map.shown {
+    if *phase.get() != super::Phase::Playing || run.training_panel {
+        map.big = false;
+    } else if keys.just_pressed(KeyCode::KeyM) {
+        map.big = !map.big;
+    }
+    for mut node in &mut full {
+        let mode = if map.big {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != mode {
+            node.display = mode;
+        }
+    }
+    let display = if map.shown && !map.big {
         Display::Flex
     } else {
         Display::None
@@ -376,13 +426,15 @@ pub(super) fn compose(
     current: Option<Res<CurrentMap>>,
     phase: Res<State<super::Phase>>,
     hero: Query<&Transform, With<Hero>>,
-    enemies: Query<(&Transform, &Enemy)>,
+    enemies: Query<(&Transform, &Enemy, Has<RareStar>)>,
+    pickups: Query<(&Transform, &super::events::Pickup)>,
+    sel: Res<super::Selection>,
     chests: Query<&Transform, With<super::chest::BossChest>>,
     mut images: ResMut<Assets<Image>>,
     time: Res<Time<Real>>,
     mut next_at: Local<f32>,
 ) {
-    if *phase.get() == super::Phase::Menu || !map.shown {
+    if *phase.get() == super::Phase::Menu || (!map.shown && !map.big) {
         return;
     }
     // A CPU composite plus a texture upload: on the browser's one thread it was the single
@@ -419,14 +471,27 @@ pub(super) fn compose(
             mask: Rgba::decode(&mut assets, "Textures\\MinimapMask"),
             arrow: Rgba::decode(&mut assets, crate::minimap::blips::PLAYER_ARROW_TEXTURE),
             icons: Rgba::decode(&mut assets, "Interface\\Minimap\\ObjectIcons"),
+            poi: Rgba::decode(&mut assets, r"Interface\Minimap\POIIcons"),
+            targets: Rgba::decode(
+                &mut assets,
+                r"Interface\TargetingFrame\UI-RaidTargetingIcons",
+            ),
         });
     }
     let art = map.art.as_ref().expect("art loaded above");
 
     // The hero in WoW coordinates; screen right is east (-y), screen down south (-x).
-    let p = hero.translation;
+    let p = if map.big {
+        super::hero::arena(sel.map_def())
+    } else {
+        hero.translation
+    };
     let (wx, wy) = (-p.z, -p.x);
-    let radius = map.view_radius();
+    let radius = if map.big {
+        sel.map_def().leash * 1.17
+    } else {
+        map.view_radius()
+    };
     let yd_per_px = 2.0 * radius / SIDE as f32;
 
     // The 2×2 tile window under the view: its diameter (at most 14 chunks) is under one tile.
@@ -507,16 +572,121 @@ pub(super) fn compose(
 
     let scale = SIDE as f32 / BLIP_BASIS_PX;
     let center = Vec2::splat(half);
+    // Ordinary mobs first, then gold pickups, silver rares, red/gold skulls, and the hero.
+    if let Some(icons) = &art.icons {
+        let size = if map.big { 5. } else { DOT_PX * scale * 0.72 };
+        let [l, r, t, b] = TRACKED_UNIT_CELL;
+        for (tf, enemy, rare) in &enemies {
+            if enemy.dead || enemy.boss || rare || enemy.def.name == super::events::THIEF.name {
+                continue;
+            }
+            let off = Vec2::new(tf.translation.x - p.x, tf.translation.z - p.z);
+            if off.length_squared() > radius * radius {
+                continue;
+            }
+            blit(buf, center + off / yd_per_px, size, |q| {
+                let f = q / size + 0.5;
+                Some(icons.sample(
+                    (l + (r - l) * f.x) * icons.w as f32,
+                    (t + (b - t) * f.y) * icons.h as f32,
+                ))
+            });
+        }
+    }
+    let mut mark = |pos: Vec3, token: u8| {
+        let off = Vec2::new(pos.x - p.x, pos.z - p.z) / yd_per_px;
+        let size = match token {
+            0 => 25.,
+            1 => 22.,
+            _ => 18.,
+        } * if map.big { 0.68 } else { 1. };
+        let rim = half - size / 2. - 2.;
+        let at = center + off.clamp_length_max(rim);
+        let (back, front) = match token {
+            0 => ([174., 13., 8., 255.], [255., 213., 59., 255.]),
+            1 => ([33., 57., 85., 255.], [236., 249., 255., 255.]),
+            _ => ([120., 66., 3., 255.], [255., 209., 42., 255.]),
+        };
+        let (image, cell) = match token {
+            0 => (&art.targets, 7),
+            1 => (&art.targets, 0),
+            _ => (&art.poi, usize::from(token - 2)),
+        };
+        let dir = off.normalize_or_zero();
+        blit(buf, at, size + 4., |q| {
+            let d = q.length();
+            if off.length() > rim
+                && q.dot(dir) > size * 0.3
+                && q.dot(dir) + q.perp_dot(dir).abs() < size * 0.61
+            {
+                return Some(front);
+            }
+            if d > size * 0.5 {
+                return None;
+            }
+            if d > size * 0.427 {
+                return Some(front);
+            }
+            let Some(im) = image else {
+                return Some(back);
+            };
+            let tex = q / size + 0.5;
+            let color = im.sample(
+                (tex.x + (cell % 4) as f32) * im.w as f32 / 4.,
+                (tex.y + (cell / 4) as f32) * im.h as f32 / 4.,
+            );
+            let light = ((color[0] + color[1] + color[2]) / 495.).clamp(0., 1.);
+            let strength = (0.3 + 0.7 * light) * color[3] / 255.;
+            Some(std::array::from_fn(|i| {
+                back[i] + (front[i] - back[i]) * strength
+            }))
+        });
+    };
+    for (tf, kind) in &pickups {
+        use super::events::Pickup::*;
+        mark(
+            tf.translation,
+            match kind {
+                Magnet => 3,
+                Rage => 4,
+                Haste => 5,
+            },
+        );
+    }
+    for chest in &chests {
+        mark(chest.translation, 2);
+    }
+    for (tf, en, rare) in &enemies {
+        if en.dead {
+            continue;
+        }
+        if rare {
+            mark(tf.translation, 1);
+        } else if en.def.name == super::events::THIEF.name {
+            mark(tf.translation, 6);
+        }
+    }
+    for (tf, en, _) in &enemies {
+        if en.boss && !en.dead {
+            mark(tf.translation, 0);
+        }
+    }
     // The arrow turns with the hero's facing: counter-clockwise from north, as the yaw runs.
     if let Some(arrow) = &art.arrow {
         let yaw = hero.rotation.to_euler(EulerRot::YXZ).0;
         let (s, c) = yaw.sin_cos();
         let to_screen = |t: Vec2| Vec2::new(c * t.x + s * t.y, -s * t.x + c * t.y);
         let to_tex = |q: Vec2| Vec2::new(c * q.x - s * q.y, s * q.x + c * q.y);
-        let size = ARROW_PX * scale;
+        let size = if map.big {
+            20.
+        } else {
+            ARROW_PX * scale * 0.80
+        };
         blit(
             buf,
-            center + to_screen(ARROW_OFFSET_PX * scale),
+            center
+                + Vec2::new(hero.translation.x - p.x, hero.translation.z - p.z) / yd_per_px
+                + to_screen(ARROW_OFFSET_PX * scale),
             size,
             |q| {
                 let t = to_tex(q) / size + 0.5;
@@ -526,45 +696,6 @@ pub(super) fn compose(
             },
         );
     }
-    if let Some(icons) = &art.icons {
-        let size = DOT_PX * scale;
-        let [l, r, t, b] = TRACKED_UNIT_CELL;
-        for (tf, enemy) in &enemies {
-            if enemy.dead {
-                continue;
-            }
-            let off = Vec2::new(tf.translation.x - p.x, tf.translation.z - p.z);
-            if off.length() > radius {
-                continue;
-            }
-            blit(buf, center + off / yd_per_px, size, |q| {
-                let f = q / size + 0.5;
-                let x = (l + (r - l) * f.x) * icons.w as f32;
-                let y = (t + (b - t) * f.y) * icons.h as f32;
-                Some(icons.sample(x, y))
-            });
-        }
-    }
-
-    // Draw above enemies and pin a distant chest just inside the circular mask.
-    for chest in &chests {
-        let delta = chest.translation - p;
-        let off = Vec2::new(delta.x, delta.z) / yd_per_px;
-        let at = center + off.clamp_length_max(half - 11.0);
-        blit(buf, at, 20.0, |q| {
-            let d = q.x.abs() + q.y.abs();
-            if d < 3.0 {
-                Some([255., 255., 205., 255.])
-            } else if d < 7.0 {
-                Some([255., 199., 12., 255.])
-            } else if d < 9.0 {
-                Some([67., 34., 3., 255.])
-            } else {
-                None
-            }
-        });
-    }
-
     if let Some(image) = images.get_mut(&map.image) {
         if let Some(data) = image.data.as_mut() {
             data.copy_from_slice(&map.buf);

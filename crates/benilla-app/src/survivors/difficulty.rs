@@ -170,6 +170,11 @@ pub(super) fn setup(
     sel: Res<Selection>,
     mut time: ResMut<Time<Virtual>>,
 ) {
+    if r.training {
+        r.difficulty = Difficulty::default();
+        time.set_relative_speed(1.);
+        return;
+    }
     let z = zones::progress_zone(sel.map).unwrap_or_default();
     let d = Difficulty::from_key(&pick.0);
     let d = if d.playable(&a, z) {

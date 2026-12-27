@@ -15,6 +15,7 @@ mod difficulty;
 mod draft;
 mod endgame;
 mod enemies;
+mod events;
 mod fill;
 mod gear;
 mod grade;
@@ -31,6 +32,7 @@ mod profile;
 mod settings;
 mod styles;
 mod talents;
+mod training;
 mod units;
 mod zones;
 
@@ -66,6 +68,13 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(gear::plugin)
             .add_plugins(perks::plugin)
             .add_plugins(endgame::plugin)
+            .add_plugins(training::plugin)
+            .add_systems(
+                Update,
+                events::buffs
+                    .after(hud::refresh_hud)
+                    .before(hud::fill_icons),
+            )
             .init_resource::<settings::UiFocus>()
             .add_plugins(menu::plugin)
             .add_plugins(talents::plugin)
@@ -117,7 +126,7 @@ impl Plugin for SurvivorsPlugin {
             .add_systems(
                 Update,
                 (
-                    enemies::spawn_enemies,
+                    (training::place, events::run, enemies::spawn_enemies).chain(),
                     enemies::move_enemies,
                     (zones::combat::wind_up, zones::combat::resolve).chain(),
                     (apparitions::travel, abilities::cast_abilities).chain(),
@@ -144,6 +153,7 @@ impl Plugin for SurvivorsPlugin {
                     .chain()
                     .after(WorldStage::Input)
                     .run_if(in_state(Phase::Playing))
+                    .run_if(|r: Res<Run>| !r.training_panel)
                     // Entering a battleground raises its loading screen: the run waits behind it.
                     .run_if(|l: Res<crate::loading_screen::LoadingScreen>| !l.covering()),
             )
@@ -485,6 +495,11 @@ pub(super) struct Run {
     pub next_guid: u64,
     shadow: styles::Shadow,
     projections: Vec<(Entity, f32)>,
+    events: events::State,
+    pub training: bool,
+    pub training_panel: bool,
+    training_quality: draft::Rarity,
+    pub meter_began: f32,
     pub damage_done: f64,
     pub by_spell: std::collections::HashMap<u32, DamageStat>,
     pub bonuses: RunBonuses,
@@ -535,6 +550,11 @@ impl Default for Run {
             next_guid: 1,
             shadow: default(),
             projections: default(),
+            events: default(),
+            training: false,
+            training_panel: false,
+            training_quality: default(),
+            meter_began: 0.,
             damage_done: 0.0,
             by_spell: default(),
             bonuses: default(),
@@ -616,6 +636,7 @@ impl Run {
             s.combat.periodic_crit = true;
             s.combat.periodic_speed += 0.25;
         }
+        self.events.buff(&mut s, self.elapsed);
         s.might *= (1.0 + self.blessing_damage) * (1. + s.combat.independent);
         s.max_hp *= 1.0 + self.blessing_health;
         s.combat.flat += s.combat.vital_power * (s.max_hp + s.armor);
@@ -634,6 +655,9 @@ impl Run {
         hit.hits += 1;
         hit.crits += u32::from(crit);
         self.damage_done += f64::from(amount);
+        if crit || amount > 450. {
+            self.events.impact(self.elapsed, amount > 450.);
+        }
     }
 
     pub fn announce(&mut self, notice: Notice, seconds: f32) {
@@ -703,6 +727,7 @@ fn unpause(mut time: ResMut<Time<Virtual>>) {
 fn reset_run(
     mut commands: Commands,
     spawned: Query<Entity, With<RunEntity>>,
+    account: Res<profile::AccountSave>,
     mut run: ResMut<Run>,
     mut pending: ResMut<abilities::PendingHits>,
     mut spawner: ResMut<enemies::Spawner>,
@@ -712,6 +737,10 @@ fn reset_run(
         commands.entity(e).despawn();
     }
     // Guids stay unique across runs: caches keyed by guid may outlive a despawn by a frame.
+    if run.training {
+        selection.map = account.active_map;
+        selection.stage = selection.map;
+    }
     let next_guid = run.next_guid;
     *run = Run {
         next_guid,

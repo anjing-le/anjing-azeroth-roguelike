@@ -168,6 +168,9 @@ fn setup(mut run: ResMut<Run>, a: Res<AccountSave>) {
     run.bonuses.first_four |= rank(&a, "first_four") > 0;
 }
 fn observe(mut run: ResMut<Run>, mut a: ResMut<AccountSave>) {
+    if run.training {
+        return;
+    }
     for (i, g) in GOALS.iter().enumerate() {
         if a.achievements.contains(g.key) || !(g.unlocked)(&run, &a) {
             continue;

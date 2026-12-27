@@ -2345,6 +2345,26 @@ pub(crate) static MAPS: &[MapDef] = &[
         ],
         bosses: &[],
     },
+    MapDef {
+        name: "Stormwind Training Grounds",
+        zone: "Stormwind City",
+        map: 0,
+        center: [-8826., 630., 94.09],
+        leash: 14.,
+        victory: "Practice complete.",
+        foes: &[],
+        bosses: &[],
+    },
+    MapDef {
+        name: "Orgrimmar Training Grounds",
+        zone: "Orgrimmar",
+        map: 1,
+        center: [1966., -4650., 23.46],
+        leash: 17.,
+        victory: "Practice complete.",
+        foes: &[],
+        bosses: &[],
+    },
 ];
 
 /// A battleground's horde and bosses with their numbers.

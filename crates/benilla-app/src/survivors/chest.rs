@@ -188,8 +188,9 @@ pub(super) fn present_rewards(
     if run.dead_t.is_some() || run.hp <= 0.0 {
         return;
     }
-    run.hold_levels =
-        settings.bank_level_ups && !keys.just_pressed(settings::key(settings.key_banked_levelup));
+    run.hold_levels = !run.training
+        && settings.bank_level_ups
+        && !keys.just_pressed(settings::key(settings.key_banked_levelup));
     if run.pending_chests > 0 || (run.pending_levels > 0 && !run.hold_levels) {
         next.set(Phase::LevelUp);
     }

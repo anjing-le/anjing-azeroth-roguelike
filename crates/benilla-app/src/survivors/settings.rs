@@ -47,6 +47,7 @@ pub(super) struct SurvivorsSettings {
     pub combat_text_mode: TextMode,
     pub show_auras: bool,
     pub disable_spell_fx: bool,
+    pub hit_shake: bool,
     pub level_up_glow: bool,
     pub menu_bg_black: bool,
     pub render_scale: f32,
@@ -79,6 +80,7 @@ impl Default for SurvivorsSettings {
             combat_text_mode: TextMode::Rising,
             show_auras: true,
             disable_spell_fx: false,
+            hit_shake: true,
             level_up_glow: true,
             menu_bg_black: false,
             render_scale: 1.0,
@@ -110,7 +112,7 @@ pub(super) fn key(c: char) -> KeyCode {
 }
 
 pub(super) fn bindable(c: char) -> bool {
-    c.is_ascii_uppercase() && !"WASDCG".contains(c)
+    c.is_ascii_uppercase() && !"WASDCGM".contains(c)
 }
 
 impl SurvivorsSettings {
