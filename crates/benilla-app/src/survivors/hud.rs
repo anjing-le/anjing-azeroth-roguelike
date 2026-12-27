@@ -2258,12 +2258,10 @@ fn ability_tip(
     ) {
         lines.push(TipLine::new(
             format!(
-                "{} {}",
-                pct(stats.crit),
-                lang.text(
-                    "chance to critically strike for double damage",
-                    "几率造成双倍暴击伤害"
-                )
+                "{} {}  ×{:.2}",
+                lang.text("Critical strike", "暴击"),
+                pct(stats.crit.min(1.)),
+                stats.combat.critical(stats.crit)
             ),
             DIM,
         ));
@@ -2320,7 +2318,7 @@ fn passive_text(stat: Stat, v: f32, lang: Locale) -> String {
         Stat::Growth => format!("Increases the experience you gain by {}.", pct(v)),
         Stat::Armor => format!("Reduces the damage of every hit you take by {}.", num(v)),
         Stat::Crit => format!(
-            "Increases your chance to critically strike for double damage by {}.",
+            "Increases critical chance by {}. Excess increases critical damage.",
             pct(v)
         ),
     }
@@ -2333,12 +2331,16 @@ fn stat_total(stat: Stat, s: &Stats) -> String {
         Stat::MaxHp => format!("Maximum health: {}", num(s.max_hp)),
         Stat::Speed => format!("Movement speed: {} yd per second", num(s.speed)),
         Stat::Regen => format!("Health restored: {} per second", num(s.regen)),
-        Stat::Haste => format!("Cooldowns: {} shorter", pct(s.haste.min(0.65))),
+        Stat::Haste => format!("Haste: {}", pct(s.haste)),
         Stat::Area => format!("Area of effect: {}", pct(s.area)),
         Stat::Magnet => format!("Pickup range: {} yd", num(s.magnet)),
         Stat::Growth => format!("Experience gained: {}", pct(s.growth)),
         Stat::Armor => format!("Damage blocked per hit: {}", num(s.armor)),
-        Stat::Crit => format!("Critical strike chance: {}", pct(s.crit)),
+        Stat::Crit => format!(
+            "Critical strike: {} ×{:.2}",
+            pct(s.crit.min(1.)),
+            s.combat.critical(s.crit)
+        ),
     }
 }
 
@@ -2709,7 +2711,7 @@ fn zh_stat(stat: Stat) -> &'static str {
         Stat::MaxHp => "最大生命值",
         Stat::Speed => "移动速度",
         Stat::Regen => "每秒恢复生命值",
-        Stat::Haste => "冷却时间缩减",
+        Stat::Haste => "急速",
         Stat::Area => "作用范围",
         Stat::Magnet => "拾取范围",
         Stat::Growth => "经验获取",
@@ -2731,11 +2733,11 @@ fn stat_at(stat: Stat, s: &Stats) -> String {
         Stat::MaxHp => num(s.max_hp),
         Stat::Speed => format!("{} 码/秒", num(s.speed)),
         Stat::Regen => num(s.regen),
-        Stat::Haste => pct(s.haste.min(0.65)),
+        Stat::Haste => pct(s.haste),
         Stat::Area => pct(s.area),
         Stat::Magnet => format!("{} 码", num(s.magnet)),
         Stat::Growth => pct(s.growth),
         Stat::Armor => num(s.armor),
-        Stat::Crit => pct(s.crit),
+        Stat::Crit => format!("{} ×{:.2}", pct(s.crit.min(1.)), s.combat.critical(s.crit)),
     }
 }

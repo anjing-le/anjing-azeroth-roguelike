@@ -145,16 +145,25 @@ impl Params {
     ) -> Self {
         let def = o.def;
         let mult = o.damage_mult() * stats.might;
+        let flat = if matches!(def.kind, Kind::Heal | Kind::Immune | Kind::Shield) {
+            0.
+        } else {
+            stats.combat.flat
+        };
         let mut p = Params {
-            dmg: def.damage * mult,
-            dot: def.dot * mult,
+            dmg: (def.damage + if def.damage > 0. { flat } else { 0. }) * mult,
+            dot: (def.dot + if def.dot > 0. { flat } else { 0. }) * mult,
             count: o.count() as usize,
             radius: o.radius(stats),
             duration: o.duration(),
-            cooldown: o.cooldown(stats),
+            cooldown: o.base_cooldown(),
         };
         super::talents::modify_cast(bonuses, def, &mut p);
         bonuses.gear.modify(def, &mut p);
+        let (interval, power) = super::math::cadence(p.cooldown, stats.haste);
+        p.cooldown = interval;
+        p.dmg *= power;
+        p.dot *= power;
         p
     }
 }
@@ -207,12 +216,18 @@ fn schedule(
     }
 }
 
-fn roll(rng: &mut Rng, crit: f32, dmg: f32) -> (f32, bool) {
-    if rng.f32() < crit {
-        (dmg * 2.0, true)
-    } else {
-        (dmg, false)
-    }
+fn roll(rng: &mut Rng, stats: &super::Stats, dmg: f32) -> (f32, bool) {
+    stats.combat.roll(rng.f32(), stats.crit, dmg, None)
+}
+
+fn periodic(rng: &mut Rng, stats: &super::Stats, spell: u32, dmg: f32) -> (f32, bool) {
+    let pain = spell == data::ability("shadow_word_pain").spell;
+    stats.combat.roll(
+        rng.f32(),
+        stats.crit,
+        dmg * (1. + stats.combat.periodic_damage),
+        Some(pain),
+    )
 }
 
 fn nearest(foes: &[Foe], range: f32, n: usize) -> Vec<Foe> {
@@ -337,7 +352,7 @@ pub(super) fn cast_abilities(
                         fx.cast(me, def.spell, &entities(&targets), None);
                     }
                     for f in &targets {
-                        let (dmg, crit) = roll(&mut rng, stats.crit, p.dmg);
+                        let (dmg, crit) = roll(&mut rng, &stats, p.dmg);
                         let delay = if speed > 0.0 { f.dist / speed } else { 0.0 };
                         schedule(
                             &mut pending,
@@ -366,7 +381,7 @@ pub(super) fn cast_abilities(
                 } else {
                     fx.cast(me, def.spell, &entities(&targets), None);
                     for f in &targets {
-                        let (dmg, crit) = roll(&mut rng, stats.crit, p.dmg);
+                        let (dmg, crit) = roll(&mut rng, &stats, p.dmg);
                         let delay = if speed > 0.0 { f.dist / speed } else { 0.0 };
                         schedule(
                             &mut pending,
@@ -445,8 +460,7 @@ pub(super) fn cast_abilities(
                     }
                     fx.cast(me, def.spell, &entities(&chain), None);
                     for (k, f) in chain.iter().enumerate() {
-                        let (dmg, crit) =
-                            roll(&mut rng, stats.crit, p.dmg * 0.85f32.powi(k as i32));
+                        let (dmg, crit) = roll(&mut rng, &stats, p.dmg * 0.85f32.powi(k as i32));
                         schedule(
                             &mut pending,
                             &mut hits,
@@ -495,7 +509,7 @@ pub(super) fn cast_abilities(
                         fx.impact(f.e, def.spell);
                     }
                     for f in &targets {
-                        let (dmg, crit) = roll(&mut rng, stats.crit, p.dmg);
+                        let (dmg, crit) = roll(&mut rng, &stats, p.dmg);
                         hits.write(hit_for(def, &p, f.e, dmg, crit));
                     }
                     true
@@ -508,7 +522,7 @@ pub(super) fn cast_abilities(
                 } else {
                     for f in &targets {
                         fx.impact(f.e, 403);
-                        let (dmg, crit) = roll(&mut rng, stats.crit, p.dmg);
+                        let (dmg, crit) = roll(&mut rng, &stats, p.dmg);
                         hits.write(hit_for(def, &p, f.e, dmg, crit));
                     }
                     true
@@ -646,7 +660,7 @@ pub(super) fn tick_areas(
         area.left -= dt;
         area.next_tick -= dt;
         if area.next_tick <= 0.0 {
-            area.next_tick += area.every;
+            area.next_tick += area.every * stats.combat.period();
             for (i, f) in around(&live, tf.translation, area.radius)
                 .into_iter()
                 .enumerate()
@@ -654,7 +668,11 @@ pub(super) fn tick_areas(
                 if area.impact != 0 && i < 4 {
                     fx.impact(f.e, area.impact);
                 }
-                let (dmg, crit) = roll(&mut rng, stats.crit, area.damage);
+                let (dmg, crit) = if area.every.is_infinite() {
+                    roll(&mut rng, &stats, area.damage)
+                } else {
+                    periodic(&mut rng, &stats, area.spell, area.damage)
+                };
                 hits.write(Hit {
                     secondary: false,
                     spell: area.spell,
@@ -698,7 +716,7 @@ pub(super) fn tick_areas(
             }
             fx.cast(e, totem.cast, &[], None);
             for f in &targets {
-                let (dmg, crit) = roll(&mut rng, stats.crit, totem.damage);
+                let (dmg, crit) = roll(&mut rng, &stats, totem.damage);
                 hits.write(Hit {
                     color: COLOR_SPELL,
                     ..Hit::direct(totem.spell, f.e, dmg, crit)
@@ -718,7 +736,7 @@ pub(super) fn tick_areas(
                 .and_then(|s| s.catalog.get(totem.cast))
                 .map_or(0.0, |d| d.speed);
             let delay = if speed > 0.0 { dist / speed } else { 0.0 };
-            let (dmg, crit) = roll(&mut rng, stats.crit, totem.damage);
+            let (dmg, crit) = roll(&mut rng, &stats, totem.damage);
             schedule(
                 &mut pending,
                 &mut hits,
@@ -759,6 +777,12 @@ pub(super) fn apply_hits(
     let dt = time.delta_secs();
     let now = run.elapsed;
     let mut due: Vec<Hit> = incoming.read().cloned().collect();
+    let stats = run.stats();
+    for (target, power) in run.retaliations.drain(..) {
+        let mut reflected = Hit::direct(data::ability("thorns").spell, target, power, false);
+        reflected.secondary = true;
+        due.push(reflected);
+    }
     pending.0.retain(|(t, h)| {
         if *t <= now {
             due.push(h.clone());
@@ -847,21 +871,25 @@ pub(super) fn apply_hits(
             &mut en,
             hero::reach(player, tf.translation),
         );
-        let mut dmg = h.damage;
+        let mut dmg = h.damage * stats.combat.against(en.elite || en.boss);
         if let Effect::Execute(threshold) = h.effect {
             if !en.boss && en.hp / en.max_hp <= threshold {
                 dmg = dmg.max(en.hp);
             }
         }
         if dmg > 0.0 {
-            run.record_damage(h.spell, dmg.min(en.hp), h.crit);
+            let effective = dmg.min(en.hp);
+            run.record_damage(h.spell, effective, h.crit);
+            if stats.combat.leech > 0. {
+                run.hp = (run.hp + effective * stats.combat.leech).min(stats.max_hp);
+            }
             en.hp -= dmg;
             if feedback.show(en.boss || en.orb()) {
                 fx.number(e, dmg, h.crit, h.color);
             }
             if let Effect::Drain(frac) = h.effect {
                 let max = run.stats().max_hp;
-                run.hp = (run.hp + dmg * frac).min(max);
+                run.hp = (run.hp + effective * frac).min(max);
             }
         }
         if h.dot > 0.0 && h.dot_dur > 0.0 {
@@ -872,7 +900,7 @@ pub(super) fn apply_hits(
                 spell: h.spell,
                 dps: h.dot,
                 left: h.dot_dur,
-                tick: 1.0,
+                tick: stats.combat.period(),
             });
         }
         let boss = en.boss;
@@ -902,27 +930,34 @@ pub(super) fn apply_hits(
         marks.flush(e, guid.0, &mut store, &mut fields);
     }
 
-    // The over-time ticks, once a second each.
+    // Integrate only the active part of the final frame, even when multiple ticks are due.
     for (e, guid, tf, mut en, mut store, mut marks) in &mut enemies {
         if en.dead || en.dots.is_empty() {
             continue;
         }
         let mut dealt = 0.0;
         let hp = en.hp;
+        let elite = stats.combat.against(en.elite || en.boss);
+        let mut critical = false;
         for d in &mut en.dots {
+            d.tick -= dt.min(d.left);
             d.left -= dt;
-            d.tick -= dt;
-            if d.tick <= 0.0 {
-                d.tick += 1.0;
-                run.record_damage(d.spell, d.dps.min(hp - dealt), false);
-                dealt += d.dps;
+            while d.tick <= 0.0001 && dealt < hp {
+                d.tick += stats.combat.period();
+                let (power, crit) = periodic(&mut rng, &stats, d.spell, d.dps * elite);
+                run.record_damage(d.spell, power.min(hp - dealt), crit);
+                dealt += power;
+                critical |= crit;
             }
         }
         en.dots.retain(|d| d.left > 0.0);
         if dealt > 0.0 {
+            if stats.combat.leech > 0. {
+                run.hp = (run.hp + dealt.min(hp) * stats.combat.leech).min(stats.max_hp);
+            }
             en.hp -= dealt;
             if feedback.show(en.boss || en.orb()) {
-                fx.number(e, dealt, false, COLOR_SPELL);
+                fx.number(e, dealt, critical, COLOR_SPELL);
             }
             if en.hp <= 0.0 {
                 kill(&mut commands, &mut run, e, tf.translation, &mut en);

@@ -19,6 +19,7 @@ mod grade;
 mod hero;
 mod hud;
 mod i18n;
+mod math;
 mod menu;
 mod minimap;
 mod mobility;
@@ -300,9 +301,12 @@ impl Owned {
     pub fn damage_mult(&self) -> f32 {
         1.0 + 0.3 * f32::from(self.level - 1)
     }
+    fn base_cooldown(&self) -> f32 {
+        self.def.cooldown * 0.93f32.powi(i32::from(self.level) - 1)
+    }
+    #[cfg(test)]
     pub fn cooldown(&self, stats: &Stats) -> f32 {
-        let base = self.def.cooldown * 0.93f32.powi(i32::from(self.level) - 1);
-        (base * (1.0 - stats.haste).max(0.35)).max(0.2)
+        math::cadence(self.base_cooldown(), stats.haste).0
     }
     pub fn count(&self) -> u32 {
         let extra = [3u8, 5, 7].iter().filter(|&&l| self.level >= l).count() as u32;
@@ -319,6 +323,7 @@ impl Owned {
 /// The hero's derived numbers, from the base and the passives.
 #[derive(Clone, Copy)]
 pub(super) struct Stats {
+    combat: math::Combat,
     pub might: f32,
     pub max_hp: f32,
     pub speed: f32,
@@ -356,6 +361,7 @@ pub(super) enum Notice {
 /// Percent bonuses are fractions (0.1 = 10%). Regeneration and armor are flat.
 #[derive(Default, Clone, Debug)]
 pub(super) struct RunBonuses {
+    combat: math::Combat,
     talents: talents::Build,
     gear: gear::Loadout,
     pub might: f32,
@@ -415,6 +421,7 @@ fn finish_setup(mut run: ResMut<Run>) {
 pub(super) struct DamageStat {
     pub total: f64,
     pub crits: u32,
+    pub hits: u32,
 }
 
 /// One run's state.
@@ -431,6 +438,9 @@ pub(super) struct Run {
     pub hp: f32,
     pub abilities: Vec<Owned>,
     pub passives: Vec<(&'static PassiveDef, u8)>,
+    // Excess mitigation retaliates immediately and empowers subsequent casts for four seconds.
+    counter: (f32, f32),
+    retaliations: Vec<(Entity, f32)>,
     pub shield: f32,
     pub shield_t: f32,
     pub immune_t: f32,
@@ -480,6 +490,8 @@ impl Default for Run {
             hp: BASE_HP,
             abilities: Vec::new(),
             passives: Vec::new(),
+            counter: default(),
+            retaliations: default(),
             shield: 0.0,
             shield_t: 0.0,
             immune_t: 0.0,
@@ -516,6 +528,7 @@ impl Default for Run {
 impl Run {
     pub fn stats(&self) -> Stats {
         let mut s = Stats {
+            combat: self.bonuses.combat,
             might: 1.0,
             max_hp: BASE_HP,
             speed: BASE_SPEED,
@@ -549,6 +562,9 @@ impl Run {
             }
         }
         self.bonuses.apply(&mut s);
+        if self.counter.1 > self.elapsed {
+            s.combat.flat += self.counter.0;
+        }
         self.bonuses.talents.stats(&mut s, self.elapsed, self.hp);
         s.might *= 1.0 + self.blessing_damage;
         s.max_hp *= 1.0 + self.blessing_health;
@@ -561,6 +577,7 @@ impl Run {
         }
         let hit = self.by_spell.entry(spell).or_default();
         hit.total += f64::from(amount);
+        hit.hits += 1;
         hit.crits += u32::from(crit);
         self.damage_done += f64::from(amount);
     }

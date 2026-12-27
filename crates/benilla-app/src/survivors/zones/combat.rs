@@ -244,8 +244,8 @@ pub(in crate::survivors) fn wind_up(
     }
 }
 
-fn damage(r: &mut Run, fx: &mut Fx, player: Entity, spell: u32, raw: f32) {
-    let dealt = hero::hurt_hero(r, raw);
+fn damage(r: &mut Run, fx: &mut Fx, player: Entity, source: Entity, spell: u32, raw: f32) {
+    let dealt = hero::hurt_hero(r, source, raw);
     fx.impact(player, spell);
     if dealt > 0. {
         fx.number(player, dealt, false, COLOR_HURT);
@@ -307,6 +307,7 @@ pub(in crate::survivors) fn resolve(
                         &mut r,
                         &mut fx,
                         player,
+                        m.owner,
                         if m.kind == Skill::Rift { 27812 } else { 2120 },
                         raw * power,
                     );
@@ -368,7 +369,14 @@ pub(in crate::survivors) fn resolve(
         let p = enemies::ground(&world, dash.from.lerp(dash.to, t), tf.translation.y);
         if !dash.hit && in_path(tf.translation, p, h.translation, dash.width) {
             dash.hit = true;
-            damage(&mut r, &mut fx, player, 100, en.damage * en.weaken * 0.65);
+            damage(
+                &mut r,
+                &mut fx,
+                player,
+                e,
+                100,
+                en.damage * en.weaken * 0.65,
+            );
         }
         tf.translation = p;
         if t >= 1. {
@@ -421,7 +429,7 @@ pub(in crate::survivors) fn explosive(
         }
         en.dead = true;
         fx.cast(e, NOVA, &[player], None);
-        damage(&mut r, &mut fx, player, NOVA, en.damage * 0.55);
+        damage(&mut r, &mut fx, player, e, NOVA, en.damage * 0.55);
         commands.entity(e).try_despawn();
     }
     spawner.orb -= time.delta_secs();

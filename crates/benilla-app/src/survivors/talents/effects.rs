@@ -67,6 +67,7 @@ impl Build {
         true
     }
     pub(in crate::survivors) fn stats(&self, s: &mut Stats, now: f32, hp: f32) {
+        s.combat.pain_crit |= self.has(Shadow, 1);
         if self.rage > now {
             s.might *= 1.30;
         }
@@ -80,7 +81,7 @@ impl Build {
             s.crit += 0.35;
         }
         if self.divine > now {
-            s.crit = 1.;
+            s.crit = s.crit.max(1.);
         }
         if self.mighty > now {
             s.might *= 1.5;

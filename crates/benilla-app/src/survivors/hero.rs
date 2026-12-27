@@ -554,12 +554,28 @@ pub(super) fn place_camera(
 
 /// Damage the hero takes from one blow, after immunity, armour and the shield; returns what got
 /// through.
-pub(super) fn hurt_hero(run: &mut Run, raw: f32) -> f32 {
+pub(super) fn hurt_hero(run: &mut Run, source: Entity, raw: f32) -> f32 {
     if run.immune_t > 0.0 || run.dead_t.is_some() {
         return 0.0;
     }
-    let raw = super::talents::modify_damage_taken(run, raw);
-    let mut dmg = (raw - run.stats().armor).max(1.0);
+    let stats = run.stats();
+    let (mut dmg, excess) = stats.combat.mitigate(
+        raw,
+        super::talents::modify_damage_taken(run, raw),
+        stats.armor,
+    );
+    let reflect = raw * stats.combat.reflect + excess;
+    if reflect > 0. {
+        run.retaliations.push((source, reflect));
+    }
+    if excess > 0. {
+        let last = if run.counter.1 > run.elapsed {
+            run.counter.0
+        } else {
+            0.
+        };
+        run.counter = (last.max(excess), run.elapsed + 4.);
+    }
     let ward = run.shield_t > 0. && run.shield > 0.;
     if run.shield_t > 0.0 && run.shield > 0.0 {
         let absorbed = dmg.min(run.shield);

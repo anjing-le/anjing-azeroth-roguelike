@@ -147,7 +147,7 @@ impl Loadout {
             }
             Some(Rapid) => {
                 p.radius *= 1.4;
-                p.cooldown = (p.cooldown * 0.5).max(0.15);
+                p.cooldown *= 0.5;
             }
             _ => {}
         }
