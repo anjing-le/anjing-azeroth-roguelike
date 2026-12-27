@@ -203,6 +203,16 @@ impl Choice {
             _ => None,
         }
     }
+    // Scale only the power contributed by this pick, never multiply prior ranks.
+    fn quality_gain(self, r: &Run, factor: f32) -> f32 {
+        let delta = match self {
+            Self::NewAbility(_) | Self::NewPassive(_) => 1.,
+            Self::Upgrade(i, n) => 0.3 * f32::from(n.saturating_sub(r.abilities[i].level)),
+            Self::UpPassive(i, n) => f32::from(n.saturating_sub(r.passives[i].1)),
+            _ => 0.,
+        };
+        delta * (factor - 1.)
+    }
     pub(super) fn allowed(self, r: &Run) -> bool {
         !self
             .power(r)
@@ -222,6 +232,7 @@ pub(super) enum OfferKind {
 pub(super) struct Offer {
     pub kind: OfferKind,
     choices: Vec<Choice>,
+    grades: Vec<super::draft::Rarity>,
 }
 
 impl Offer {
@@ -229,6 +240,9 @@ impl Offer {
         self.choices.len()
     }
 
+    pub(super) fn grade(&self, i: usize) -> super::draft::Rarity {
+        self.grades.get(i).copied().unwrap_or_default()
+    }
     pub(super) fn choices(&self) -> &[Choice] {
         &self.choices
     }
@@ -1022,7 +1036,7 @@ fn choices_for(run: &Run, rng: &mut Rng, keep: &[Choice]) -> Vec<Choice> {
         }
     }
     if run.abilities.len() < data::MAX_ABILITIES {
-        for key in run.class.pool {
+        for key in run.pool() {
             if !run.abilities.iter().any(|o| o.def.key == *key) {
                 pool.push((
                     Choice::NewAbility(data::ability(key)),
@@ -1069,8 +1083,8 @@ fn choices_for(run: &Run, rng: &mut Rng, keep: &[Choice]) -> Vec<Choice> {
     out
 }
 
-pub(super) fn roll_offer(run: Res<Run>, mut rng: ResMut<Rng>, mut offer: ResMut<Offer>) {
-    offer.roll(&run, &mut rng);
+pub(super) fn roll_offer(mut run: ResMut<Run>, mut rng: ResMut<Rng>, mut offer: ResMut<Offer>) {
+    offer.roll(&mut run, &mut rng);
 }
 
 impl Offer {
@@ -1087,13 +1101,45 @@ impl Offer {
         r.bonuses.banishes -= 1;
         let old = self.choices.len();
         self.choices.remove(index);
+        self.grades.remove(index);
         self.choices = choices_for(r, rng, &self.choices);
         if old == self.choices.len() {
             self.choices[index..].rotate_right(1);
+            self.grades.insert(
+                index,
+                Self::draw_grade(self.kind, self.choices[index], r, rng),
+            );
         }
     }
 
-    pub(super) fn roll(&mut self, run: &Run, rng: &mut Rng) {
+    fn draw_grade(
+        kind: OfferKind,
+        choice: Choice,
+        r: &mut Run,
+        rng: &mut Rng,
+    ) -> super::draft::Rarity {
+        use super::draft::Rarity;
+        if choice.power(r).is_none() {
+            return if matches!(choice, Choice::Blessing(_)) {
+                Rarity::Legendary
+            } else {
+                Rarity::Common
+            };
+        }
+        let chest = kind == OfferKind::BossChest;
+        let roll = r.luck(chest).draw(&mut r.bonuses.dry_cards, rng.f32());
+        if chest {
+            // All boss items keep the original epic floor. High rolls promote to legendary.
+            if roll >= Rarity::Epic {
+                Rarity::Legendary
+            } else {
+                chest::rarity(choice, r)
+            }
+        } else {
+            roll
+        }
+    }
+    pub(super) fn roll(&mut self, run: &mut Run, rng: &mut Rng) {
         if run.pending_levels > 0 && !run.hold_levels {
             self.kind = OfferKind::LevelUp;
             self.choices = choices_for(run, rng, &[]);
@@ -1103,6 +1149,11 @@ impl Offer {
         } else {
             self.choices.clear();
         }
+        self.grades = self
+            .choices
+            .iter()
+            .map(|&c| Self::draw_grade(self.kind, c, run, rng))
+            .collect();
     }
 }
 
@@ -1125,7 +1176,27 @@ pub(super) fn offer_title(
         } else {
             format!("Click a card or press 1–{max}")
         };
-        text.0 = s;
+        let luck = run.luck(offer.kind == OfferKind::BossChest);
+        let details = if lang.zh() {
+            format!(
+                "幸运  时间 +{} · 难度/层数 +{} · 锐眼/矮人/饰品 +{} · 宝箱 ×{} · 保底 {}/5",
+                pct(luck.time),
+                pct(luck.danger),
+                pct(luck.bonus),
+                if luck.chest { 3 } else { 1 },
+                run.bonuses.dry_cards
+            )
+        } else {
+            format!(
+                "Luck  Time +{} · Rank/floor +{} · Perks/race/gear +{} · Chest ×{} · Pity {}/5",
+                pct(luck.time),
+                pct(luck.danger),
+                pct(luck.bonus),
+                if luck.chest { 3 } else { 1 },
+                run.bonuses.dry_cards
+            )
+        };
+        text.0 = format!("{s}    {details}");
     }
     let level = run
         .level
@@ -1162,6 +1233,10 @@ pub(super) fn pick(
     let Some(&choice) = offer.choices.get(i) else {
         return;
     };
+    let bonus = choice.quality_gain(run, offer.grade(i).factor());
+    if let Some(Power::Ability(key) | Power::Passive(key)) = choice.power(run) {
+        *run.bonuses.enhancements.entry(key).or_default() += bonus;
+    }
     match choice {
         Choice::NewAbility(def) => run.abilities.push(Owned {
             def,
@@ -1321,10 +1396,20 @@ pub(super) struct CardText {
 
 pub(super) fn describe_card(
     choice: Choice,
+    factor: f32,
     run: &Run,
     spells: Option<&crate::ui_action::Spells>,
     lang: Locale,
 ) -> CardText {
+    let bonus = choice.quality_gain(run, factor);
+    let after = |def, level| {
+        Cast::preview(
+            &Owned { def, level, cd: 0. },
+            &run.stats(),
+            &run.bonuses,
+            bonus,
+        )
+    };
     let new = Color::srgb(0.3, 1.0, 0.3);
     match choice {
         Choice::NewAbility(def) => CardText {
@@ -1332,12 +1417,12 @@ pub(super) fn describe_card(
             name: ability_name(def, spells, lang),
             tag: lang.text("New spell", "新法术").into(),
             tag_color: new,
-            desc: starting_desc(def, run, lang),
+            desc: body(def, &after(def, 1), lang),
             ranks: Some((0, 1, data::MAX_ABILITY_LEVEL)),
         },
         Choice::Upgrade(k, next) => {
             let o = &run.abilities[k];
-            let (a, b) = (cast_at(o.def, o.level, run), cast_at(o.def, next, run));
+            let (a, b) = (cast_at(o.def, o.level, run), after(o.def, next));
             // What actually changes, as before → after.
             let mut lines = Vec::new();
             let (da, db) = if a.dmg > 0.0 {
@@ -1411,7 +1496,7 @@ pub(super) fn describe_card(
             name: lang.text(p.name, i18n::passive(p.name)).into(),
             tag: lang.text("New talent", "新天赋").into(),
             tag_color: new,
-            desc: passive_text(p.stat, p.per_level, lang),
+            desc: passive_text(p.stat, p.per_level * factor, lang),
             ranks: Some((0, 1, data::MAX_PASSIVE_LEVEL)),
         },
         Choice::UpPassive(k, next) => {
@@ -1425,8 +1510,8 @@ pub(super) fn describe_card(
                 desc: format!(
                     "{}\n{} » {}",
                     lang.text(stat_label(p.stat), zh_stat(p.stat)),
-                    fmt(p.per_level * f32::from(level)),
-                    fmt(p.per_level * f32::from(next)),
+                    fmt(p.per_level * (f32::from(level) + run.bonuses.extra(p.key))),
+                    fmt(p.per_level * (f32::from(next) + run.bonuses.extra(p.key) + bonus)),
                 ),
                 ranks: Some((level, next, data::MAX_PASSIVE_LEVEL)),
             }
@@ -2344,13 +2429,13 @@ fn stat_total(stat: Stat, s: &Stats) -> String {
     }
 }
 
-fn passive_tip(p: &PassiveDef, level: u8, stats: &Stats, lang: Locale) -> Vec<TipLine> {
+fn passive_tip(p: &PassiveDef, level: u8, extra: f32, stats: &Stats, lang: Locale) -> Vec<TipLine> {
     let mut lines = vec![
         TipLine::new(lang.text(p.name, i18n::passive(p.name)), Color::WHITE)
             .header()
             .right(format!("{} {level}", lang.text("Rank", "等级")), TIP_GREY),
         TipLine::new(
-            passive_text(p.stat, p.per_level * f32::from(level), lang),
+            passive_text(p.stat, p.per_level * (f32::from(level) + extra), lang),
             GOLD,
         ),
         TipLine::new(
@@ -2368,7 +2453,7 @@ fn passive_tip(p: &PassiveDef, level: u8, stats: &Stats, lang: Locale) -> Vec<Ti
             Color::WHITE,
         ));
         lines.push(TipLine::new(
-            passive_text(p.stat, p.per_level * f32::from(level + 1), lang),
+            passive_text(p.stat, p.per_level * (f32::from(level + 1) + extra), lang),
             GOLD,
         ));
     } else {
@@ -2512,7 +2597,7 @@ pub(super) fn icon_tooltip(
         TipFor::Passive(i) => run
             .passives
             .get(i)
-            .map(|&(p, level)| passive_tip(p, level, &stats, *lang)),
+            .map(|&(p, level)| passive_tip(p, level, run.bonuses.extra(p.key), &stats, *lang)),
         TipFor::Mobility => run.mobility().map(|m| {
             vec![
                 TipLine::new(

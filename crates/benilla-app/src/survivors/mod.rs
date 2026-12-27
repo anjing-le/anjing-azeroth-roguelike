@@ -11,6 +11,7 @@ mod chest;
 mod companion;
 mod data;
 mod difficulty;
+mod draft;
 mod endgame;
 mod enemies;
 mod fill;
@@ -374,6 +375,11 @@ pub(super) struct RunBonuses {
     pub growth: f32,
     pub armor: f32,
     pub crit: f32,
+    enhancements: std::collections::HashMap<&'static str, f32>,
+    echoes: std::collections::HashMap<u32, f32>,
+    dry_cards: u8,
+    paid_rolls: u8,
+    luck: f32,
     pub rerolls: u32,
     pub banishes: u32,
     banished: std::collections::HashSet<hud::Power>,
@@ -384,6 +390,9 @@ pub(super) struct RunBonuses {
 }
 
 impl RunBonuses {
+    fn extra(&self, key: &str) -> f32 {
+        self.enhancements.get(key).copied().unwrap_or_default()
+    }
     fn apply(&self, s: &mut Stats) {
         s.might *= 1. + self.might;
         s.max_hp *= 1. + self.max_hp;
@@ -411,6 +420,10 @@ fn finish_setup(mut run: ResMut<Run>) {
             run.bonuses.flags.len(),
             run.bonuses.nums.len()
         );
+        let starting = run.pool()[0];
+        if let [initial] = run.abilities.as_mut_slice() {
+            initial.def = data::ability(starting);
+        }
         run.hp = run.stats().max_hp * run.starting_health;
         run.fresh = false;
     }
@@ -526,6 +539,26 @@ impl Default for Run {
 }
 
 impl Run {
+    fn primary(&self) -> talents::Spec {
+        draft::main_spec(
+            self.class.id,
+            self.class.start,
+            &self.bonuses.talents.points,
+        )
+    }
+    fn pool(&self) -> &'static [&'static str; 8] {
+        draft::pool(self.primary())
+    }
+    fn luck(&self, chest: bool) -> draft::Luck {
+        let dwarf = if self.race == 3 { 0.10 } else { 0. };
+        draft::Luck::new(
+            self.elapsed,
+            self.difficulty.rank(),
+            self.journey.floor,
+            self.bonuses.luck + dwarf,
+            chest,
+        )
+    }
     pub fn stats(&self) -> Stats {
         let mut s = Stats {
             combat: self.bonuses.combat,
@@ -547,7 +580,7 @@ impl Run {
             _ => s.speed += 0.5,
         }
         for &(p, level) in &self.passives {
-            let v = p.per_level * f32::from(level);
+            let v = p.per_level * (f32::from(level) + self.bonuses.extra(p.key));
             match p.stat {
                 Stat::Might => s.might += v,
                 Stat::MaxHp => s.max_hp *= 1.0 + v,
@@ -566,7 +599,8 @@ impl Run {
             s.combat.flat += self.counter.0;
         }
         self.bonuses.talents.stats(&mut s, self.elapsed, self.hp);
-        s.might *= 1.0 + self.blessing_damage;
+        s.combat.pain_crit |= self.primary() == talents::Spec::Shadow;
+        s.might *= (1.0 + self.blessing_damage) * (1. + s.combat.independent);
         s.max_hp *= 1.0 + self.blessing_health;
         s
     }
@@ -713,7 +747,7 @@ mod run_tests {
         run.pending_levels = 2;
         let mut offer = hud::Offer::default();
         let mut rng = Rng(42);
-        offer.roll(&run, &mut rng);
+        offer.roll(&mut run, &mut rng);
         assert_eq!(offer.len(), 4);
         hud::pick(3, &mut run, &mut offer, &mut rng, &mut NextState::default());
         assert_eq!(offer.len(), 3);

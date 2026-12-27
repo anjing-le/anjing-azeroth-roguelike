@@ -418,8 +418,21 @@ fn common_relics_stack_once_per_run_and_only_discovery_persists() {
             let signature = |r: &Run| {
                 let s = r.stats();
                 [
-                    s.might, s.max_hp, s.speed, s.regen, s.haste, s.area, s.magnet, s.growth,
-                    s.armor, s.crit,
+                    s.might,
+                    s.max_hp,
+                    s.speed,
+                    s.regen,
+                    s.haste,
+                    s.area,
+                    s.magnet,
+                    s.growth,
+                    s.armor,
+                    s.crit,
+                    s.combat.repeat,
+                    s.combat.crit_bonus,
+                    s.combat.extra_targets as f32,
+                    s.combat.elite_damage,
+                    r.bonuses.luck,
                 ]
             };
             let base = signature(&run);
@@ -512,7 +525,7 @@ fn simultaneous_chests_show_each_receipt_once_and_in_order() {
     let mut offer = hud::Offer::default();
     let mut rng = Rng(5);
     let mut next = NextState::default();
-    offer.roll(&r, &mut rng);
+    offer.roll(&mut r, &mut rng);
     assert_eq!(offer.kind, hud::OfferKind::LevelUp);
     hud::pick(0, &mut r, &mut offer, &mut rng, &mut next);
     for slot in ["手腕", "脚部"] {

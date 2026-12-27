@@ -143,8 +143,17 @@ impl Params {
         stats: &super::Stats,
         bonuses: &super::RunBonuses,
     ) -> Self {
+        Self::preview(o, stats, bonuses, 0.)
+    }
+    pub(super) fn preview(
+        o: &super::Owned,
+        stats: &super::Stats,
+        bonuses: &super::RunBonuses,
+        extra: f32,
+    ) -> Self {
         let def = o.def;
-        let mult = o.damage_mult() * stats.might;
+        let quality = bonuses.extra(def.key) + extra;
+        let mult = (o.damage_mult() + quality) * stats.might;
         let flat = if matches!(def.kind, Kind::Heal | Kind::Immune | Kind::Shield) {
             0.
         } else {
@@ -153,11 +162,14 @@ impl Params {
         let mut p = Params {
             dmg: (def.damage + if def.damage > 0. { flat } else { 0. }) * mult,
             dot: (def.dot + if def.dot > 0. { flat } else { 0. }) * mult,
-            count: o.count() as usize,
+            count: o.count() as usize + stats.combat.extra_targets,
             radius: o.radius(stats),
             duration: o.duration(),
             cooldown: o.base_cooldown(),
         };
+        if def.damage == 0. && def.dot == 0. {
+            p.duration *= 1. + quality;
+        }
         super::talents::modify_cast(bonuses, def, &mut p);
         bonuses.gear.modify(def, &mut p);
         let (interval, power) = super::math::cadence(p.cooldown, stats.haste);
@@ -318,7 +330,11 @@ pub(super) fn cast_abilities(
 
     for i in 0..run.abilities.len() {
         run.abilities[i].cd -= dt;
-        if run.abilities[i].cd > 0.0 {
+        let spell = run.abilities[i].def.spell;
+        let repeat = run.bonuses.echoes.get(&spell).is_some_and(|&t| now >= t);
+        if repeat {
+            run.bonuses.echoes.remove(&spell);
+        } else if run.abilities[i].cd > 0.0 {
             continue;
         }
         let o = &run.abilities[i];
@@ -605,7 +621,14 @@ pub(super) fn cast_abilities(
                 }
             }
         };
-        run.abilities[i].cd = if fired { p.cooldown } else { 0.2 };
+        // A free second cast gets its own target selection and effects, without resetting
+        // the original timer or recursively rolling more free casts.
+        if !repeat {
+            run.abilities[i].cd = if fired { p.cooldown } else { 0.2 };
+            if fired && stats.combat.repeat > 0. && rng.f32() < stats.combat.repeat {
+                run.bonuses.echoes.insert(spell, now + 0.12);
+            }
+        }
         if fired {
             super::talents::after_cast(&mut run, def);
             super::gear::after_cast(

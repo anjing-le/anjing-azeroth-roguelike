@@ -20,7 +20,7 @@ use benilla_world::world_point::WorldPoint;
 
 #[derive(Debug, Default, Clone)]
 pub(in crate::survivors) struct Build {
-    pub(super) points: [u8; 27],
+    pub(in crate::survivors) points: [u8; 27],
     pub(super) lead: u8,
     pub(super) paid: u32,
     school: [f32; 27],

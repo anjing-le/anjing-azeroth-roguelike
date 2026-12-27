@@ -12,7 +12,8 @@ use crate::ui_talent::Talents;
 use benilla_formats::{Talent, TalentCatalog};
 use bevy::prelude::*;
 use std::collections::HashMap;
-use trees::{Branch, Spec, TREES};
+pub(super) use trees::Spec;
+use trees::{Branch, TREES};
 
 pub(super) use effects::{
     after_cast, impact, modify_cast, modify_damage_taken, on_wound, pulse, summon_tick, Build,

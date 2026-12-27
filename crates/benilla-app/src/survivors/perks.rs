@@ -59,7 +59,7 @@ const PERKS:[Perk;9]=[
     Perk{key:"banish",icon:710,name:("Banish","放逐"),effect:("Remove one card from this run's pool.","每局可额外移除一张卡，本局不再出现。"),cap:3,price:50},
     Perk{key:"skip",icon:1856,name:("Skip","跳过"),effect:("Trade one more level-up hand for 20 gold.","每局可额外跳过一次升级选牌，获得 20 金币。"),cap:3,price:40},
     Perk{key:"first_four",icon:1008,name:("Opening Hand","开局手牌"),effect:("Choose from four cards on your first level-up.","首次升级从四张卡牌中选一张。"),cap:1,price:110},
-    Perk{key:"sharp_eye",icon:13165,name:("Keen Eye","锐眼"),effect:("Adds 2 percentage points to gear drop rates.","每级提高 2 个百分点的套装掉率。"),cap:5,price:95},
+    Perk{key:"sharp_eye",icon:13165,name:("Keen Eye","锐眼"),effect:("+2 points to gear drop rates and +5% card luck per rank.","每级套装掉率提高 2 个百分点，选卡幸运提高 5%。"),cap:5,price:95},
     Perk{key:"long_leash",icon:5118,name:("Long Leash","长绳"),effect:("Pets search 4 yards farther per rank.","每级提高 4 码伙伴搜寻距离。"),cap:3,price:55},
     Perk{key:"swift_paws",icon:1850,name:("Swift Paws","快爪"),effect:("Pet speed increases by 2 yards per second.","每级提高伙伴移速 2 码 / 秒。"),cap:3,price:50},
     Perk{key:"gold_finder",icon:2580,name:("Gold Finder","寻金者"),effect:("Pets fetch 1 extra gold per pile per rank.","伙伴捡起的每堆金币每级额外增加 1 枚。"),cap:3,price:75},
@@ -161,6 +161,7 @@ pub(super) fn plugin(app: &mut App) {
         );
 }
 fn setup(mut run: ResMut<Run>, a: Res<AccountSave>) {
+    run.bonuses.luck += 0.05 * f32::from(rank(&a, "sharp_eye"));
     run.bonuses.rerolls += u32::from(rank(&a, "reroll"));
     run.bonuses.banishes += u32::from(rank(&a, "banish"));
     run.bonuses.skips += u32::from(rank(&a, "skip"));

@@ -14,6 +14,9 @@ pub(super) struct Combat {
     pub pain_crit: bool,
     pub elite_damage: f32,
     pub leech: f32,
+    pub repeat: f32,
+    pub extra_targets: usize,
+    pub independent: f32,
 }
 
 impl Combat {

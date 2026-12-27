@@ -244,7 +244,7 @@ pub(super) fn rewards(run: &Run, rng: &mut Rng) -> Vec<Choice> {
         }
     }
     if run.abilities.len() < data::MAX_ABILITIES {
-        for key in run.class.pool {
+        for key in run.pool() {
             let def = data::ability(key);
             if !run.abilities.iter().any(|o| o.def.key == *key)
                 && matches!(cards::spell_tier(def, run), Rarity::Rare | Rarity::Epic)
@@ -319,7 +319,7 @@ mod tests {
         let mut offer = Offer::default();
         let mut next = NextState::default();
         let mut rng = Rng(1);
-        offer.roll(&run, &mut rng);
+        offer.roll(&mut run, &mut rng);
         for i in 0..5 {
             assert_eq!(
                 offer.kind,
@@ -349,7 +349,7 @@ mod tests {
         run.pending_chests = 1;
         let mut offer = Offer::default();
         let mut rng = Rng(7);
-        offer.roll(&run, &mut rng);
+        offer.roll(&mut run, &mut rng);
         assert_eq!(offer.kind, OfferKind::BossChest);
         assert!(matches!(offer.choices()[0], Choice::Upgrade(0, 8)));
         assert!(offer
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(run.abilities[0].level, 8);
         assert_eq!((run.pending_levels, run.pending_chests), (1, 0));
         run.hold_levels = false;
-        offer.roll(&run, &mut rng);
+        offer.roll(&mut run, &mut rng);
         assert_eq!(offer.kind, OfferKind::LevelUp);
     }
 

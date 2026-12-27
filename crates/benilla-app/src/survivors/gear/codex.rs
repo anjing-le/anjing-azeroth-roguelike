@@ -1,6 +1,24 @@
 //! Permanent discovery, temporary powers. A necklace binds to exactly one learned spell.
 use super::*;
-use crate::survivors::data::Stat::{self, *};
+use Boon::*;
+#[derive(Clone, Copy)]
+enum Boon {
+    Repeat,
+    Haste,
+    Crit,
+    CritDamage,
+    Might,
+    Elite,
+    Area,
+    Targets,
+    MaxHp,
+    Armor,
+    Regen,
+    Speed,
+    Growth,
+    Magnet,
+    Luck,
+}
 use Mutation::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,47 +147,47 @@ static SIGILS:[Sigil;102]=[
     Sigil("regrowth", ("Life Bloom", "生命绽放"), Radiance),
 ];
 
-struct Charm(u32, Name, (Stat, u8), (Stat, u8));
+struct Charm(u32, Name, (Boon, u8), (Boon, u8));
 #[rustfmt::skip]
 static CHARMS:[Charm;39]=[
     Charm(33537, ("Granite Band", "花岗岩指环"), (Armor, 2), (MaxHp, 8)),
-    Charm(31908, ("Ruby Coil", "红玉指环"), (Might, 14), (Crit, 3)),
+    Charm(31908, ("Ruby Coil", "红玉指环"), (CritDamage, 25), (Crit, 6)),
     Charm(31906, ("Band of Tides", "潮汐指环"), (Regen, 2), (Speed, 5)),
-    Charm(31905, ("Swift Current", "急流指环"), (Haste, 7), (Speed, 6)),
+    Charm(31905, ("Swift Current", "急流指环"), (Repeat, 10), (Speed, 6)),
     Charm(33534, ("Harvest Seal", "收获徽戒"), (Growth, 20), (Magnet, 20)),
-    Charm(32335, ("Sunfire Loop", "日炎之环"), (Might, 12), (Area, 12)),
-    Charm(32657, ("Hunter's Eye", "猎手之眼"), (Crit, 8), (Magnet, 22)),
+    Charm(32335, ("Sunfire Loop", "日炎之环"), (Elite, 20), (Area, 12)),
+    Charm(32657, ("Hunter's Eye", "猎手之眼"), (Crit, 8), (CritDamage, 24)),
     Charm(33728, ("Oakheart", "橡树之心"), (MaxHp, 20), (Regen, 1)),
     Charm(32323, ("Spellweaver", "织法者之戒"), (Haste, 6), (Area, 16)),
     Charm(35429, ("Plague Stone", "瘟疫之石"), (Might, 18), (Armor, 1)),
     Charm(35400, ("Phylactery", "巫妖护符"), (MaxHp, 15), (Haste, 6)),
-    Charm(35442, ("Crypt Seal", "地穴封印"), (Area, 22), (Crit, 4)),
+    Charm(35442, ("Crypt Seal", "地穴封印"), (Area, 22), (Targets, 1)),
     Charm(35361, ("Spider Idol", "蜘蛛神像"), (Speed, 12), (Armor, 2)),
-    Charm(35439, ("Frozen Tear", "冰冻之泪"), (Growth, 20), (Haste, 6)),
+    Charm(35439, ("Frozen Tear", "冰冻之泪"), (Repeat, 9), (Haste, 6)),
     Charm(35445, ("Soul Cage", "灵魂牢笼"), (Magnet, 40), (Might, 10)),
-    Charm(32745, ("Blood God Charm", "血神护符"), (Crit, 10), (Regen, 1)),
+    Charm(32745, ("Blood God Charm", "血神护符"), (Crit, 10), (CritDamage, 18)),
     Charm(19658, ("Gnomish Watch", "侏儒怀表"), (Haste, 10), (Speed, 5)),
-    Charm(22911, ("Timekeeper", "时光守望者"), (Growth, 26), (Speed, 6)),
+    Charm(22911, ("Timekeeper", "时光守望者"), (Haste, 14), (Speed, 6)),
     Charm(33018, ("Azure Globe", "碧蓝宝珠"), (Area, 20), (MaxHp, 10)),
-    Charm(28493, ("Orb of Plenty", "丰饶宝珠"), (Regen, 3), (Magnet, 18)),
-    Charm(31953, ("Orb of Foresight", "预见宝珠"), (Crit, 6), (Growth, 18)),
+    Charm(28493, ("Orb of Plenty", "丰饶宝珠"), (Luck, 20), (Magnet, 18)),
+    Charm(31953, ("Orb of Foresight", "预见宝珠"), (Luck, 25), (Growth, 18)),
     Charm(33547, ("Stone Idol", "岩石神像"), (Armor, 4), (Regen, 1)),
-    Charm(36471, ("Sun Idol", "太阳神像"), (Might, 16), (Haste, 5)),
-    Charm(31604, ("Lion's Pride", "狮王之傲"), (Might, 19), (MaxHp, 10)),
+    Charm(36471, ("Sun Idol", "太阳神像"), (Repeat, 12), (Haste, 5)),
+    Charm(31604, ("Lion's Pride", "狮王之傲"), (Elite, 25), (MaxHp, 10)),
     Charm(33207, ("Sea Breeze", "海风"), (Speed, 14), (Area, 16)),
     Charm(31899, ("Starry Night", "星夜"), (Crit, 9), (Haste, 5)),
     Charm(32173, ("Dawn Pendant", "黎明坠饰"), (Regen, 2), (Growth, 20)),
-    Charm(32333, ("Sunken Treasure", "沉没的宝藏"), (Magnet, 45), (Area, 14)),
+    Charm(32333, ("Sunken Treasure", "沉没的宝藏"), (Magnet, 45), (Luck, 15)),
     Charm(34318, ("Winter's Grace", "寒冬恩典"), (Armor, 3), (Speed, 8)),
     Charm(34510, ("Cinder Chain", "烬火之链"), (Might, 21), (Crit, 4)),
     Charm(34034, ("Giant's Heart", "巨人之心"), (MaxHp, 24), (Armor, 2)),
     Charm(32713, ("Jade Charm", "翡翠护符"), (Haste, 8), (Magnet, 28)),
-    Charm(32714, ("Storm Choker", "风暴颈环"), (Haste, 7), (Might, 14)),
+    Charm(32714, ("Storm Choker", "风暴颈环"), (Haste, 7), (Repeat, 12)),
     Charm(32715, ("Redemption", "救赎坠饰"), (MaxHp, 20), (Growth, 14)),
-    Charm(32716, ("Wild Wisdom", "荒野智慧"), (Growth, 15), (Area, 24)),
+    Charm(32716, ("Wild Wisdom", "荒野智慧"), (Targets, 1), (Area, 24)),
     Charm(34869, ("Mist Walker", "踏雾者"), (Speed, 16), (Magnet, 24)),
-    Charm(34871, ("Black Pearl", "黑珍珠"), (Crit, 8), (Armor, 2)),
-    Charm(34870, ("Ember Spirit", "火灵"), (Might, 14), (Regen, 2)),
+    Charm(34871, ("Black Pearl", "黑珍珠"), (CritDamage, 30), (Armor, 2)),
+    Charm(34870, ("Ember Spirit", "火灵"), (Elite, 22), (Regen, 2)),
     Charm(34868, ("Dragon's Scale", "龙鳞"), (Armor, 3), (Area, 18)),
 ];
 
@@ -201,10 +219,15 @@ fn sigil(key: &str) -> Option<Relic> {
     SIGILS.iter().position(|s| s.0 == key).map(Relic)
 }
 
-fn add(b: &mut RunBonuses, (stat, v): (Stat, u8)) {
+fn add(b: &mut RunBonuses, (stat, v): (Boon, u8)) {
     let pct = f32::from(v) / 100.;
     match stat {
-        Might => b.might += pct,
+        Repeat => b.combat.repeat += pct,
+        CritDamage => b.combat.crit_bonus += pct,
+        Elite => b.combat.elite_damage += pct,
+        Targets => b.combat.extra_targets += usize::from(v),
+        Luck => b.luck += pct,
+        Might => b.combat.independent += pct,
         MaxHp => b.max_hp += pct,
         Speed => b.speed += pct,
         Regen => b.regen += f32::from(v),
@@ -217,9 +240,14 @@ fn add(b: &mut RunBonuses, (stat, v): (Stat, u8)) {
     }
 }
 
-fn label(lang: Locale, (s, v): (Stat, u8)) -> String {
+fn label(lang: Locale, (s, v): (Boon, u8)) -> String {
     let name = match s {
-        Might => ("Damage", "伤害"),
+        Repeat => ("Double cast", "二次释放"),
+        CritDamage => ("Critical damage", "暴击伤害"),
+        Elite => ("Elite & boss damage", "精英与首领伤害"),
+        Targets => ("Extra targets", "目标数"),
+        Luck => ("Card luck", "选卡幸运"),
+        Might => ("Independent damage", "独立总伤"),
         MaxHp => ("Max HP", "生命上限"),
         Speed => ("Speed", "移速"),
         Regen => ("HP/s", "每秒回血"),
@@ -234,7 +262,11 @@ fn label(lang: Locale, (s, v): (Stat, u8)) -> String {
         "{} +{}{}",
         text(lang, name),
         v,
-        if matches!(s, Regen | Armor) { "" } else { "%" }
+        if matches!(s, Regen | Armor | Targets) {
+            ""
+        } else {
+            "%"
+        }
     )
 }
 
@@ -349,8 +381,8 @@ impl Relic {
     }
 }
 
-/// Prefer learned spells. With every learned spell empowered a future skill can
-/// still be found. A codex entry gives no passive advantage on subsequent runs.
+/// Prefer learned spells. When all of those have a necklace, grant a usable
+/// general item instead of a sigil that may be banned or outside the deck.
 pub(in crate::survivors) fn draw(
     run: &mut Run,
     a: &mut AccountSave,
@@ -366,15 +398,6 @@ pub(in crate::survivors) fn draw(
             .filter_map(|o| sigil(o.def.key))
             .filter(free)
             .collect();
-        if pool.is_empty() {
-            pool = run
-                .class
-                .pool
-                .iter()
-                .filter_map(|k| sigil(k))
-                .filter(free)
-                .collect();
-        }
     }
     if pool.is_empty() {
         pool = (SIGILS.len()..TOTAL).map(Relic).filter(free).collect();

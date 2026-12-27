@@ -1,14 +1,13 @@
 //! The level-up picker, as a survivors game deals it: three tall cards that flip up out of the
 //! deck one after another, tilt toward the cursor, lift under it and burst on the pick. Each card
-//! wears its rarity in WoW's item-quality colours, so what is better reads at a glance: a fresh
-//! spell is Rare, a rank up Uncommon, a rank that adds a target or reaches the top Epic.
+//! displays the rolled gain for this pick in the original five quality colours.
 
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 
 use super::data::{self, Kind};
 use super::fill::FillMaterial;
-use super::hud::{self, Choice, HudFont, Offer, SpellIcon};
+use super::hud::{self, HudFont, Offer, SpellIcon};
 use super::i18n::Locale;
 use super::{Phase, Rng, Run};
 
@@ -25,14 +24,7 @@ const CARD_H: f32 = 330.0;
 const DEAL_STAGGER: f32 = 0.09;
 const DEAL_SECS: f32 = 0.38;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Rarity {
-    Common,
-    Uncommon,
-    Rare,
-    Epic,
-    Legendary,
-}
+pub(super) use super::draft::Rarity;
 
 impl Rarity {
     pub(super) fn color(self) -> Color {
@@ -105,38 +97,6 @@ pub(super) fn spell_tier(def: &data::AbilityDef, run: &Run) -> Rarity {
     }
 }
 
-/// What a choice is worth, by what it brings: a top rank is Legendary, a rank that adds a target
-/// Epic, a new spell by its power among the class's ([`spell_tier`]), a plain rank Uncommon.
-pub(super) fn rarity(choice: Choice, run: &Run) -> Rarity {
-    match choice {
-        Choice::NewAbility(def) => spell_tier(def, run),
-        Choice::Upgrade(k, next) => {
-            let o = &run.abilities[k];
-            let targets = [3, 5, 7].contains(&next)
-                && matches!(
-                    o.def.kind,
-                    Kind::Bolt | Kind::Strike | Kind::Melee | Kind::Dot | Kind::Chain | Kind::Orbit
-                );
-            if next == data::MAX_ABILITY_LEVEL {
-                Rarity::Legendary
-            } else if targets {
-                Rarity::Epic
-            } else {
-                Rarity::Uncommon
-            }
-        }
-        Choice::NewPassive(_) => Rarity::Uncommon,
-        Choice::UpPassive(_, next) => match next {
-            n if n == data::MAX_PASSIVE_LEVEL => Rarity::Epic,
-            n if n + 1 == data::MAX_PASSIVE_LEVEL => Rarity::Rare,
-            2 => Rarity::Common,
-            _ => Rarity::Uncommon,
-        },
-        Choice::Heal => Rarity::Common,
-        Choice::Blessing(_) => Rarity::Legendary,
-    }
-}
-
 /// One card's motion: dealt in, tilted to the cursor, lifted under it, burst on the pick.
 #[derive(Component)]
 pub(super) struct Card {
@@ -182,12 +142,8 @@ pub(super) fn deal_cards(
     let f = font.get(*lang);
     commands.entity(row).with_children(|row| {
         for (i, &choice) in offer.choices().iter().enumerate() {
-            let card = hud::describe_card(choice, &run, spells.as_deref(), *lang);
-            let rarity = if offer.kind == hud::OfferKind::BossChest {
-                super::chest::rarity(choice, &run)
-            } else {
-                rarity(choice, &run)
-            };
+            let rarity = offer.grade(i);
+            let card = hud::describe_card(choice, rarity.factor(), &run, spells.as_deref(), *lang);
             let rc = rarity.color();
             row.spawn((
                 Card {
@@ -275,7 +231,12 @@ pub(super) fn deal_cards(
                         15.0,
                         hud::DIM_GREY,
                     ));
-                    top.spawn(hud::text_bundle(f, rarity.label(*lang), 13.0, rc));
+                    let label = if choice.power(&run).is_some() {
+                        format!("{} ×{}", rarity.label(*lang), rarity.factor())
+                    } else {
+                        rarity.label(*lang).to_owned()
+                    };
+                    top.spawn(hud::text_bundle(f, label, 13.0, rc));
                 });
                 // The icon in a gold-rimmed socket.
                 c.spawn((
@@ -539,6 +500,7 @@ pub(super) enum Control {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn controls(
     mut commands: Commands,
+    a: Res<super::profile::AccountSave>,
     offer: Res<Offer>,
     run: Res<Run>,
     lang: Res<Locale>,
@@ -556,7 +518,8 @@ pub(super) fn controls(
     let b = &run.bonuses;
     let can_change = offer.choices().iter().any(|c| c.power(&run).is_some());
     let banish = can_change && b.banishes > 0;
-    let reroll = can_change && b.rerolls > 0;
+    let reroll = can_change;
+    let cost = super::draft::price(b.paid_rolls);
     if offer.kind != hud::OfferKind::LevelUp
         || offer.len() == 0
         || (!banish && !reroll && b.skips == 0)
@@ -598,15 +561,26 @@ pub(super) fn controls(
                 if reroll {
                     t.button(
                         r,
-                        button(225.),
+                        button(312.),
                         Control::Reroll,
-                        format!(
-                            "[{}]   {}   ({})",
-                            prefs.key_reroll,
-                            t.t("Reroll", "重抽"),
-                            b.rerolls
-                        ),
-                        true,
+                        if b.rerolls > 0 {
+                            format!(
+                                "[{}]   {}   ({})",
+                                prefs.key_reroll,
+                                t.t("Reroll", "重抽"),
+                                b.rerolls
+                            )
+                        } else {
+                            format!(
+                                "[{}]  {}  {} {}  /  {}",
+                                prefs.key_reroll,
+                                t.t("Reroll", "重抽"),
+                                cost,
+                                t.t("g", "金币"),
+                                a.gold
+                            )
+                        },
+                        b.rerolls > 0 || a.gold >= cost,
                     );
                 }
                 if b.skips > 0 {
@@ -638,11 +612,17 @@ fn act(
         return;
     }
     match control {
-        Control::Reroll
-            if run.bonuses.rerolls > 0
-                && offer.choices().iter().any(|c| c.power(run).is_some()) =>
-        {
-            run.bonuses.rerolls -= 1;
+        Control::Reroll if offer.choices().iter().any(|c| c.power(run).is_some()) => {
+            if run.bonuses.rerolls > 0 {
+                run.bonuses.rerolls -= 1;
+            } else {
+                let cost = super::draft::price(run.bonuses.paid_rolls);
+                if a.gold < cost {
+                    return;
+                }
+                a.gold -= cost;
+                run.bonuses.paid_rolls = run.bonuses.paid_rolls.saturating_add(1);
+            }
             offer.roll(run, rng);
         }
         Control::Banish(i) => offer.banish(i, run, rng),
@@ -727,7 +707,7 @@ mod tests {
         let mut next = NextState::default();
         let mut rng = Rng(22);
         let mut o = Offer::default();
-        o.roll(&r, &mut rng);
+        o.roll(&mut r, &mut rng);
         let before: Vec<_> = o.choices().iter().map(|c| c.power(&r).unwrap()).collect();
         assert_eq!(before.len(), 4);
         act(
@@ -751,7 +731,7 @@ mod tests {
         act(Control::Reroll, &mut r, &mut a, &mut o, &mut rng, &mut next);
         assert_eq!((r.bonuses.rerolls, r.picks, o.len()), (0, 0, 4));
         for _ in 0..128 {
-            o.roll(&r, &mut rng);
+            o.roll(&mut r, &mut rng);
             assert!(o.choices().iter().all(|c| c.allowed(&r)));
             assert!(super::super::chest::rewards(&r, &mut rng)
                 .iter()
@@ -768,5 +748,32 @@ mod tests {
         );
         assert_eq!(o.kind, hud::OfferKind::BossChest);
         assert_eq!(r.bonuses.skips, 1);
+    }
+}
+
+#[cfg(test)]
+mod paid_tests {
+    use super::*;
+    #[test]
+    fn gold_only_after_free_rerolls_and_no_spend_when_short() {
+        let mut r = Run {
+            pending_levels: 1,
+            ..default()
+        };
+        let mut a = super::super::profile::AccountSave {
+            gold: 699,
+            ..default()
+        };
+        r.bonuses.rerolls = 1;
+        let mut o = Offer::default();
+        let mut rng = Rng(31);
+        o.roll(&mut r, &mut rng);
+        let mut next = NextState::default();
+        for gold in [699, 599, 399, 399] {
+            act(Control::Reroll, &mut r, &mut a, &mut o, &mut rng, &mut next);
+            assert_eq!(a.gold, gold);
+            assert_eq!(r.pending_levels, 1);
+        }
+        assert_eq!(r.bonuses.paid_rolls, 2);
     }
 }
