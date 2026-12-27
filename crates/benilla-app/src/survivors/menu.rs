@@ -9,8 +9,8 @@ use bevy::prelude::*;
 use bevy::ui_render::ui_material::MaterialNode;
 
 use super::hud::{looks_for, rgb, start_run, HudFont, MenuRoot};
+use super::i18n::Locale;
 use super::{data, Phase, Rng, Run, Selection};
-use crate::char_select::race_name;
 use crate::glue::art::{class_tc, race_tc, tc_rect, GlueArt, DIM, GOLD, NAME_EDGE};
 use crate::glue::backdrop::{backdrop_border, tiled_bg_node};
 use crate::glue::widgets::{
@@ -43,6 +43,7 @@ pub(super) enum MenuAction {
     Sex(u8),
     Class(usize),
     Map(usize),
+    Language,
     Randomize,
     Enter,
 }
@@ -133,6 +134,21 @@ fn set(sel: &mut Selection, all: &[Vec<(u32, u8, u8)>], class: usize, look: usiz
     sel.version += 1;
 }
 
+pub(super) fn language_changed(
+    mut commands: Commands,
+    lang: Res<Locale>,
+    roots: Query<Entity, (With<MenuRoot>, With<MenuBuilt>)>,
+) {
+    if lang.is_changed() {
+        for root in &roots {
+            commands
+                .entity(root)
+                .despawn_related::<Children>()
+                .remove::<MenuBuilt>();
+        }
+    }
+}
+
 /// Build the screen into [`MenuRoot`] once the archives are readable, so the glue art is there.
 pub(super) fn build_menu(
     mut commands: Commands,
@@ -142,13 +158,34 @@ pub(super) fn build_menu(
     mut images: ResMut<Assets<Image>>,
     mut add_mats: ResMut<Assets<crate::glue::add_material::AddUiMaterial>>,
     font: Res<HudFont>,
+    lang: Res<Locale>,
 ) {
     let Ok(root) = roots.single() else { return };
     let Some(mut assets) = assets else { return };
     art.ensure_loaded(&mut assets, &mut images, &mut add_mats);
-    let f = &font.0;
+    let f = font.get(*lang);
     commands.entity(root).insert(MenuBuilt).with_children(|ui| {
-        tower(ui, &art, f);
+        tower(ui, &art, f, *lang);
+        ui.spawn(Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(18.),
+            width: Val::Percent(100.),
+            justify_content: JustifyContent::Center,
+            ..default()
+        })
+        .with_children(|slot| {
+            glue_button(
+                slot,
+                &art,
+                &font.zh,
+                MenuAction::Language,
+                font.toggle_text(),
+                184.,
+                34.,
+                GlueBtnKind::Small,
+                1.,
+            );
+        });
         // `CharacterCreateWoWLogo`, 256×128 at TOPLEFT (3,-7), after the tower so it draws over
         // the border art, as the create screen orders it.
         if let Some(logo) = &art.logo {
@@ -157,7 +194,7 @@ pub(super) fn build_menu(
                 abs(1.0, 3.0, 7.0, 256.0, 128.0),
             ));
         }
-        zone_frame(ui, &art, f);
+        zone_frame(ui, &art, f, *lang);
 
         // `CharSelectCharacterName`, GlueFontNormalHuge at BOTTOM (0,100).
         ui.spawn(Node {
@@ -197,7 +234,7 @@ pub(super) fn build_menu(
                 &art,
                 f,
                 MenuAction::Enter,
-                "Enter World",
+                lang.text("Enter World", "进入艾泽拉斯"),
                 200.0,
                 60.0,
                 GlueBtnKind::Normal,
@@ -209,7 +246,7 @@ pub(super) fn build_menu(
 
 /// `CharacterCreateConfigurationFrame`, 206×600 at TOPLEFT (28,-74): the race columns under the
 /// faction banners, the gender pair, the class grid, the class text and Randomize.
-fn tower(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
+fn tower(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>, lang: Locale) {
     let px = Val::Px;
     ui.spawn(Node {
         position_type: PositionType::Absolute,
@@ -257,7 +294,10 @@ fn tower(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
                 abs(1.0, -27.0, 60.0, 256.0, 259.0),
             ));
         }
-        for (label, center) in [("Alliance", 51.0), ("Horde", 151.0)] {
+        for (label, center) in [
+            (lang.text("Alliance", "联盟"), 51.0),
+            (lang.text("Horde", "部落"), 151.0),
+        ] {
             outlined_text(
                 tower,
                 Node {
@@ -299,7 +339,7 @@ fn tower(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
                             Some(RaceFace(race)),
                             face,
                             None::<()>,
-                            race_name(race),
+                            lang.race(race),
                             art,
                             1.0,
                         );
@@ -317,7 +357,10 @@ fn tower(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
                 ..default()
             })
             .with_children(|g| {
-                for (sex, label) in [(0u8, "Male"), (1u8, "Female")] {
+                for (sex, label) in [
+                    (0u8, lang.text("Male", "男性")),
+                    (1u8, lang.text("Female", "女性")),
+                ] {
                     let face = art.gender.as_ref().map(|(sheet, size)| {
                         let half = if sex == 0 {
                             [0.0, 0.5, 0.0, 1.0]
@@ -366,7 +409,7 @@ fn tower(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
                         None::<()>,
                         face,
                         None::<()>,
-                        class.name,
+                        lang.class(class),
                         art,
                         1.0,
                     );
@@ -386,7 +429,7 @@ fn tower(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
                     art,
                     f,
                     MenuAction::Randomize,
-                    "Randomize",
+                    lang.text("Randomize", "随机"),
                     146.0,
                     30.0,
                     GlueBtnKind::Small,
@@ -398,7 +441,7 @@ fn tower(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
 
 /// The zone list in `CharacterSelectCharacterFrame` (260×642 at TOPRIGHT (-5,-15)), one
 /// character-row per zone, lowest level first.
-fn zone_frame(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
+fn zone_frame(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>, lang: Locale) {
     let px = Val::Px;
     let mut order: Vec<(usize, u32, u32)> = (0..data::MAPS.len())
         .map(|i| {
@@ -447,7 +490,7 @@ fn zone_frame(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
             (),
             (),
             GlueText {
-                text: "Choose a Zone",
+                text: lang.text("Choose a Zone", "选择区域"),
                 size: 18.0,
                 color: DIM,
                 wrap: false,
@@ -486,7 +529,7 @@ fn zone_frame(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
                         (),
                         (),
                         GlueText {
-                            text: map.name,
+                            text: lang.map(map),
                             size: 15.0,
                             color: GOLD,
                             wrap: false,
@@ -495,9 +538,9 @@ fn zone_frame(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
                         1.0,
                     );
                     let levels = if lo == hi {
-                        format!("Level {lo}")
+                        format!("{} {lo}", lang.text("Level", "等级"))
                     } else {
-                        format!("Level {lo}-{hi}")
+                        format!("{} {lo}-{hi}", lang.text("Level", "等级"))
                     };
                     outlined_text(
                         b,
@@ -505,7 +548,7 @@ fn zone_frame(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
                         (),
                         (),
                         GlueText {
-                            text: &format!("{levels}  {}", map.zone),
+                            text: &format!("{levels}  {}", lang.zone(map)),
                             size: 12.0,
                             color: Color::WHITE,
                             wrap: false,
@@ -521,6 +564,8 @@ fn zone_frame(ui: &mut ChildSpawnerCommands, art: &GlueArt, f: &Handle<Font>) {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn menu_clicks(
     clicks: Res<GlueClicks>,
+    mut lang: ResMut<Locale>,
+    font: Res<HudFont>,
     actions: Query<(Entity, &MenuAction)>,
     phase: Res<State<Phase>>,
     creatures: Option<Res<crate::entities::Creatures>>,
@@ -549,6 +594,10 @@ pub(super) fn menu_clicks(
         .map(|&(_, r, s)| (r, s));
     let (race, sex) = (cur.map(|c| c.0), cur.map_or(0, |c| c.1));
     match action {
+        MenuAction::Language => {
+            lang.toggle(&font);
+            return;
+        }
         MenuAction::Map(i) => {
             if selection.map != i {
                 selection.map = i;
@@ -609,6 +658,7 @@ pub(super) fn menu_clicks(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn refresh_menu_ui(
     selection: Res<Selection>,
+    lang: Res<Locale>,
     creatures: Option<Res<crate::entities::Creatures>>,
     art: Res<GlueArt>,
     mut buttons: Query<(
@@ -645,7 +695,7 @@ pub(super) fn refresh_menu_ui(
             MenuAction::Sex(s) => cur.is_some_and(|c| c.1 == s),
             MenuAction::Class(i) => selection.class == Some(i),
             MenuAction::Map(i) => selection.map == i,
-            MenuAction::Randomize | MenuAction::Enter => false,
+            MenuAction::Language | MenuAction::Randomize | MenuAction::Enter => false,
         };
         if let Some(mut lock) = lock {
             if lock.0 != selected {
@@ -711,7 +761,7 @@ pub(super) fn refresh_menu_ui(
     let class = selection.class_def();
     if let Ok((mut t, mut color)) = name.single_mut() {
         let want = match (class, cur) {
-            (Some(c), Some((r, _))) => format!("{} {}", race_name(r), c.name),
+            (Some(c), Some((r, _))) => format!("{} {}", lang.race(r), lang.class(c)),
             _ => String::new(),
         };
         if t.0 != want {

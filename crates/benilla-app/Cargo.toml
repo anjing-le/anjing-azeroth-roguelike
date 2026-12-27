@@ -68,6 +68,7 @@ cosmic-text = "0.16"
 winit = { version = "0.30", default-features = false }
 # `cosmic-text`'s font database, named by `ui_text`; must stay the version it depends on.
 fontdb = "0.23"
+ttf-parser = "0.25"
 # The mixer. Its `cpal` backend stays off on every target: `sound::output` is our own backend.
 kira = { version = "0.12", default-features = false, features = ["mp3", "wav", "pcm", "adpcm"] }
 # Aborts a debug build on an allocation in the audio IO callback or render pass; off in release.

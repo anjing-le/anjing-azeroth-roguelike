@@ -23,6 +23,7 @@ pub(super) struct Auto {
     idle: bool,
     /// A short local smoke run, using a weakened first boss and the real damage pipeline.
     chest: bool,
+    locale: bool,
     chest_wait: f32,
     opened: bool,
     /// `<class>:all`: the class's whole ability pool from the first second.
@@ -97,6 +98,7 @@ pub(super) fn from_env() -> Option<Auto> {
         map,
         idle,
         chest,
+        locale: mode.eq_ignore_ascii_case("locale"),
         chest_wait: 0.0,
         opened: false,
         all,
@@ -219,7 +221,9 @@ pub(super) fn drive(
                 auto.wait = 0.0;
             } else if auto.wait > 2.0 && auto.wait < 3.0 {
                 auto.capture_once(&mut commands, "menu".into());
-            } else if auto.wait > 3.0 && hud::start_run(&mut run, &mut selection) {
+            } else if auto.wait > (if auto.locale { 5.0 } else { 3.0 })
+                && hud::start_run(&mut run, &mut selection)
+            {
                 info!(
                     "survivors auto: run begins as {} at {}",
                     run.class.name,
@@ -353,5 +357,82 @@ pub(super) fn chest_smoke(
             let dir = flat(chest.translation - player.translation).normalize_or_zero();
             player.translation += dir * 7.0 * time.delta_secs();
         }
+    }
+}
+
+/// Exercise the actual release-to-click menu and the pause buttons in the same process.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn locale_smoke(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    mut auto: ResMut<Auto>,
+    phase: Res<State<Phase>>,
+    mut next: ResMut<NextState<Phase>>,
+    selection: Res<Selection>,
+    locale: Res<super::i18n::Locale>,
+    mut widgets: Query<(
+        &mut Interaction,
+        Option<&super::menu::MenuAction>,
+        Option<&hud::UiAction>,
+    )>,
+    mut step: Local<u8>,
+    mut elapsed: Local<f32>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if !auto.locale {
+        return;
+    }
+    *elapsed += time.delta_secs();
+    match (*phase.get(), *step) {
+        (Phase::Menu, 0 | 1) if auto.wait > 3.0 => {
+            for (mut state, action, _) in &mut widgets {
+                if action == Some(&super::menu::MenuAction::Language) {
+                    *state = if *step == 0 {
+                        Interaction::Pressed
+                    } else {
+                        Interaction::Hovered
+                    };
+                    *step += 1;
+                    break;
+                }
+            }
+        }
+        (Phase::Menu, 2) if auto.wait > 4.3 => {
+            auto.capture_once(&mut commands, "menu-toggled".into());
+            info!(
+                "survivors auto: menu language {:?} class={:?} look={:?} map={}",
+                *locale, selection.class, selection.look, selection.map
+            );
+            *step += 1;
+        }
+        (Phase::Playing, 3) => {
+            next.set(Phase::Paused);
+            *elapsed = 0.;
+            *step += 1;
+        }
+        (Phase::Paused, 4 | 6 | 8) if *elapsed > 1.3 => {
+            auto.capture_once(&mut commands, format!("paused-{:?}", *locale));
+            info!(
+                "survivors auto: paused language {:?} saved {:?}",
+                *locale,
+                super::i18n::Locale::load()
+            );
+            *elapsed = 0.;
+            *step += 1;
+        }
+        (Phase::Paused, 5 | 7) if *elapsed > 0.5 => {
+            for (mut state, _, action) in &mut widgets {
+                if action == Some(&hud::UiAction::Language) {
+                    *state = Interaction::Pressed;
+                    *step += 1;
+                    *elapsed = 0.;
+                    break;
+                }
+            }
+        }
+        (Phase::Paused, 9) if *elapsed > 1. => {
+            exit.write(AppExit::Success);
+        }
+        _ => {}
     }
 }

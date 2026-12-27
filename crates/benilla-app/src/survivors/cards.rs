@@ -9,6 +9,7 @@ use bevy::ui::RelativeCursorPosition;
 use super::data::{self, Kind};
 use super::fill::FillMaterial;
 use super::hud::{self, Choice, HudFont, Offer, SpellIcon};
+use super::i18n::Locale;
 use super::{Phase, Rng, Run};
 
 /// WoW's item-quality colours (`ITEM_QUALITY_COLORS`).
@@ -44,13 +45,13 @@ impl Rarity {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self, lang: Locale) -> &'static str {
         match self {
-            Self::Common => "Common",
-            Self::Uncommon => "Uncommon",
-            Self::Rare => "Rare",
-            Self::Epic => "Epic",
-            Self::Legendary => "Legendary",
+            Self::Common => lang.text("Common", "普通"),
+            Self::Uncommon => lang.text("Uncommon", "优秀"),
+            Self::Rare => lang.text("Rare", "精良"),
+            Self::Epic => lang.text("Epic", "史诗"),
+            Self::Legendary => lang.text("Legendary", "传说"),
         }
     }
 }
@@ -169,18 +170,19 @@ pub(super) fn deal_cards(
     run: Res<Run>,
     spells: Option<Res<crate::ui_action::Spells>>,
     font: Res<HudFont>,
+    lang: Res<Locale>,
     rows: Query<Entity, With<hud::OfferRow>>,
     mut fills: ResMut<Assets<FillMaterial>>,
 ) {
-    if !offer.is_changed() {
+    if !offer.is_changed() && !lang.is_changed() {
         return;
     }
     let Ok(row) = rows.single() else { return };
     commands.entity(row).despawn_related::<Children>();
-    let f = &font.0;
+    let f = font.get(*lang);
     commands.entity(row).with_children(|row| {
         for (i, &choice) in offer.choices().iter().enumerate() {
-            let card = hud::describe_card(choice, &run, spells.as_deref());
+            let card = hud::describe_card(choice, &run, spells.as_deref(), *lang);
             let rarity = if offer.kind == hud::OfferKind::BossChest {
                 super::chest::rarity(choice, &run)
             } else {
@@ -273,7 +275,7 @@ pub(super) fn deal_cards(
                         15.0,
                         hud::DIM_GREY,
                     ));
-                    top.spawn(hud::text_bundle(f, rarity.label(), 13.0, rc));
+                    top.spawn(hud::text_bundle(f, rarity.label(*lang), 13.0, rc));
                 });
                 // The icon in a gold-rimmed socket.
                 c.spawn((

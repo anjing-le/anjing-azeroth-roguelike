@@ -319,13 +319,17 @@ pub(super) fn zone_text(
     world: WorldPoint,
     areas: Option<Res<AreaTableRes>>,
     run: Res<Run>,
+    lang: Res<super::i18n::Locale>,
+    selection: Res<super::Selection>,
     mut texts: Query<(&mut Text, &mut TextColor), With<ZoneText>>,
 ) {
     let Some(areas) = areas else { return };
     let Some(leaf) = world.area() else { return };
     let Some(row) = areas.0.get(leaf) else { return };
     let zone = if row.zone_id == 0 { leaf } else { row.zone_id };
-    let name = if leaf == zone {
+    let name = if lang.zh() {
+        lang.map(selection.stage_def()).to_owned()
+    } else if leaf == zone {
         areas.0.name(zone).unwrap_or_default().to_string()
     } else {
         row.name.clone()

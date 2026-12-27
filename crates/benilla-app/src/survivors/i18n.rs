@@ -1,0 +1,567 @@
+//! Localized Survivors text. Gameplay stores stable keys so changing language never rerolls a card.
+use super::{data, Notice};
+use crate::local_state;
+use bevy::prelude::*;
+
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum Locale {
+    En,
+    #[default]
+    Zh,
+}
+
+impl Locale {
+    pub fn load() -> Self {
+        let saved = local_state::home()
+            .and_then(|dir| local_state::read_to_string(&dir.join("survivors-locale.txt")).ok());
+        match saved.as_deref().map(str::trim) {
+            Some("en") => Self::En,
+            _ => Self::Zh,
+        }
+    }
+    pub fn toggle(&mut self, fonts: &HudFont) {
+        if !fonts.has_zh {
+            warn!("survivors: Chinese unavailable, set WOW_CJK_FONT to a single-face Chinese TTF");
+            return;
+        }
+        *self = if self.zh() { Self::En } else { Self::Zh };
+        if let Some(dir) = local_state::home() {
+            if let Err(e) =
+                local_state::write_atomic(&dir.join("survivors-locale.txt"), self.text("en", "zh"))
+            {
+                warn!("survivors: could not save language: {e}");
+            }
+        }
+    }
+    pub fn zh(self) -> bool {
+        self == Self::Zh
+    }
+    pub fn text<'a>(self, en: &'a str, zh: &'a str) -> &'a str {
+        if self.zh() {
+            zh
+        } else {
+            en
+        }
+    }
+    pub fn race(self, race: u8) -> &'static str {
+        if self.zh() {
+            [
+                "",
+                "人类",
+                "兽人",
+                "矮人",
+                "暗夜精灵",
+                "亡灵",
+                "牛头人",
+                "侏儒",
+                "巨魔",
+            ]
+            .get(race as usize)
+            .copied()
+            .unwrap_or("")
+        } else {
+            crate::char_select::race_name(race)
+        }
+    }
+    pub fn class(self, c: &data::ClassDef) -> &'static str {
+        self.text(
+            c.name,
+            match c.id {
+                1 => "战士",
+                2 => "圣骑士",
+                3 => "猎人",
+                4 => "潜行者",
+                5 => "牧师",
+                7 => "萨满祭司",
+                8 => "法师",
+                9 => "术士",
+                11 => "德鲁伊",
+                _ => "冒险者",
+            },
+        )
+    }
+    pub fn map(self, m: &data::MapDef) -> &'static str {
+        self.text(m.name, location(m.name))
+    }
+    pub fn zone(self, m: &data::MapDef) -> &'static str {
+        self.text(m.zone, location(m.zone))
+    }
+    pub fn victory(self, m: &data::MapDef) -> &'static str {
+        self.text(
+            m.victory,
+            match m.name {
+                "The Barrens" => "贫瘠之地已被你征服。",
+                "The Dark Portal" => "黑暗之门归于沉寂。",
+                "Gates of Ahn'Qiraj" => "其拉虫人退回了甲虫之墙。",
+                "Fire Plume Ridge" => "就连暴龙之王摩什也倒下了。",
+                "Gurubashi Arena" => "全场都在高呼你的名字。",
+                "Elwynn Forest" => "艾尔文森林重归安宁。",
+                "Durotar" => "杜隆塔尔恢复了平静。",
+                "Teldrassil" => "泰达希尔再度繁花盛开。",
+                "Dun Morogh" => "你的足迹融化了丹莫罗的冰雪。",
+                "Mulgore" => "莫高雷的兽群又能自由奔跑了。",
+                "Tirisfal Glades" => "提瑞斯法林地重归安宁。",
+                "Westfall" => "西部荒野的农田安全了。",
+                "Duskwood" => "暮色森林的诅咒已经解除。",
+                "Redridge Mountains" => "赤脊山重归安宁。",
+                "Mount Hyjal" => "诺达希尔依然屹立。",
+                "Naxxramas" => "克尔苏加德的浮空城陷入黑暗。",
+                _ => "战斗胜利！",
+            },
+        )
+    }
+    pub fn notice(self, n: Notice, key: char, click: bool) -> String {
+        match n {
+            Notice::Approaching(name) => {
+                if self.zh() {
+                    format!("{}正在逼近！", boss(name))
+                } else {
+                    format!("{name} approaches!")
+                }
+            }
+            Notice::Surrounded => self.text("They're surrounding you!", "你被包围了！").into(),
+            Notice::Slain(name) => match (self, click) {
+                (Self::Zh, true) => format!("已击败{}！靠近并点击宝箱", boss(name)),
+                (Self::Zh, false) => format!("已击败{}！靠近宝箱领取奖励", boss(name)),
+                (Self::En, true) => format!("{name} is slain! Click the chest up close."),
+                (Self::En, false) => format!("{name} is slain! Approach the chest."),
+            },
+            Notice::Learn(m) => {
+                if self.zh() {
+                    format!("已学会{}！按 {key} 施放", mobility(m).0)
+                } else {
+                    format!("You learned {m}! Press {key}.")
+                }
+            }
+            Notice::Opened => self.text("Boss chest opened!", "已开启领主宝箱！").into(),
+        }
+    }
+}
+
+#[derive(Resource)]
+pub(super) struct HudFont {
+    pub en: Handle<Font>,
+    pub zh: Handle<Font>,
+    pub has_zh: bool,
+}
+impl HudFont {
+    pub fn load(server: &AssetServer, fonts: &mut Assets<Font>, locale: &mut Locale) -> Self {
+        let en = crate::char_select::wow_font(server);
+        if let Some(font) = cjk_font() {
+            Self {
+                en,
+                zh: fonts.add(font),
+                has_zh: true,
+            }
+        } else {
+            warn!("survivors: no usable Chinese font, displaying English. Set WOW_CJK_FONT to a Chinese .ttf");
+            *locale = Locale::En;
+            Self {
+                zh: en.clone(),
+                en,
+                has_zh: false,
+            }
+        }
+    }
+    pub fn get(&self, lang: Locale) -> &Handle<Font> {
+        if lang.zh() {
+            &self.zh
+        } else {
+            &self.en
+        }
+    }
+    pub fn toggle_text(&self) -> &'static str {
+        if self.has_zh {
+            "简体中文 / EN"
+        } else {
+            "English (no CJK font)"
+        }
+    }
+}
+
+fn parse_font(bytes: Vec<u8>) -> Option<Font> {
+    if bytes.starts_with(b"ttcf") {
+        return None;
+    }
+    let face = ttf_parser::Face::parse(&bytes, 0).ok()?;
+    if !"简体中文领主宝箱技能"
+        .chars()
+        .all(|c| face.glyph_index(c).is_some())
+    {
+        return None;
+    }
+    Font::try_from_bytes(bytes).ok()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn cjk_font() -> Option<Font> {
+    let paths = [
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        r"C:\Windows\Fonts\simhei.ttf",
+        r"C:\Windows\Fonts\msyh.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansCJKsc-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.ttf",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttf",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
+    ];
+    for path in std::env::var("WOW_CJK_FONT")
+        .ok()
+        .into_iter()
+        .chain(paths.into_iter().map(String::from))
+    {
+        if !path.to_lowercase().ends_with(".ttf") {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if let Some(font) = parse_font(bytes) {
+            info!("survivors: Chinese font loaded from {path}");
+            return Some(font);
+        }
+        warn!("survivors: unusable Chinese font at {path}");
+    }
+    None
+}
+
+/// A web host can provide the player's TTF bytes before boot without a filesystem or network read.
+#[cfg(target_arch = "wasm32")]
+fn cjk_font() -> Option<Font> {
+    use wasm_bindgen::JsCast;
+    let value = js_sys::Reflect::get(&js_sys::global(), &"WOW_CJK_FONT".into()).ok()?;
+    let bytes = value.dyn_into::<js_sys::Uint8Array>().ok()?;
+    parse_font(bytes.to_vec())
+}
+
+pub(super) fn mobility(name: &str) -> (&'static str, &'static str) {
+    match name {
+        "Charge" => ("冲锋", "冲向 25 码内最近的敌人，使其昏迷 1.5 秒。"),
+        "Blessing of Freedom" => ("自由祝福", "移动速度提高 60%，持续 5 秒。"),
+        "Aspect of the Cheetah" => ("猎豹守护", "移动速度提高 70%，持续 4 秒。"),
+        "Sprint" => ("疾跑", "移动速度提高 80%，持续 4 秒。"),
+        "Fade" => (
+            "渐隐术",
+            "让普通敌人失去目标，移动速度提高 40%，持续 4 秒。",
+        ),
+        "Ghost Wolf" => ("幽魂之狼", "化为幽魂之狼，移动速度提高 60%，持续 6 秒。"),
+        "Blink" => ("闪现术", "向前传送 18 码。"),
+        "Howl of Terror" => ("恐惧嚎叫", "恐惧 12 码内的敌人，持续 4 秒。"),
+        "Dash" => ("急奔", "移动速度提高 80%，持续 4 秒。"),
+        _ => ("位移技能", "快速移动。"),
+    }
+}
+
+pub(super) fn ability(key: &str) -> &'static str {
+    match key {
+        "frostbolt" => "寒冰箭",
+        "fireball" => "火球术",
+        "arcane_missiles" => "奥术飞弹",
+        "frost_nova" => "冰霜新星",
+        "arcane_explosion" => "魔爆术",
+        "blizzard" => "暴风雪",
+        "flamestrike" => "烈焰风暴",
+        "fire_blast" => "火焰冲击",
+        "cone_of_cold" => "冰锥术",
+        "blast_wave" => "冲击波",
+        "pyroblast" => "炎爆术",
+        "cleave" => "顺劈斩",
+        "heroic_strike" => "英勇打击",
+        "whirlwind" => "旋风斩",
+        "thunder_clap" => "雷霆一击",
+        "sweeping_strikes" => "横扫攻击",
+        "demoralizing_shout" => "挫志怒吼",
+        "execute" => "斩杀",
+        "mortal_strike" => "致死打击",
+        "retaliation" => "反击风暴",
+        "sinister_strike" => "邪恶攻击",
+        "eviscerate" => "剔骨",
+        "blade_flurry" => "剑刃乱舞",
+        "rupture" => "割裂",
+        "gouge" => "凿击",
+        "kidney_shot" => "肾击",
+        "smite" => "惩击",
+        "shadow_word_pain" => "暗言术：痛",
+        "holy_fire" => "神圣之火",
+        "mind_blast" => "心灵震爆",
+        "holy_nova" => "神圣新星",
+        "psychic_scream" => "心灵尖啸",
+        "power_word_shield" => "真言术：盾",
+        "shadow_bolt" => "暗影箭",
+        "corruption" => "腐蚀术",
+        "curse_of_agony" => "痛苦诅咒",
+        "immolate" => "献祭",
+        "rain_of_fire" => "火焰之雨",
+        "hellfire" => "地狱烈焰",
+        "death_coil" => "死亡缠绕",
+        "searing_pain" => "灼热之痛",
+        "shadowburn" => "暗影灼烧",
+        "arcane_shot" => "奥术射击",
+        "multi_shot" => "多重射击",
+        "serpent_sting" => "毒蛇钉刺",
+        "volley" => "乱射",
+        "explosive_trap" => "爆炸陷阱",
+        "concussive_shot" => "震荡射击",
+        "aimed_shot" => "瞄准射击",
+        "lightning_bolt" => "闪电箭",
+        "chain_lightning" => "闪电链",
+        "earth_shock" => "地震术",
+        "flame_shock" => "烈焰震击",
+        "frost_shock" => "冰霜震击",
+        "searing_totem" => "灼热图腾",
+        "magma_totem" => "熔岩图腾",
+        "lightning_shield" => "闪电之盾",
+        "hammer_of_wrath" => "愤怒之锤",
+        "consecration" => "奉献",
+        "holy_shock" => "神圣震击",
+        "exorcism" => "驱邪术",
+        "holy_wrath" => "神圣愤怒",
+        "hammer_of_justice" => "制裁之锤",
+        "divine_shield" => "圣盾术",
+        "judgement" => "审判",
+        "wrath" => "愤怒",
+        "moonfire" => "月火术",
+        "starfire" => "星火术",
+        "hurricane" => "飓风",
+        "insect_swarm" => "虫群",
+        "entangling_roots" => "纠缠根须",
+        "thorns" => "荆棘术",
+        "rejuvenation" => "回春术",
+        _ => "未知法术",
+    }
+}
+
+pub(super) fn passive(key: &str) -> &'static str {
+    match key {
+        "Blessing of Might" => "力量祝福",
+        "Power Word: Fortitude" => "真言术：韧",
+        "Aspect of the Pack" => "豹群守护",
+        "Renew" => "恢复",
+        "Arcane Intellect" => "奥术智慧",
+        "Amplify Magic" => "魔法增效",
+        "Detect Lesser Invisibility" => "侦测次级隐形",
+        "Blessing of Wisdom" => "智慧祝福",
+        "Mark of the Wild" => "野性印记",
+        "Blessing of Kings" => "王者祝福",
+        _ => "未知天赋",
+    }
+}
+
+pub(super) fn location(key: &str) -> &'static str {
+    match key {
+        "The Barrens" => "贫瘠之地",
+        "Kalimdor" => "卡利姆多",
+        "The Dark Portal" => "黑暗之门",
+        "Blasted Lands" => "诅咒之地",
+        "Gates of Ahn'Qiraj" => "安其拉之门",
+        "Silithus" => "希利苏斯",
+        "Fire Plume Ridge" => "火羽山",
+        "Un'Goro Crater" => "安戈洛环形山",
+        "Gurubashi Arena" => "古拉巴什竞技场",
+        "Stranglethorn Vale" => "荆棘谷",
+        "Elwynn Forest" => "艾尔文森林",
+        "Eastern Kingdoms" => "东部王国",
+        "Durotar" => "杜隆塔尔",
+        "Teldrassil" => "泰达希尔",
+        "Dun Morogh" => "丹莫罗",
+        "Mulgore" => "莫高雷",
+        "Tirisfal Glades" => "提瑞斯法林地",
+        "Westfall" => "西部荒野",
+        "Duskwood" => "暮色森林",
+        "Redridge Mountains" => "赤脊山",
+        "Mount Hyjal" => "海加尔山",
+        "Naxxramas" => "纳克萨玛斯",
+        "Eastern Plaguelands" => "东瘟疫之地",
+        _ => "未知区域",
+    }
+}
+
+pub(super) fn boss(key: &str) -> &'static str {
+    match key {
+        "Echeyakee" => "埃其亚基",
+        "Takk the Leaper" => "跳跃者塔克",
+        "Lakota'mani" => "拉克塔曼",
+        "Humar the Pridelord" => "狮王休玛",
+        "Agathelos the Raging" => "暴怒的阿迦赛罗斯",
+        "Hezrul Bloodmark" => "赫兹鲁尔·血印",
+        "Akubar the Seer" => "预言者阿库巴尔",
+        "Lord Azrethoc" => "阿兹雷索克领主",
+        "Lord Hel'nurath" => "赫尔努拉斯领主",
+        "Teremus the Devourer" => "吞噬者特雷姆斯",
+        "Lord Banehollow" => "贝恩霍勒领主",
+        "Lord Kazzak" => "卡扎克领主",
+        "Kurinnaxx" => "库林纳克斯",
+        "General Rajaxx" => "拉贾克斯将军",
+        "Moam" => "莫阿姆",
+        "Buru the Gorger" => "吞咽者布鲁",
+        "Princess Huhuran" => "哈霍兰公主",
+        "Ossirian the Unscarred" => "无疤者奥斯里安",
+        "Ravasaur Matriarch" => "暴掠龙女王",
+        "Uhk'loc" => "乌克洛克",
+        "Blazerunner" => "火焰使者",
+        "Baron Charr" => "查尔大王",
+        "Tyrant Devilsaur" => "暴君魔暴龙",
+        "King Mosh" => "暴龙之王摩什",
+        "King Bangalash" => "虎王邦加拉什",
+        "Mokk the Savage" => "野蛮的莫克",
+        "Bloodlord Mandokir" => "血领主曼多基尔",
+        "High Priest Thekal" => "高阶祭司塞卡尔",
+        "Jin'do the Hexxer" => "妖术师金度",
+        "Hakkar" => "哈卡",
+        "Mother Fang" => "毒牙母蜘蛛",
+        "Narg the Taskmaster" => "工头纳尔格",
+        "Hogger" => "霍格",
+        "Thuros Lightfingers" => "狡猾的索罗斯",
+        "Fedfennel" => "费德菲尼尔",
+        "Gruff Swiftbite" => "格拉夫·疾齿",
+        "Geolord Mottle" => "地占师墨特",
+        "Razormane Dustrunner" => "剃刀鬃尘行者",
+        "Razormane Battleguard" => "剃刀鬃卫兵",
+        "Burning Blade Neophyte" => "火刃新兵",
+        "Death Flayer" => "死亡毒蝎",
+        "Burning Blade Cultist" => "火刃信徒",
+        "Threggil" => "瑟雷基尔",
+        "Uruson" => "乌鲁森",
+        "Gnarlpine Defender" => "瘤背防御者",
+        "Duskstalker" => "暮色巡游者",
+        "Oakenscowl" => "奥肯斯古尔",
+        "Gnarlpine Augur" => "瘤背占卜师",
+        "Edan the Howler" => "咆哮者伊丹",
+        "Timber" => "狂暴的冬狼",
+        "Great Father Arctikus" => "霜鬃长老阿克提卡斯",
+        "Old Icebeard" => "老冰胡子",
+        "Vagash" => "瓦加什",
+        "Bjarn" => "白熊比格尔",
+        "Prairie Stalker" => "草原捕食者",
+        "Mazzranache" => "马兹拉纳其",
+        "Snagglespear" => "断矛",
+        "Swoop" => "俯冲猎鹰",
+        "Elder Plainstrider" => "老平原陆行鸟",
+        "Ghost Howl" => "鬼嚎",
+        "Farmer Solliden" => "农夫索利丹",
+        "Tormented Spirit" => "饱受折磨的灵魂",
+        "Bayne" => "贝恩",
+        "Ressan the Needler" => "毒针雷萨恩",
+        "Fellicent's Shade" => "菲林森特的阴影",
+        "Gorefang" => "血牙狼人",
+        "Brainwashed Noble" => "被洗脑的贵族",
+        "Marisa du'Paige" => "玛里莎·杜派格",
+        "Sergeant Brashclaw" => "布拉克爪中士",
+        "Klaven Mortwake" => "克拉文·摩特维克",
+        "Lupos" => "鲁伯斯",
+        "Vultros" => "秃鹫之王",
+        "Naraxis" => "纳拉克西斯",
+        "Nightbane Vile Fang" => "夜行邪齿狼人",
+        "Nightbane Tainted One" => "夜行堕落狼人",
+        "Fenros" => "芬罗斯",
+        "Nefaru" => "奈法鲁",
+        "Blackrock Hunter" => "黑石猎人",
+        "Singe" => "辛格",
+        "Tharil'zun" => "萨瑞尔祖恩",
+        "Blackrock Gladiator" => "黑石角斗士",
+        "Rohh the Silent" => "沉默的罗恩",
+        "Kazon" => "卡松",
+        "Prince Xavalis" => "萨瓦里斯王子",
+        "Lady Hederine" => "赫达琳女士",
+        "Taerar" => "泰拉尔",
+        "Lethon" => "莱索恩",
+        "Emeriss" => "艾莫莉丝",
+        "Ysondre" => "伊森德雷",
+        "Anub'Rekhan" => "阿努布雷坎",
+        "Grand Widow Faerlina" => "黑女巫法琳娜",
+        "Patchwerk" => "帕奇维克",
+        "Gluth" => "格拉斯",
+        "Thaddius" => "塔迪乌斯",
+        "Kel'Thuzad" => "克尔苏加德",
+        _ => "领主",
+    }
+}
+
+/// Static labels are translated in place. Dynamic text is owned by the corresponding HUD system.
+#[derive(Component)]
+pub(super) struct Words(pub &'static str, pub &'static str);
+
+#[allow(clippy::type_complexity)]
+pub(super) fn sync(
+    lang: Res<Locale>,
+    fonts: Res<HudFont>,
+    roots: Query<
+        Entity,
+        Or<(
+            With<super::hud::HudRoot>,
+            With<super::hud::LevelUpRoot>,
+            With<super::hud::PauseRoot>,
+            With<super::hud::OverRoot>,
+            With<super::hud::GameTooltip>,
+        )>,
+    >,
+    children: Query<&Children>,
+    mut texts: Query<(&mut TextFont, &mut Text, Option<&Words>)>,
+) {
+    if !lang.is_changed() && !fonts.is_changed() {
+        return;
+    }
+    for root in &roots {
+        for e in children.iter_descendants(root) {
+            if let Ok((mut font, mut text, words)) = texts.get_mut(e) {
+                font.font = fonts.get(*lang).clone();
+                if let Some(words) = words {
+                    text.0 = lang.text(words.0, words.1).into();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn translations_cover_all_gameplay_keys() {
+        for def in data::ABILITIES {
+            assert_ne!(ability(def.key), "未知法术", "{}", def.key);
+        }
+        for p in data::PASSIVES {
+            assert_ne!(passive(p.name), "未知天赋");
+        }
+        for class in data::CLASSES {
+            let m = super::super::mobility::for_class(class.id).unwrap();
+            assert_ne!(mobility(m.name).0, "位移技能");
+        }
+        for (i, m) in data::MAPS.iter().enumerate() {
+            assert_ne!(Locale::Zh.map(m), "未知区域");
+            assert_ne!(Locale::Zh.zone(m), "未知区域");
+            assert_ne!(Locale::Zh.victory(m), "战斗胜利！");
+            for b in &data::roster(i).bosses {
+                assert_ne!(boss(b.name), "领主", "{}", b.name);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_fonts_are_rejected() {
+        assert!(parse_font(b"ttcf".to_vec()).is_none());
+        assert!(parse_font(vec![1, 2]).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn check_local_ui_glyphs_when_installed() {
+        let Some(font) = cjk_font() else { return };
+        let face = ttf_parser::Face::parse(&font.data, 0).unwrap();
+        for source in [
+            include_str!("i18n.rs"),
+            include_str!("hud.rs"),
+            include_str!("cards.rs"),
+            include_str!("menu.rs"),
+        ] {
+            for c in source
+                .chars()
+                .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c))
+            {
+                assert!(face.glyph_index(c).is_some(), "missing {c}");
+            }
+        }
+    }
+}

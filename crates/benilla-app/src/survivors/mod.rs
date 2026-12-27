@@ -14,6 +14,7 @@ mod fill;
 mod grade;
 mod hero;
 mod hud;
+mod i18n;
 mod menu;
 mod minimap;
 mod mobility;
@@ -44,6 +45,7 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(grade::plugin)
             .init_state::<Phase>()
             .init_resource::<Rng>()
+            .insert_resource(i18n::Locale::load())
             .init_resource::<Selection>()
             .init_resource::<Run>()
             .insert_resource(settings::SurvivorsSettings::load())
@@ -107,6 +109,7 @@ impl Plugin for SurvivorsPlugin {
                     hud::keys,
                     hud::refresh_menu,
                     menu::restore_pick,
+                    menu::language_changed,
                     menu::build_menu,
                     menu::menu_clicks,
                     menu::refresh_menu_ui.before(crate::glue::GlueVisuals),
@@ -127,6 +130,7 @@ impl Plugin for SurvivorsPlugin {
             .add_systems(
                 Update,
                 (
+                    i18n::sync,
                     hud::apply_ui_scale,
                     hud::fill_art,
                     hud::xp_hover,
@@ -147,6 +151,12 @@ impl Plugin for SurvivorsPlugin {
             .add_systems(OnEnter(Phase::Menu), (unpause, reset_run));
         if let Some(auto) = auto::from_env() {
             app.insert_resource(auto)
+                .add_systems(
+                    PreUpdate,
+                    auto::locale_smoke
+                        .after(bevy::ui::UiSystems::Focus)
+                        .before(crate::glue::glue_clicks),
+                )
                 .add_systems(
                     Update,
                     auto::drive.after(hud::keys).before(hud::refresh_menu),

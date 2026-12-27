@@ -630,6 +630,7 @@ dependencies = [
  "smithay-clipboard",
  "symphonia",
  "toml",
+ "ttf-parser",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

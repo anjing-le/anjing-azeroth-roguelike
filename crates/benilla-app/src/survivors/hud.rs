@@ -14,7 +14,7 @@ use bevy::window::PrimaryWindow;
 use super::data::{self, AbilityDef, Effect, Kind, PassiveDef, Stat};
 use super::hero::{self, Hero};
 use super::minimap::{self, MiniMap};
-use super::{chest, Notice, Owned, Phase, Rng, Run, Selection, Stats};
+use super::{chest, Owned, Phase, Rng, Run, Selection, Stats};
 
 const GOLD: Color = Color::srgb(1.0, 0.82, 0.0);
 /// The mobility button's edge, an action button's 36 units.
@@ -101,6 +101,8 @@ pub(super) struct MobilitySlot;
 #[derive(Component)]
 pub(super) struct MobilityIcon;
 #[derive(Component)]
+pub(super) struct MobilityKey;
+#[derive(Component)]
 pub(super) struct MobilitySweep(Handle<SweepUiMaterial>);
 #[derive(Component)]
 pub(super) struct OverTitle;
@@ -164,6 +166,7 @@ pub(super) struct TipBody;
 #[derive(Component, Clone, Copy, PartialEq)]
 pub(super) enum UiAction {
     Resume,
+    Language,
     MainMenu,
     Quit,
 }
@@ -206,8 +209,9 @@ impl Offer {
     }
 }
 
-#[derive(Resource)]
-pub(super) struct HudFont(pub(super) Handle<Font>);
+pub(super) use super::i18n::HudFont;
+use super::i18n::{self, Locale, Words};
+use super::settings::SurvivorsSettings;
 
 pub(super) fn rgb(hex: u32) -> Color {
     Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -293,14 +297,16 @@ fn spell_name(spells: Option<&crate::ui_action::Spells>, spell: u32, fallback: &
 pub(super) fn setup_hud(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
+    mut lang: ResMut<Locale>,
+    mut fonts: ResMut<Assets<Font>>,
     mut images: ResMut<Assets<Image>>,
     mut sweeps_init: ResMut<Assets<SweepUiMaterial>>,
     mut fills: ResMut<Assets<super::fill::FillMaterial>>,
 ) {
-    let font = crate::char_select::wow_font(&asset_server);
-    let number_font: Handle<Font> = asset_server.load("mpq://Fonts/ARIALN.ttf");
-    commands.insert_resource(HudFont(font.clone()));
-    let f = &font;
+    let font = HudFont::load(&asset_server, &mut fonts, &mut lang);
+    let f = font.get(*lang);
+    let number_font = f;
+
     let map = MiniMap::new(&mut images);
 
     // --- The in-run HUD. ---
@@ -421,7 +427,7 @@ pub(super) fn setup_hud(
                 },
             ))
             .with_children(|col| {
-                col.spawn(centered(f, "F", 18.0, Color::WHITE));
+                col.spawn((MobilityKey, centered(f, "F", 18.0, Color::WHITE)));
                 col.spawn((
                     Node {
                         width: Val::Px(MOBILITY_SIZE),
@@ -717,7 +723,13 @@ pub(super) fn setup_hud(
                     ..default()
                 },
             ));
-            root.spawn(centered(f, "Click a card, or press 1, 2 or 3", 14.0, DIM));
+            root.spawn((
+                Words(
+                    "Click a card, or press 1, 2 or 3",
+                    "点击卡牌或按 1、2、3 选择",
+                ),
+                centered(f, "", 14.0, DIM),
+            ));
         });
 
     // --- Pause. ---
@@ -740,11 +752,12 @@ pub(super) fn setup_hud(
             bevy::ui::FocusPolicy::Pass,
         ))
         .with_children(|root| {
-            root.spawn(centered(f, "Paused", 46.0, GOLD));
-            for (label, action) in [
-                ("Resume", UiAction::Resume),
-                ("Abandon run", UiAction::MainMenu),
-                ("Quit game", UiAction::Quit),
+            root.spawn((Words("Paused", "游戏暂停"), centered(f, "", 46.0, GOLD)));
+            for (label, zh, action) in [
+                ("Resume", "继续游戏", UiAction::Resume),
+                ("Language: English", "语言：中文", UiAction::Language),
+                ("Abandon run", "放弃本局", UiAction::MainMenu),
+                ("Quit game", "退出游戏", UiAction::Quit),
             ] {
                 root.spawn((
                     button(action, BUTTON),
@@ -758,7 +771,7 @@ pub(super) fn setup_hud(
                     },
                 ))
                 .with_children(|b| {
-                    b.spawn(text(f, label, 20.0, Color::WHITE));
+                    b.spawn((Words(label, zh), text(f, label, 20.0, Color::WHITE)));
                 });
             }
         });
@@ -820,7 +833,10 @@ pub(super) fn setup_hud(
                     ))
                     .with_children(|tile| {
                         tile.spawn((OverStat(i), centered(f, "", 26.0, Color::WHITE)));
-                        tile.spawn(centered(f, label, 12.0, DIM));
+                        tile.spawn((
+                            Words(label, ["存活时间", "等级", "击杀", "伤害", "首领击杀"][i]),
+                            centered(f, label, 12.0, DIM),
+                        ));
                     });
                 }
             });
@@ -845,7 +861,7 @@ pub(super) fn setup_hud(
                 ),
             ))
             .with_children(|b| {
-                b.spawn(text(f, "Play again", 22.0, GOLD));
+                b.spawn((Words("Play again", "再来一局"), text(f, "", 22.0, GOLD)));
             });
             root.spawn((
                 button(UiAction::Quit, Color::NONE),
@@ -856,9 +872,10 @@ pub(super) fn setup_hud(
                 },
             ))
             .with_children(|b| {
-                b.spawn(text(f, "Quit game", 15.0, DIM));
+                b.spawn((Words("Quit game", "退出游戏"), text(f, "", 15.0, DIM)));
             });
         });
+    commands.insert_resource(font);
 }
 
 /// The menu's hero is the run's hero: respawned whenever the pick changes.
@@ -995,24 +1012,31 @@ impl Offer {
 }
 
 pub(super) fn offer_title(
+    lang: Res<Locale>,
     offer: Res<Offer>,
     run: Res<Run>,
     mut title: Query<&mut Text, With<OfferTitle>>,
     mut sub: Query<&mut Text, (With<LevelUpSub>, Without<OfferTitle>)>,
 ) {
-    if !offer.is_changed() {
+    if !offer.is_changed() && !lang.is_changed() {
         return;
     }
+    let level = run
+        .level
+        .saturating_sub(run.pending_levels.saturating_sub(1));
     let (t, s) = match offer.kind {
         OfferKind::LevelUp => (
-            "LEVEL UP",
-            format!(
-                "Level {} · Choose your power",
-                run.level
-                    .saturating_sub(run.pending_levels.saturating_sub(1))
-            ),
+            lang.text("LEVEL UP", "等级提升"),
+            if lang.zh() {
+                format!("等级 {level} · 选择一项强化")
+            } else {
+                format!("Level {level} · Choose your power")
+            },
         ),
-        OfferKind::BossChest => ("BOSS CHEST", "Choose a reward".to_owned()),
+        OfferKind::BossChest => (
+            lang.text("BOSS CHEST", "领主宝箱"),
+            lang.text("Choose a reward", "选择一件战利品").to_owned(),
+        ),
     };
     if let Ok(mut text) = title.single_mut() {
         text.0 = t.into();
@@ -1079,6 +1103,8 @@ pub(super) fn buttons(
     >,
     mut next: ResMut<NextState<Phase>>,
     mut exit: MessageWriter<AppExit>,
+    mut lang: ResMut<Locale>,
+    fonts: Res<HudFont>,
     phase: Res<State<Phase>>,
 ) {
     for (interaction, action, base, mut bg) in &mut presses {
@@ -1088,6 +1114,7 @@ pub(super) fn buttons(
             Interaction::Pressed => {
                 bg.0 = BUTTON_HOT;
                 match (*action, *phase.get()) {
+                    (UiAction::Language, Phase::Paused) => lang.toggle(&fonts),
                     (UiAction::Resume, Phase::Paused) => next.set(Phase::Playing),
                     (UiAction::MainMenu, Phase::Paused | Phase::GameOver) => next.set(Phase::Menu),
                     (UiAction::Quit, Phase::Paused | Phase::GameOver) => {
@@ -1165,21 +1192,18 @@ pub(super) fn describe_card(
     choice: Choice,
     run: &Run,
     spells: Option<&crate::ui_action::Spells>,
+    lang: Locale,
 ) -> CardText {
     let new = Color::srgb(0.3, 1.0, 0.3);
     match choice {
-        Choice::NewAbility(def) => {
-            let stats = run.stats();
-            let c = cast_at(def, 1, &stats);
-            CardText {
-                spell: def.spell,
-                name: spell_name(spells, def.spell, def.key),
-                tag: "New spell".into(),
-                tag_color: new,
-                desc: ability_body(def, &c),
-                ranks: Some((0, 1, data::MAX_ABILITY_LEVEL)),
-            }
-        }
+        Choice::NewAbility(def) => CardText {
+            spell: def.spell,
+            name: ability_name(def, spells, lang),
+            tag: lang.text("New spell", "新法术").into(),
+            tag_color: new,
+            desc: starting_desc(def, run, lang),
+            ranks: Some((0, 1, data::MAX_ABILITY_LEVEL)),
+        },
         Choice::Upgrade(k, next) => {
             let o = &run.abilities[k];
             let stats = run.stats();
@@ -1194,29 +1218,62 @@ pub(super) fn describe_card(
             } else {
                 (a.dot, b.dot)
             };
+            let mut line = |en, zh, from: String, to: String, suffix: &str| {
+                lines.push(format!("{} {from} » {to}{suffix}", lang.text(en, zh)));
+            };
             if db > da {
-                lines.push(format!("Damage {} » {}", num(da), num(db)));
+                let (en, zh) = match o.def.kind {
+                    Kind::Heal => ("Healing", "治疗"),
+                    Kind::Shield => ("Absorb", "吸收"),
+                    _ => ("Damage", "伤害"),
+                };
+                line(en, zh, num(da), num(db), "");
             }
             if b.cooldown < a.cooldown - 0.01 {
-                lines.push(format!(
-                    "Cooldown {}s » {}s",
+                line(
+                    "Cooldown",
+                    "冷却",
                     num(a.cooldown),
-                    num(b.cooldown)
-                ));
+                    num(b.cooldown),
+                    lang.text("s", " 秒"),
+                );
             }
-            if b.count > a.count {
-                lines.push(format!("Targets {} » {}", a.count, b.count));
+            if b.count > a.count
+                && matches!(
+                    o.def.kind,
+                    Kind::Bolt | Kind::Melee | Kind::Strike | Kind::Chain | Kind::Dot | Kind::Orbit
+                )
+            {
+                line(
+                    "Targets",
+                    "目标",
+                    a.count.to_string(),
+                    b.count.to_string(),
+                    "",
+                );
             }
             if b.radius > a.radius + 0.05 {
-                lines.push(format!("Area {} » {} yd", num(a.radius), num(b.radius)));
+                line(
+                    "Area",
+                    "范围",
+                    num(a.radius),
+                    num(b.radius),
+                    lang.text(" yd", " 码"),
+                );
             }
             if b.duration > a.duration + 0.05 {
-                lines.push(format!("Lasts {}s » {}s", num(a.duration), num(b.duration)));
+                line(
+                    "Lasts",
+                    "持续",
+                    num(a.duration),
+                    num(b.duration),
+                    lang.text("s", " 秒"),
+                );
             }
             CardText {
                 spell: o.def.spell,
-                name: spell_name(spells, o.def.spell, o.def.key),
-                tag: format!("Rank {} » {next}", o.level),
+                name: ability_name(o.def, spells, lang),
+                tag: format!("{} {} » {next}", lang.text("Rank", "等级"), o.level),
                 tag_color: Color::WHITE,
                 desc: lines.join("\n"),
                 ranks: Some((o.level, next, data::MAX_ABILITY_LEVEL)),
@@ -1224,26 +1281,23 @@ pub(super) fn describe_card(
         }
         Choice::NewPassive(p) => CardText {
             spell: p.spell,
-            name: p.name.into(),
-            tag: "New talent".into(),
+            name: lang.text(p.name, i18n::passive(p.name)).into(),
+            tag: lang.text("New talent", "新天赋").into(),
             tag_color: new,
-            desc: passive_text(p.stat, p.per_level),
+            desc: passive_text(p.stat, p.per_level, lang),
             ranks: Some((0, 1, data::MAX_PASSIVE_LEVEL)),
         },
         Choice::UpPassive(k, next) => {
             let (p, level) = run.passives[k];
-            let fmt = |v: f32| match p.stat {
-                Stat::Regen | Stat::Armor => num(v),
-                _ => pct(v),
-            };
+            let fmt = |v: f32| stat_value(p.stat, v);
             CardText {
                 spell: p.spell,
-                name: p.name.into(),
-                tag: format!("Rank {level} » {next}"),
+                name: lang.text(p.name, i18n::passive(p.name)).into(),
+                tag: format!("{} {level} » {next}", lang.text("Rank", "等级")),
                 tag_color: Color::WHITE,
                 desc: format!(
                     "{}\n{} » {}",
-                    stat_label(p.stat),
+                    lang.text(stat_label(p.stat), zh_stat(p.stat)),
                     fmt(p.per_level * f32::from(level)),
                     fmt(p.per_level * f32::from(next)),
                 ),
@@ -1252,34 +1306,54 @@ pub(super) fn describe_card(
         }
         Choice::Blessing(chest::Blessing::Lord) => CardText {
             spell: 19740,
-            name: "Lord's Blessing".into(),
-            tag: "For this run".into(),
+            name: lang.text("Lord's Blessing", "领主赐福").into(),
+            tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
-            desc: "+10% damage, +15% maximum health. Restores all health.".into(),
+            desc: lang
+                .text(
+                    "+10% damage, +15% maximum health. Restores all health.",
+                    "伤害提高 10%，最大生命值提高 15%，并回满生命值。",
+                )
+                .into(),
             ranks: None,
         },
         Choice::Blessing(chest::Blessing::Might) => CardText {
             spell: 19740,
-            name: "Lord's Might".into(),
-            tag: "For this run".into(),
+            name: lang.text("Lord's Might", "领主之力").into(),
+            tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
-            desc: "+20% damage. Restores all health.".into(),
+            desc: lang
+                .text(
+                    "+20% damage. Restores all health.",
+                    "伤害提高 20%，并回满生命值。",
+                )
+                .into(),
             ranks: None,
         },
         Choice::Blessing(chest::Blessing::Fortitude) => CardText {
             spell: 1243,
-            name: "Lord's Fortitude".into(),
-            tag: "For this run".into(),
+            name: lang.text("Lord's Fortitude", "领主坚韧").into(),
+            tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
-            desc: "+30% maximum health. Restores all health.".into(),
+            desc: lang
+                .text(
+                    "+30% maximum health. Restores all health.",
+                    "最大生命值提高 30%，并回满生命值。",
+                )
+                .into(),
             ranks: None,
         },
         Choice::Heal => CardText {
             spell: 5720,
-            name: "Healthstone".into(),
-            tag: "Restore".into(),
+            name: lang.text("Healthstone", "治疗石").into(),
+            tag: lang.text("Restore", "恢复").into(),
             tag_color: Color::WHITE,
-            desc: "Everything is mastered. Restores all health.".into(),
+            desc: lang
+                .text(
+                    "Everything is mastered. Restores all health.",
+                    "所有能力已达满级。恢复全部生命值。",
+                )
+                .into(),
             ranks: None,
         },
     }
@@ -1293,6 +1367,8 @@ pub(super) fn refresh_hud(
     mut run: ResMut<Run>,
     selection: Res<Selection>,
     font: Res<HudFont>,
+    lang: Res<Locale>,
+    settings: Res<SurvivorsSettings>,
     mut texts: ParamSet<(
         Query<&mut Text, With<LevelText>>,
         Query<&mut Text, With<TimerText>>,
@@ -1312,13 +1388,18 @@ pub(super) fn refresh_hud(
         n.width = Val::Percent((run.xp / need * 100.0).clamp(0.0, 100.0));
     }
     if let Ok(mut t) = texts.p6().single_mut() {
-        let xp = format!("XP {} / {}", run.xp as u32, need as u32);
+        let xp = format!(
+            "{} {} / {}",
+            lang.text("XP", "经验"),
+            run.xp as u32,
+            need as u32
+        );
         if **t != xp {
             **t = xp;
         }
     }
     if let Ok(mut t) = texts.p0().single_mut() {
-        **t = format!("Level {}", run.level);
+        **t = format!("{} {}", lang.text("Level", "等级"), run.level);
     }
     let secs = run.elapsed as u32;
     if let Ok(mut t) = texts.p1().single_mut() {
@@ -1326,18 +1407,12 @@ pub(super) fn refresh_hud(
     }
     let kills = run.kills;
     if let Ok(mut t) = texts.p2().single_mut() {
-        **t = format!("Kills {kills}");
+        **t = format!("{} {kills}", lang.text("Kills", "击杀"));
     }
     let mut banner = String::new();
     if *phase.get() == Phase::Playing {
         if let Some((notice, t)) = run.banners.front_mut() {
-            banner = match *notice {
-                Notice::Approaching(n) => format!("{n} approaches!"),
-                Notice::Slain(n) => format!("{n} is slain! A chest has dropped."),
-                Notice::Learn(n) => format!("You learned {n}! Press F."),
-                Notice::Surrounded => "They're surrounding you!".into(),
-                Notice::Opened => "Boss chest opened!".into(),
-            };
+            banner = lang.notice(*notice, settings.key_mobility, settings.click_to_open_chest);
             *t -= time.delta_secs();
             if *t <= 0.0 {
                 run.banners.pop_front();
@@ -1350,19 +1425,20 @@ pub(super) fn refresh_hud(
         }
     }
     let title = if run.won {
-        "Victory!"
+        lang.text("Victory!", "胜利！")
     } else {
-        "You have fallen"
+        lang.text("You have fallen", "你已阵亡")
     }
     .to_string();
     if let Ok(mut t) = texts.p4().single_mut() {
         **t = title;
     }
     let summary = format!(
-        "{} {} in {}   —   press Enter to play again",
-        crate::char_select::race_name(run.race),
-        run.class.name,
-        selection.map_def().name,
+        "{} {}  ·  {}   —   {}",
+        lang.race(run.race),
+        lang.class(run.class),
+        lang.map(selection.map_def()),
+        lang.text("Press Enter to play again", "按回车键再来一局"),
     );
     if let Ok(mut t) = texts.p5().single_mut() {
         if **t != summary {
@@ -1371,11 +1447,11 @@ pub(super) fn refresh_hud(
     }
 
     // The ability and passive icons, rebuilt when the build changes.
-    if *last_version == Some(run.version) {
+    if *last_version == Some(run.version) && !lang.is_changed() {
         return;
     }
     *last_version = Some(run.version);
-    let f = &font.0;
+    let f = font.get(*lang);
     for (row, is_abilities) in &rows {
         commands.entity(row).despawn_related::<Children>();
         commands.entity(row).with_children(|row| {
@@ -1478,6 +1554,8 @@ pub(super) fn fill_icons(
 /// The mobility button: shown once learned, its icon the class's spell, its sweep the cooldown.
 #[allow(clippy::type_complexity)]
 pub(super) fn refresh_mobility(
+    settings: Res<SurvivorsSettings>,
+    mut key: Query<&mut Text, With<MobilityKey>>,
     run: Res<Run>,
     mut commands: Commands,
     mut slot: Query<&mut Node, With<MobilitySlot>>,
@@ -1485,6 +1563,11 @@ pub(super) fn refresh_mobility(
     sweep: Query<&MobilitySweep>,
     mut mats: ResMut<Assets<SweepUiMaterial>>,
 ) {
+    if settings.is_changed() {
+        if let Ok(mut text) = key.single_mut() {
+            text.0 = settings.key_mobility.to_string();
+        }
+    }
     let def = run.mobility();
     if let Ok(mut node) = slot.single_mut() {
         let display = if def.is_some() {
@@ -1717,6 +1800,7 @@ impl TipLine {
 /// The results screen's tiles and its line under the title.
 #[allow(clippy::type_complexity)]
 pub(super) fn refresh_results(
+    lang: Res<Locale>,
     run: Res<Run>,
     selection: Res<Selection>,
     mut over_texts: ParamSet<(
@@ -1726,15 +1810,22 @@ pub(super) fn refresh_results(
 ) {
     let secs = run.elapsed as u32;
     let stats_line = if run.won {
-        selection.map_def().victory
+        lang.victory(selection.map_def())
     } else {
-        "The horde was too much this time."
+        lang.text(
+            "The horde was too much this time.",
+            "敌人如潮水般涌来，这一次你没能守住。",
+        )
     };
     let values = [
         format!("{:02}:{:02}", secs / 60, secs % 60),
         run.level.to_string(),
         run.kills.to_string(),
-        compact(run.damage_done),
+        if lang.zh() && run.damage_done >= 1e4 {
+            format!("{:.1}万", run.damage_done / 1e4)
+        } else {
+            compact(run.damage_done)
+        },
         run.boss_kills.to_string(),
     ];
     for (stat, mut t) in &mut over_texts.p0() {
@@ -1820,6 +1911,30 @@ fn effect_text(effect: Effect) -> Option<String> {
 }
 
 /// What an ability does at these numbers, in the voice of a spell description.
+pub(super) fn ability_name(
+    def: &AbilityDef,
+    spells: Option<&crate::ui_action::Spells>,
+    lang: Locale,
+) -> String {
+    if lang.zh() {
+        i18n::ability(def.key).into()
+    } else {
+        spell_name(spells, def.spell, def.key)
+    }
+}
+
+fn body(def: &AbilityDef, c: &Cast, lang: Locale) -> String {
+    if lang.zh() {
+        zh_body(def, c)
+    } else {
+        ability_body(def, c)
+    }
+}
+
+pub(super) fn starting_desc(def: &'static AbilityDef, run: &Run, lang: Locale) -> String {
+    body(def, &cast_at(def, 1, &run.stats()), lang)
+}
+
 fn ability_body(def: &AbilityDef, c: &Cast) -> String {
     let d = num(c.dmg);
     let burst = def.duration <= 0.0;
@@ -1955,49 +2070,71 @@ fn ability_tip(
     o: &Owned,
     stats: &Stats,
     spells: Option<&crate::ui_action::Spells>,
+    lang: Locale,
 ) -> Vec<TipLine> {
     let def = o.def;
     let now = cast_at(def, o.level, stats);
-    let mut lines = vec![
-        TipLine::new(spell_name(spells, def.spell, def.key), Color::WHITE)
-            .header()
-            .right(format!("Rank {}", o.level), TIP_GREY),
-    ];
+    let mut lines = vec![TipLine::new(ability_name(def, spells, lang), Color::WHITE)
+        .header()
+        .right(
+            format!("{} {}", lang.text("Rank", "等级"), o.level),
+            TIP_GREY,
+        )];
     let range = match def.kind {
-        Kind::Melee => Some("Melee Range".to_string()),
-        Kind::Bolt | Kind::Strike | Kind::Chain | Kind::Dot | Kind::Ground | Kind::Totem => {
-            Some(format!("{} yd range", num(def.range)))
-        }
+        Kind::Melee => Some(lang.text("Melee Range", "近战范围").to_string()),
+        Kind::Bolt | Kind::Strike | Kind::Chain | Kind::Dot | Kind::Ground | Kind::Totem => Some(
+            format!("{} {}", num(def.range), lang.text("yd range", "码射程")),
+        ),
         _ => None,
     };
-    let mut cast = TipLine::new("Casts itself", Color::WHITE);
+    let mut cast = TipLine::new(lang.text("Casts itself", "自动施放"), Color::WHITE);
     if let Some(range) = range {
         cast = cast.right(range, Color::WHITE);
     }
     lines.push(cast);
     lines.push(
-        TipLine::new("Instant", Color::WHITE)
-            .right(format!("{} sec cooldown", num(now.cooldown)), Color::WHITE),
+        TipLine::new(lang.text("Instant", "瞬发"), Color::WHITE).right(
+            format!(
+                "{} {}",
+                num(now.cooldown),
+                lang.text("sec cooldown", "秒冷却")
+            ),
+            Color::WHITE,
+        ),
     );
-    lines.push(TipLine::new(ability_body(def, &now), GOLD));
+    lines.push(TipLine::new(body(def, &now, lang), GOLD));
     if !matches!(
         def.kind,
         Kind::Shield | Kind::Immune | Kind::Heal | Kind::Dot
     ) {
         lines.push(TipLine::new(
             format!(
-                "{} chance to critically strike for double damage",
-                pct(stats.crit)
+                "{} {}",
+                pct(stats.crit),
+                lang.text(
+                    "chance to critically strike for double damage",
+                    "几率造成双倍暴击伤害"
+                )
             ),
             DIM,
         ));
     }
     if o.level < data::MAX_ABILITY_LEVEL {
         let next = cast_at(def, o.level + 1, stats);
-        lines.push(TipLine::new("Next rank:", Color::WHITE));
-        lines.push(TipLine::new(next_rank(def, &now, &next), GOLD));
+        lines.push(TipLine::new(
+            lang.text("Next rank:", "下一级"),
+            Color::WHITE,
+        ));
+        lines.push(TipLine::new(
+            if lang.zh() {
+                zh_body(def, &next)
+            } else {
+                next_rank(def, &now, &next)
+            },
+            GOLD,
+        ));
     } else {
-        lines.push(TipLine::new("Highest rank", DIM));
+        lines.push(TipLine::new(lang.text("Highest rank", "已达最高等级"), DIM));
     }
     lines
 }
@@ -2019,7 +2156,10 @@ fn stat_label(stat: Stat) -> &'static str {
     }
 }
 
-fn passive_text(stat: Stat, v: f32) -> String {
+fn passive_text(stat: Stat, v: f32, lang: Locale) -> String {
+    if lang.zh() {
+        return format!("{} +{}。", zh_stat(stat), stat_value(stat, v));
+    }
     match stat {
         Stat::Might => format!("Increases all damage you deal by {}.", pct(v)),
         Stat::MaxHp => format!("Increases your maximum health by {}.", pct(v)),
@@ -2053,22 +2193,35 @@ fn stat_total(stat: Stat, s: &Stats) -> String {
     }
 }
 
-fn passive_tip(p: &PassiveDef, level: u8, stats: &Stats) -> Vec<TipLine> {
+fn passive_tip(p: &PassiveDef, level: u8, stats: &Stats, lang: Locale) -> Vec<TipLine> {
     let mut lines = vec![
-        TipLine::new(p.name, Color::WHITE)
+        TipLine::new(lang.text(p.name, i18n::passive(p.name)), Color::WHITE)
             .header()
-            .right(format!("Rank {level}"), TIP_GREY),
-        TipLine::new(passive_text(p.stat, p.per_level * f32::from(level)), GOLD),
-        TipLine::new(stat_total(p.stat, stats), Color::WHITE),
+            .right(format!("{} {level}", lang.text("Rank", "等级")), TIP_GREY),
+        TipLine::new(
+            passive_text(p.stat, p.per_level * f32::from(level), lang),
+            GOLD,
+        ),
+        TipLine::new(
+            if lang.zh() {
+                format!("当前{}：{}", zh_stat(p.stat), stat_at(p.stat, stats))
+            } else {
+                stat_total(p.stat, stats)
+            },
+            Color::WHITE,
+        ),
     ];
     if level < data::MAX_PASSIVE_LEVEL {
-        lines.push(TipLine::new("Next rank:", Color::WHITE));
         lines.push(TipLine::new(
-            passive_text(p.stat, p.per_level * f32::from(level + 1)),
+            lang.text("Next rank:", "下一级"),
+            Color::WHITE,
+        ));
+        lines.push(TipLine::new(
+            passive_text(p.stat, p.per_level * f32::from(level + 1), lang),
             GOLD,
         ));
     } else {
-        lines.push(TipLine::new("Highest rank", DIM));
+        lines.push(TipLine::new(lang.text("Highest rank", "已达最高等级"), DIM));
     }
     lines
 }
@@ -2140,6 +2293,8 @@ pub(super) fn icon_tooltip(
     run: Res<Run>,
     spells: Option<Res<crate::ui_action::Spells>>,
     font: Res<HudFont>,
+    lang: Res<Locale>,
+    settings: Res<SurvivorsSettings>,
     ui_scale: Res<UiScale>,
     mut assets: Option<ResMut<benilla_assets::WorldAssets>>,
     mut images: ResMut<Assets<Image>>,
@@ -2188,7 +2343,7 @@ pub(super) fn icon_tooltip(
         node.left = left;
         node.top = top;
     }
-    if *shown == Some((tip, run.version)) {
+    if *shown == Some((tip, run.version)) && !lang.is_changed() && !settings.is_changed() {
         if *vis != Visibility::Inherited {
             *vis = Visibility::Inherited;
         }
@@ -2199,25 +2354,46 @@ pub(super) fn icon_tooltip(
         TipFor::Ability(i) => run
             .abilities
             .get(i)
-            .map(|o| ability_tip(o, &stats, spells.as_deref())),
+            .map(|o| ability_tip(o, &stats, spells.as_deref(), *lang)),
         TipFor::Passive(i) => run
             .passives
             .get(i)
-            .map(|&(p, level)| passive_tip(p, level, &stats)),
+            .map(|&(p, level)| passive_tip(p, level, &stats, *lang)),
         TipFor::Mobility => run.mobility().map(|m| {
             vec![
-                TipLine::new(spell_name(spells.as_deref(), m.spell, m.name), Color::WHITE).header(),
-                TipLine::new("Press F", Color::WHITE)
-                    .right(format!("{} sec cooldown", num(m.cooldown)), Color::WHITE),
-                TipLine::new(m.desc, GOLD),
+                TipLine::new(
+                    if lang.zh() {
+                        i18n::mobility(m.name).0.into()
+                    } else {
+                        spell_name(spells.as_deref(), m.spell, m.name)
+                    },
+                    Color::WHITE,
+                )
+                .header(),
+                TipLine::new(
+                    format!("{} {}", lang.text("Press", "按"), settings.key_mobility),
+                    Color::WHITE,
+                )
+                .right(
+                    format!(
+                        "{} {}",
+                        num(m.cooldown),
+                        lang.text("sec cooldown", "秒冷却")
+                    ),
+                    Color::WHITE,
+                ),
+                TipLine::new(lang.text(m.desc, i18n::mobility(m.name).1), GOLD),
             ]
         }),
     };
-    let Some(lines) = lines else { return };
+    let Some(mut lines) = lines else { return };
+    if !settings.detailed_tooltips {
+        lines.truncate(2);
+    }
     *shown = Some((tip, run.version));
     // Shown from the next frame, once the new lines have laid out.
     *vis = Visibility::Hidden;
-    let f = &font.0;
+    let f = font.get(*lang);
     commands.entity(body).despawn_related::<Children>();
     commands.entity(body).with_children(|b| {
         for line in lines {
@@ -2295,5 +2471,119 @@ pub(super) fn show_panels(
     }
     for root in &mut roots.p4() {
         set(root, p == Phase::GameOver);
+    }
+}
+fn zh_body(def: &AbilityDef, c: &Cast) -> String {
+    let d = num(c.dmg);
+    let r = num(c.radius);
+    let t = num(c.duration);
+    let n = c.count;
+    let cd = num(c.cooldown);
+    let mut s = match def.kind {
+        Kind::Bolt | Kind::Strike | Kind::Melee => {
+            let target = if matches!(
+                def.key,
+                "pyroblast" | "aimed_shot" | "exorcism" | "starfire"
+            ) {
+                "生命值最高"
+            } else {
+                "距离最近"
+            };
+            let mut hits = format!("攻击{target}的 {n} 个敌人，造成 {d} 点伤害");
+            if c.radius > 0.0 && def.kind != Kind::Melee {
+                hits += &format!("，并溅射至 {r} 码内的敌人");
+            }
+            hits
+        }
+        Kind::Nova => format!("对周围 {r} 码内的敌人造成 {d} 点伤害"),
+        Kind::Cone => format!("朝最近的敌人施放锥形攻击，对 {r} 码内的目标造成 {d} 点伤害"),
+        Kind::Ground | Kind::GroundSelf => {
+            let at = if def.kind == Kind::GroundSelf {
+                "自身周围"
+            } else {
+                "敌人最密集处"
+            };
+            if def.duration <= 0.0 {
+                format!("对{at} {r} 码内的敌人造成 {d} 点伤害")
+            } else {
+                format!("在{at}制造半径 {r} 码的区域，每秒造成 {d} 点伤害，持续 {t} 秒")
+            }
+        }
+        Kind::Chain => {
+            format!("对最近的敌人造成 {d} 点伤害，在 {r} 码内额外跳跃 {n} 次，每次伤害降低 15%")
+        }
+        Kind::Dot => format!("使 {n} 个目标每秒受到 {} 点伤害，持续 {t} 秒", num(c.dot)),
+        Kind::Aura => format!("每 {cd} 秒对周围 {r} 码内的敌人造成 {d} 点伤害"),
+        Kind::Orbit => format!("每 {cd} 秒击中周围 {r} 码内的 {n} 个敌人，造成 {d} 点伤害"),
+        Kind::Shield => format!("获得可吸收 {d} 点伤害的护盾，持续 {t} 秒"),
+        Kind::Immune => format!("敌人靠近时，免疫所有伤害，持续 {t} 秒"),
+        Kind::Thorns => format!("敌人靠近时，反弹 {d} 点伤害给每个攻击者，持续 {t} 秒"),
+        Kind::Heal => format!("生命低于 85% 时，在 {t} 秒内恢复 {d} 点生命值"),
+        Kind::Totem if def.key == "magma_totem" => {
+            format!("召唤图腾，持续 {t} 秒，每 2 秒对周围 {r} 码内的敌人造成 {d} 点伤害")
+        }
+        Kind::Totem => format!(
+            "召唤图腾，持续 {t} 秒，每秒对 {} 码内最近的敌人造成 {d} 点伤害",
+            num(def.range)
+        ),
+    };
+    let ground = matches!(def.kind, Kind::Ground | Kind::GroundSelf);
+    if c.dot > 0.0 && def.kind != Kind::Dot && (!ground || def.duration <= 0.0) {
+        s += &format!(
+            "，随后每秒造成 {} 点伤害，持续 {} 秒",
+            num(c.dot),
+            num(if ground { 5.0 } else { c.duration })
+        );
+    }
+    s += &match def.effect {
+        Effect::None => String::new(),
+        Effect::Slow(m, t) => format!("，使其减速 {}，持续 {} 秒", pct(1.0 - m), num(t)),
+        Effect::Root(t) => format!("，使其定身 {} 秒", num(t)),
+        Effect::Stun(t) => format!("，使其昏迷 {} 秒", num(t)),
+        Effect::Fear(t) => format!("，使其恐惧逃跑 {} 秒", num(t)),
+        Effect::Weaken(m, t) => {
+            format!("，使其虚弱，伤害降低 {}，持续 {} 秒", pct(1.0 - m), num(t))
+        }
+        Effect::Drain(f) => format!("，吸取相当于伤害 {} 的生命值", pct(f)),
+        Effect::Execute(f) => format!("，斩杀生命值低于 {} 的非首领敌人", pct(f)),
+    };
+    s.push('。');
+    s
+}
+
+fn zh_stat(stat: Stat) -> &'static str {
+    match stat {
+        Stat::Might => "所有伤害",
+        Stat::MaxHp => "最大生命值",
+        Stat::Speed => "移动速度",
+        Stat::Regen => "每秒恢复生命值",
+        Stat::Haste => "冷却时间缩减",
+        Stat::Area => "作用范围",
+        Stat::Magnet => "拾取范围",
+        Stat::Growth => "经验获取",
+        Stat::Armor => "每次受击减伤",
+        Stat::Crit => "暴击几率",
+    }
+}
+fn stat_value(stat: Stat, v: f32) -> String {
+    if matches!(stat, Stat::Armor | Stat::Regen) {
+        num(v)
+    } else {
+        pct(v)
+    }
+}
+
+fn stat_at(stat: Stat, s: &Stats) -> String {
+    match stat {
+        Stat::Might => pct(s.might),
+        Stat::MaxHp => num(s.max_hp),
+        Stat::Speed => format!("{} 码/秒", num(s.speed)),
+        Stat::Regen => num(s.regen),
+        Stat::Haste => pct(s.haste.min(0.65)),
+        Stat::Area => pct(s.area),
+        Stat::Magnet => format!("{} 码", num(s.magnet)),
+        Stat::Growth => pct(s.growth),
+        Stat::Armor => num(s.armor),
+        Stat::Crit => pct(s.crit),
     }
 }
