@@ -32,6 +32,7 @@ mod panel;
 mod perks;
 mod privacy;
 mod profile;
+mod rare;
 mod resume;
 mod settings;
 mod styles;
@@ -76,6 +77,12 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(resume::plugin)
             .add_plugins(privacy::plugin)
             .add_plugins(mounts::plugin)
+            .add_systems(
+                Update,
+                rare::refresh
+                    .after(hero::hero_vitals)
+                    .after(hud::refresh_hud),
+            )
             .add_systems(PostUpdate, cues::drain)
             .add_systems(
                 Update,
@@ -378,6 +385,7 @@ pub(super) enum Notice {
     Explosive,
     Achievement(usize),
     Mount(usize),
+    Rare(usize),
     Slain(&'static str),
     Learn(&'static str),
     Opened(&'static str),
@@ -519,6 +527,8 @@ pub(super) struct Run {
     events: events::State,
     #[serde(default)]
     ride: mounts::Ride,
+    #[serde(default)]
+    hunt: rare::Hunt,
     #[serde(skip)]
     sounds: cues::Feedback,
     #[serde(skip)]
@@ -584,6 +594,7 @@ impl Default for Run {
             returning: default(),
             events: default(),
             ride: default(),
+            hunt: default(),
             sounds: default(),
             training: false,
             avatar: None,

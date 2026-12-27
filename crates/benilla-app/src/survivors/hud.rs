@@ -226,6 +226,7 @@ pub(super) enum OfferKind {
     #[default]
     LevelUp,
     BossChest,
+    SilverRare,
 }
 
 /// Roll one offer at a time, after the previous pick has changed the build.
@@ -452,6 +453,7 @@ pub(super) fn setup_hud(
             });
             minimap::spawn_cluster(root, f, &map);
             super::zones::ui::spawn(root, f);
+            super::rare::spawn(root, f);
             // The mobility button: a 36-unit action slot in `UI-Quickslot2`, its key over it.
             root.spawn((
                 MobilitySlot,
@@ -1136,6 +1138,13 @@ impl Offer {
         rng: &mut Rng,
     ) -> super::draft::Rarity {
         use super::draft::Rarity;
+        if kind == OfferKind::SilverRare {
+            if matches!(choice, Choice::Blessing(_)) {
+                r.sounds.roll(Rarity::Legendary);
+                return Rarity::Legendary;
+            }
+            return super::rare::grade(r, rng);
+        }
         if choice.power(r).is_none() {
             return if matches!(choice, Choice::Blessing(_)) {
                 Rarity::Legendary
@@ -1163,7 +1172,14 @@ impl Offer {
         }
     }
     pub(super) fn roll(&mut self, run: &mut Run, rng: &mut Rng) {
-        if run.pending_levels > 0 && !run.hold_levels {
+        if run.hunt.pending > 0 {
+            self.kind = OfferKind::SilverRare;
+            let card = choices_for(run, rng, &[])
+                .into_iter()
+                .find(|c| c.power(run).is_some())
+                .unwrap_or(Choice::Blessing(chest::Blessing::Lord));
+            self.choices = vec![card];
+        } else if run.pending_levels > 0 && !run.hold_levels {
             self.kind = OfferKind::LevelUp;
             self.choices = choices_for(run, rng, &[]);
         } else if run.pending_chests > 0 {
@@ -1219,7 +1235,12 @@ pub(super) fn offer_title(
                 run.bonuses.dry_cards
             )
         };
-        text.0 = format!("{s}    {details}");
+        text.0 = if offer.kind == OfferKind::SilverRare {
+            lang.text("Click the card or press 1", "点击卡牌或按 1 领取")
+                .to_owned()
+        } else {
+            format!("{s}    {details}")
+        };
     }
     let level = run
         .level
@@ -1233,6 +1254,10 @@ pub(super) fn offer_title(
             } else {
                 format!("{} · Level {level} · Choose your power", style.0)
             },
+        ),
+        OfferKind::SilverRare => (
+            lang.text("RARE ELITE", "银龙战利品"),
+            super::rare::subtitle(*lang),
         ),
         OfferKind::BossChest => (
             lang.text("BOSS CHEST", "领主宝箱"),
@@ -1286,6 +1311,9 @@ pub(super) fn finish_offer(
         OfferKind::LevelUp => {
             run.pending_levels = run.pending_levels.saturating_sub(1);
             run.picks += 1;
+        }
+        OfferKind::SilverRare => {
+            run.hunt.pending = run.hunt.pending.saturating_sub(1);
         }
         OfferKind::BossChest => {
             run.pending_chests = run.pending_chests.saturating_sub(1);

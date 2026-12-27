@@ -521,6 +521,8 @@ pub(in crate::survivors) fn tint(
             [255, 60, 15]
         } else if b.is_some_and(|b| b.frenzy) {
             [255, 49, 39]
+        } else if e.elite && crate::survivors::rare::index(e.def.name).is_some() {
+            [188, 222, 255]
         } else if e.bolstered != 0 {
             [255, 210, 124]
         } else if e.elite {

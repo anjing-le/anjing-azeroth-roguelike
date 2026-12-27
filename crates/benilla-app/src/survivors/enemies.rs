@@ -227,6 +227,9 @@ pub(super) fn spawn_enemy(
         },
         Marks::debuffs(),
     ));
+    if elite && super::rare::index(def.name).is_some() {
+        commands.entity(e).insert(super::minimap::RareStar);
+    }
     if boss && !matches!(rank, Rank::Practice(_)) {
         commands.entity(e).insert(super::zones::combat::Boss::new(
             rank == Rank::Lord,
@@ -313,6 +316,7 @@ pub(super) fn spawn_enemies(
     let roster = data::roster(selection.map);
     let pool = data::wave_pool(elapsed, roster.enemies.len());
     let arena = selection.map_def();
+    super::rare::encounter(&mut commands, &mut run, &mut rng, &world, arena, h);
     let dt = time.delta_secs();
     let at = |a, d| around(&world, arena, h, a, d);
     let mut announce = |index: usize, a: f32, lord: bool, run: &mut Run| {
@@ -706,6 +710,9 @@ pub(super) fn drop_loot(
 ) {
     let mut count = gems.iter().count();
     for d in drops.read() {
+        if d.elite && super::rare::index(d.name).is_some() {
+            super::rare::reward(&mut run, &mut account);
+        }
         if d.name == super::events::THIEF.name {
             run.coins(&mut account, 175);
             run.events.escape = 0.;

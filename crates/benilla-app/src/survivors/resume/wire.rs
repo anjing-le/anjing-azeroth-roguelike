@@ -2,7 +2,7 @@
 //! join during restoration, never as live world IDs.
 use super::super::{
     data::{self, AbilityDef, ClassDef, EnemyDef, PassiveDef},
-    enemies, events,
+    enemies, events, rare,
 };
 use bevy::prelude::*;
 use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
@@ -69,6 +69,7 @@ catalog!(
     |(name, display): (String, u32)| {
         [&enemies::ORB, &events::THIEF]
             .into_iter()
+            .chain(&rare::RARES)
             .chain((0..data::MAPS.len()).flat_map(|i| {
                 let row = data::roster(i);
                 row.enemies.iter().chain(&row.bosses)

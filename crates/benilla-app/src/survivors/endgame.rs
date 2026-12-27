@@ -532,6 +532,7 @@ fn travel(
         r.bonuses.nums.insert(k.into(), rate);
     }
     talents::start_region(&mut r);
+    r.hunt = default();
     r.journey.zone = z;
     r.journey.began = r.elapsed;
     r.journey.kill_start = r.kills;

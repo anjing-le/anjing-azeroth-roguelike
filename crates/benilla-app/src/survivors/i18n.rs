@@ -146,6 +146,11 @@ impl Locale {
             Notice::Explosive => self
                 .text("Destroy the explosive orb!", "易爆！击破火球！")
                 .into(),
+            Notice::Rare(i) => format!(
+                "{}  ·  {}",
+                self.text("Rare elite sighted", "发现银龙稀有精英"),
+                super::rare::name(i, self)
+            ),
             Notice::Mount(i) => format!(
                 "{}  ·  {}",
                 self.text("New mount", "获得新坐骑"),
