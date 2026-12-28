@@ -590,7 +590,7 @@ impl Options {
 
 fn pause_entry(
     mut cmds: Commands,
-    roots: Query<Entity, Added<hud::PauseRoot>>,
+    roots: Query<Entity, Added<hud::PausePanel>>,
     lang: Res<Locale>,
     fonts: Res<HudFont>,
 ) {
@@ -598,6 +598,7 @@ fn pause_entry(
         let entry = cmds
             .spawn((
                 Button,
+                Skin::Button,
                 Action::Open,
                 hud::ScreenPart::PauseButton,
                 Hot(EDGE),
@@ -607,7 +608,6 @@ fn pause_entry(
                     width: px(240),
                     height: px(46),
                     border: UiRect::all(px(2)),
-                    border_radius: BorderRadius::all(px(4)),
                     ..default()
                 }),
             ))
@@ -1580,7 +1580,6 @@ fn layout_page(
             dim.y,
         )))
         .with_children(|ui| {
-            trim(ui, t);
             label(
                 ui,
                 t,
@@ -1658,7 +1657,6 @@ fn phone_options(
     screen
         .spawn(frame(rect(origin.x, origin.y, dim.x, dim.y)))
         .with_children(|ui| {
-            trim(ui, t);
             for (i, page) in Page::TABS.into_iter().enumerate() {
                 let title = match page {
                     Page::Controls => t.t("Control", "控制"),
@@ -1792,7 +1790,6 @@ fn draw(
                     ..default()
                 }))
                 .with_children(|ui| {
-                    trim(ui, t);
                     label(
                         ui,
                         t,

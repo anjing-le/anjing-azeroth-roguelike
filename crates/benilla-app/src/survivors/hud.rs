@@ -17,7 +17,7 @@ use super::hero::{self, Hero};
 use super::minimap::{self, MiniMap};
 use super::{chest, Owned, Phase, Rng, Run, Selection, Stats};
 
-const GOLD: Color = Color::srgb(1.0, 0.82, 0.0);
+use super::{panel::GOLD, skin::Skin};
 /// The mobility button's edge, an action button's 36 units.
 const MOBILITY_SIZE: f32 = 40.0;
 const EDGE: Color = Color::srgb(0.55, 0.45, 0.25);
@@ -37,6 +37,7 @@ pub(super) struct HudRoot;
 pub(super) enum ScreenPart {
     Hud,
     Pause,
+    PauseContent,
     PauseButton,
     Recommend,
     Popup,
@@ -52,6 +53,10 @@ pub(super) struct PhoneText(pub f32, pub f32);
 pub(super) struct LevelUpRoot;
 #[derive(Component)]
 pub(super) struct PauseRoot;
+#[derive(Component)]
+pub(super) struct PausePanel;
+#[derive(Component)]
+pub(super) struct OverPanel;
 #[derive(Component)]
 pub(super) struct OverRoot;
 #[derive(Component)]
@@ -293,7 +298,7 @@ fn text(font: &Handle<Font>, s: impl Into<String>, size: f32, color: Color) -> i
         },
         TextColor(color),
         TextShadow {
-            offset: Vec2::splat(1.5),
+            offset: Vec2::ONE,
             color: Color::BLACK,
         },
     )
@@ -331,6 +336,7 @@ fn button(action: UiAction, base: Color) -> impl Bundle {
 fn edged_button(action: UiAction, base: Color, edge: Color) -> impl Bundle {
     (
         Button,
+        Skin::Button,
         action,
         BaseColor(base),
         BackgroundColor(base),
@@ -846,42 +852,56 @@ pub(super) fn setup_hud(
             bevy::ui::FocusPolicy::Pass,
         ))
         .with_children(|root| {
-            root.spawn((Words("Paused", "游戏暂停"), centered(f, "", 46.0, GOLD)));
             root.spawn((
-                super::resume::ErrorLabel,
-                centered(f, "", 15., Color::srgb(1., 0.39, 0.18)),
+                PausePanel,
+                ScreenPart::PauseContent,
+                Skin::Dialog,
                 Node {
-                    display: Display::None,
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::new(px(32.), px(32.), px(3.), px(20.)),
+                    align_items: AlignItems::Center,
+                    row_gap: px(7.),
                     ..default()
                 },
-            ));
-            for (label, zh, action) in [
-                ("Resume", "继续游戏", UiAction::Resume),
-                ("Save and leave", "保存进度并暂离", UiAction::Suspend),
-                ("Language: English", "语言：中文", UiAction::Language),
-                ("Abandon run", "放弃本局", UiAction::MainMenu),
-                ("Quit game", "退出游戏", UiAction::Quit),
-            ] {
+                BackgroundColor(super::panel::DARK),
+            ))
+            .with_children(|root| {
+                root.spawn((Words("Paused", "游戏暂停"), centered(f, "", 30.0, GOLD)));
                 root.spawn((
-                    ScreenPart::PauseButton,
-                    button(action, BUTTON),
+                    super::resume::ErrorLabel,
+                    centered(f, "", 15., Color::srgb(1., 0.39, 0.18)),
                     Node {
-                        width: Val::Px(240.0),
-                        justify_content: JustifyContent::Center,
-                        padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
-                        border: UiRect::all(Val::Px(2.0)),
-                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        display: Display::None,
                         ..default()
                     },
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Words(label, zh),
-                        PhoneText(20., 30.),
-                        text(f, label, 20.0, Color::WHITE),
-                    ));
-                });
-            }
+                ));
+                for (label, zh, action) in [
+                    ("Resume", "继续游戏", UiAction::Resume),
+                    ("Save and leave", "保存进度并暂离", UiAction::Suspend),
+                    ("Language: English", "语言：中文", UiAction::Language),
+                    ("Abandon run", "放弃本局", UiAction::MainMenu),
+                    ("Quit game", "退出游戏", UiAction::Quit),
+                ] {
+                    root.spawn((
+                        ScreenPart::PauseButton,
+                        button(action, BUTTON),
+                        Node {
+                            width: Val::Px(240.0),
+                            justify_content: JustifyContent::Center,
+                            padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
+                            border: UiRect::all(Val::Px(2.0)),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Words(label, zh),
+                            PhoneText(20., 30.),
+                            text(f, label, 20.0, Color::WHITE),
+                        ));
+                    });
+                }
+            });
         });
 
     // --- Results. ---
@@ -906,96 +926,109 @@ pub(super) fn setup_hud(
             Visibility::Hidden,
         ))
         .with_children(|root| {
-            root.spawn((OverTitle, centered(f, "", 64.0, GOLD)));
             root.spawn((
-                OverLine,
-                centered(f, "", 18.0, Color::srgb(0.85, 0.78, 0.6)),
-            ));
-            // The run in numbers, one tile each.
-            root.spawn(Node {
-                column_gap: Val::Px(12.0),
-                margin: UiRect::vertical(Val::Px(14.0)),
-                ..default()
-            })
-            .with_children(|row| {
-                for (i, label) in ["Survived", "Level", "Kills", "Damage", "Bosses"]
-                    .into_iter()
-                    .enumerate()
-                {
-                    row.spawn((
-                        Node {
-                            width: Val::Px(128.0),
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(10.0), Val::Px(12.0)),
-                            row_gap: Val::Px(4.0),
-                            border: UiRect::all(Val::Px(1.0)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
-                            ..default()
-                        },
-                        BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                            ColorStop::percent(Color::srgba(0.2, 0.14, 0.05, 0.92), 0.0),
-                            ColorStop::percent(Color::srgba(0.04, 0.03, 0.02, 0.94), 100.0),
-                        ])),
-                        BorderColor::all(EDGE),
-                    ))
-                    .with_children(|tile| {
-                        tile.spawn((OverStat(i), centered(f, "", 26.0, Color::WHITE)));
-                        tile.spawn((
-                            Words(label, ["存活时间", "等级", "击杀", "伤害", "首领击杀"][i]),
-                            centered(f, label, 12.0, DIM),
-                        ));
-                    });
-                }
-            });
-            root.spawn((OverStats, centered(f, "", 15.0, DIM)));
-            root.spawn(Node {
-                column_gap: px(16.),
-                ..default()
-            })
-            .with_children(|row| {
-                for (action, en, zh) in [
-                    (UiAction::Poster, "Battle record", "战绩总览卡"),
-                    (UiAction::MainMenu, "Play again", "再来一局"),
-                ] {
-                    row.spawn((
-                        edged_button(action, BUTTON, GOLD),
-                        Node {
-                            width: px(242.),
-                            height: px(48.),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            border: UiRect::all(px(2.)),
-                            border_radius: BorderRadius::all(px(4.)),
-                            ..default()
-                        },
-                        BoxShadow::new(
-                            Color::srgba(1., 0.7, 0.2, 0.23),
-                            px(0.),
-                            px(0.),
-                            px(0.),
-                            px(12.),
-                        ),
-                    ))
-                    .with_children(|b| {
-                        b.spawn((
-                            Words(en, zh),
-                            text(f, "", 20., GOLD),
-                            bevy::ui::FocusPolicy::Pass,
-                        ));
-                    });
-                }
-            });
-            root.spawn((
-                button(UiAction::Quit, Color::NONE),
+                OverPanel,
+                Skin::Dialog,
                 Node {
-                    justify_content: JustifyContent::Center,
-                    padding: UiRect::axes(Val::Px(16.0), Val::Px(6.0)),
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::new(px(32.), px(32.), px(3.), px(20.)),
+                    align_items: AlignItems::Center,
+                    row_gap: px(7.),
                     ..default()
                 },
+                BackgroundColor(super::panel::DARK),
             ))
-            .with_children(|b| {
-                b.spawn((Words("Quit game", "退出游戏"), text(f, "", 15.0, DIM)));
+            .with_children(|root| {
+                root.spawn((OverTitle, centered(f, "", 34.0, GOLD)));
+                root.spawn((
+                    OverLine,
+                    centered(f, "", 18.0, Color::srgb(0.85, 0.78, 0.6)),
+                ));
+                // The run in numbers, one tile each.
+                root.spawn(Node {
+                    column_gap: Val::Px(12.0),
+                    margin: UiRect::vertical(Val::Px(14.0)),
+                    ..default()
+                })
+                .with_children(|row| {
+                    for (i, label) in ["Survived", "Level", "Kills", "Damage", "Bosses"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        row.spawn((
+                            Skin::Tooltip,
+                            Node {
+                                width: Val::Px(128.0),
+                                flex_direction: FlexDirection::Column,
+                                align_items: AlignItems::Center,
+                                padding: UiRect::axes(Val::Px(10.0), Val::Px(12.0)),
+                                row_gap: Val::Px(4.0),
+                                border: UiRect::all(Val::Px(1.0)),
+                                ..default()
+                            },
+                            BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                                ColorStop::percent(Color::srgba(0.2, 0.14, 0.05, 0.92), 0.0),
+                                ColorStop::percent(Color::srgba(0.04, 0.03, 0.02, 0.94), 100.0),
+                            ])),
+                            BorderColor::all(EDGE),
+                        ))
+                        .with_children(|tile| {
+                            tile.spawn((OverStat(i), centered(f, "", 26.0, Color::WHITE)));
+                            tile.spawn((
+                                Words(label, ["存活时间", "等级", "击杀", "伤害", "首领击杀"][i]),
+                                centered(f, label, 12.0, DIM),
+                            ));
+                        });
+                    }
+                });
+                root.spawn((OverStats, centered(f, "", 15.0, DIM)));
+                root.spawn(Node {
+                    column_gap: px(16.),
+                    ..default()
+                })
+                .with_children(|row| {
+                    for (action, en, zh) in [
+                        (UiAction::Poster, "Battle record", "战绩总览卡"),
+                        (UiAction::MainMenu, "Play again", "再来一局"),
+                    ] {
+                        row.spawn((
+                            edged_button(action, BUTTON, GOLD),
+                            Node {
+                                width: px(242.),
+                                height: px(48.),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                border: UiRect::all(px(2.)),
+                                ..default()
+                            },
+                            BoxShadow::new(
+                                Color::srgba(1., 0.7, 0.2, 0.23),
+                                px(0.),
+                                px(0.),
+                                px(0.),
+                                px(12.),
+                            ),
+                        ))
+                        .with_children(|b| {
+                            b.spawn((
+                                Words(en, zh),
+                                text(f, "", 20., GOLD),
+                                bevy::ui::FocusPolicy::Pass,
+                            ));
+                        });
+                    }
+                });
+                root.spawn((
+                    button(UiAction::Quit, Color::NONE),
+                    Node {
+                        justify_content: JustifyContent::Center,
+                        padding: UiRect::axes(Val::Px(16.0), Val::Px(6.0)),
+                        ..default()
+                    },
+                ))
+                .with_children(|b| {
+                    b.spawn((Words("Quit game", "退出游戏"), text(f, "", 15.0, DIM)));
+                });
             });
         });
     commands.insert_resource(font);
@@ -2160,9 +2193,9 @@ pub(super) fn screen_layout(
                 } else {
                     default()
                 };
-                if matches!(part, ScreenPart::Pause) {
-                    next.row_gap = px(if phone { 5. / s } else { 12. });
-                }
+            }
+            ScreenPart::PauseContent => {
+                next.row_gap = px(if phone { 4. / s } else { 8. });
             }
             ScreenPart::PauseButton => {
                 next.width = px(if phone {

@@ -796,7 +796,6 @@ pub(super) fn hero_panel(
     let width = (w - 16.).min(524.);
     ui.spawn(frame(rect(cx - width / 2., 455., width, 131.)))
         .with_children(|b| {
-            trim(b, t);
             label(
                 b,
                 t,
@@ -833,7 +832,6 @@ pub(super) fn appearance(
     let class = &data::CLASSES[account.active_class];
     body.spawn(frame(rect(0., 0., SIDE, PANEL_H)))
         .with_children(|left| {
-            trim(left, t);
             heading(left, t, t.t("Race and gender", "种族与性别"));
             for (row, (faction, races)) in [
                 (t.t("Alliance", "联盟"), [1, 3, 4, 7]),
@@ -947,7 +945,6 @@ pub(super) fn appearance(
         });
     body.spawn(frame(rect(w - SIDE, 0., SIDE, PANEL_H)))
         .with_children(|right| {
-            trim(right, t);
             heading(right, t, t.t("Appearance", "自定义外观"));
             let counts = h.clone().clamp_appearance(catalog);
             let values = h.appearance.indices();

@@ -175,6 +175,7 @@ pub(super) fn deal_cards(
                     rarity,
                 },
                 Button,
+                super::skin::Skin::Tooltip,
                 Interaction::default(),
                 RelativeCursorPosition::default(),
                 Node {
@@ -190,7 +191,6 @@ pub(super) fn deal_cards(
                     },
                     row_gap: px(if phone { 4. } else { 6. }),
                     border: UiRect::all(Val::Px(2.0)),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
                     ..default()
                 },
                 BorderColor::all(rc),
@@ -227,13 +227,14 @@ pub(super) fn deal_cards(
                         bottom: Val::Px(0.0),
                         ..default()
                     },
+                    ZIndex(-2),
                     MaterialNode(
                         fills.add(
                             FillMaterial::vertical(
-                                rc.mix(&Color::BLACK, 0.55).with_alpha(0.98),
-                                Color::srgba(0.05, 0.04, 0.035, 0.97),
+                                rc.mix(&Color::BLACK, 0.55).with_alpha(0.77),
+                                Color::srgba(0.05, 0.04, 0.035, 0.78),
                                 0.42,
-                                Color::srgba(0.02, 0.015, 0.01, 0.98),
+                                Color::srgba(0.02, 0.015, 0.01, 0.78),
                                 8.0 / inner_h,
                             )
                             .with_glow(

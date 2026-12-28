@@ -39,6 +39,7 @@ mod profile;
 mod rare;
 mod resume;
 mod settings;
+mod skin;
 mod styles;
 mod talents;
 mod touch;
@@ -70,6 +71,7 @@ impl Plugin for SurvivorsPlugin {
         // Present before `OnEnter(InWorld)`, where the UI lifecycle decides not to load FrameXML.
         app.insert_resource(crate::run_mode::CaptureMode)
             .add_plugins(grade::plugin)
+            .add_plugins(skin::plugin)
             .init_state::<Phase>()
             .init_resource::<Rng>()
             .insert_resource(i18n::Locale::load())

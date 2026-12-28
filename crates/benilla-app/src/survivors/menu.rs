@@ -15,26 +15,23 @@ use super::{
     hero::Hero,
     hud::{self, MenuRoot, SpellIcon, UiArt},
     i18n::{self, HudFont, Locale},
+    panel::{GOLD, GREEN, MUTE, PALE},
     profile::{AccountSave, HeroProfile},
     settings::{SurvivorsSettings, UiFocus},
+    skin::Skin,
     units::{GearDisplays, GEAR_SLOTS},
     Phase, Rng, Run, Selection,
 };
 use crate::glue::{
     art::{class_tc, race_tc, tc_rect, GlueArt},
-    backdrop::backdrop_border,
     widgets::{abs, glue_button, GlueBtnKind},
     GlueClicks,
 };
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 
-const GOLD: Color = Color::srgb(1., 0.82, 0.32);
-const PALE: Color = Color::srgb(1., 0.929, 0.77);
-const MUTE: Color = Color::srgb(0.72, 0.68, 0.58);
 const EDGE: Color = Color::srgb(0.50, 0.364, 0.175);
 const DARK: Color = Color::srgba(0.034, 0.026, 0.022, 0.95);
 const LINE: Color = Color::srgba(0.61, 0.44, 0.19, 0.55);
-const GREEN: Color = Color::srgb(0.45, 0.9, 0.47);
 const RED: Color = Color::srgb(1., 0.44, 0.29);
 const PAGE: usize = 8;
 const SIDE: f32 = 298.;
@@ -462,32 +459,18 @@ fn center(mut node: Node) -> Node {
 fn fill() -> Node {
     crate::glue::widgets::overlay()
 }
-fn tint(t: Color, b: Color) -> BackgroundGradient {
-    BackgroundGradient::from(LinearGradient::to_bottom(vec![
-        ColorStop::percent(t, 0.),
-        ColorStop::percent(b, 100.),
-    ]))
-}
 fn frame(node: Node) -> impl Bundle {
+    let skin = match (node.width, node.height) {
+        (Val::Px(w), Val::Px(h)) if h > 285. && w >= SIDE => Skin::Dialog,
+        (_, Val::Px(h)) if h >= 48. => Skin::Panel,
+        _ => Skin::Tooltip,
+    };
     (
-        Node {
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(5)),
-            ..node
-        },
-        BorderColor::all(EDGE),
+        node,
+        skin,
         BackgroundColor(DARK),
-        tint(
-            Color::srgba(0.17, 0.118, 0.067, 0.55),
-            Color::srgba(0.025, 0.018, 0.013, 0.66),
-        ),
         BoxShadow::new(Color::srgba(0., 0., 0., 0.7), px(0), px(4), px(1), px(16)),
     )
-}
-fn trim(ui: &mut ChildSpawnerCommands, t: Theme) {
-    if let Some(edges) = &t.art.name_border {
-        backdrop_border(ui, edges, 13., Color::srgb(0.90, 0.71, 0.40));
-    }
 }
 fn line(ui: &mut ChildSpawnerCommands, x: f32, y: f32, w: f32) {
     ui.spawn((rect(x, y, w, 1.), BackgroundColor(LINE), FocusPolicy::Pass));
@@ -541,27 +524,16 @@ fn button<A: Component>(
 /// recommendation button adds the scroll icon beside its label.
 pub(super) fn button_frame(node: Node, active: bool) -> impl Bundle {
     let edge = if active { GOLD } else { EDGE };
-    let (top, base) = if active {
-        (
-            Color::srgba(0.60, 0.19, 0.08, 0.78),
-            Color::srgb(0.19, 0.036, 0.016),
-        )
-    } else {
-        (
-            Color::srgba(0.24, 0.176, 0.11, 0.65),
-            Color::srgb(0.073, 0.047, 0.026),
-        )
-    };
     (
         Button,
+        Skin::Button,
         Hot(edge),
-        center(Node {
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(3)),
-            ..node
+        center(node),
+        BackgroundColor(if active {
+            Color::srgb(0.21, 0.05, 0.03)
+        } else {
+            DARK
         }),
-        BackgroundColor(base),
-        tint(top, Color::srgba(0.03, 0.01, 0., 0.15)),
         BorderColor::all(edge),
     )
 }
@@ -604,7 +576,7 @@ fn heading(ui: &mut ChildSpawnerCommands, t: Theme, title: &str) {
     label(
         ui,
         t,
-        center(rect(12., 10., SIDE - 24., 33.)),
+        center(rect(12., 1., SIDE - 24., 33.)),
         title,
         21.,
         GOLD,
@@ -758,7 +730,6 @@ fn build_menu(
                             None => {
                                 ui.spawn(frame(rect(18., 87., SIDE, PANEL_H)))
                                     .with_children(|left| {
-                                        trim(left, t);
                                         class_panel(
                                             left,
                                             t,
@@ -786,7 +757,6 @@ fn build_menu(
                                     frame(rect(w - SIDE - 18., 87., SIDE, PANEL_H)),
                                 ))
                                 .with_children(|right| {
-                                    trim(right, t);
                                     zone_panel(right, t, &zones, &selection, lobby.page);
                                 });
                             }
@@ -825,7 +795,6 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby, to
     };
     ui.spawn(frame(rect(18., top_y, w - 36., bar_h)))
         .with_children(|top| {
-            trim(top, t);
             let inset = if touch { 12. } else { 0. };
             top.spawn((
                 Button,
@@ -854,27 +823,33 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby, to
             for (i, tab) in ArmoryTab::ALL.into_iter().enumerate() {
                 let x = 175. + step * i as f32;
                 let selected = lobby.tab == Some(tab);
-                button(
-                    top,
-                    t,
-                    rect(x, y, step - 5., h),
+                let size = if touch && t.lang.zh() {
+                    25.
+                } else if touch {
+                    (step * 0.20).min(22.)
+                } else if t.lang.zh() {
+                    16.
+                } else if tab == ArmoryTab::Achievements && step < 119. {
+                    (step * 0.115).clamp(9., 12.)
+                } else if step < 100. {
+                    12.
+                } else {
+                    14.
+                };
+                top.spawn((
+                    button_frame(rect(x, y, step - 5., h), selected),
                     MenuAction::Tab(tab),
-                    tab.nav_label(t.lang, touch),
-                    selected,
-                    if touch && t.lang.zh() {
-                        25.
-                    } else if touch {
-                        (step * 0.20).min(22.)
-                    } else if t.lang.zh() {
-                        16.
-                    } else if tab == ArmoryTab::Achievements && step < 119. {
-                        (step * 0.115).clamp(9., 12.)
-                    } else if step < 100. {
-                        12.
-                    } else {
-                        14.
-                    },
-                );
+                ))
+                .insert(Skin::Tab(selected))
+                .with_child((
+                    hud::centered_bundle(
+                        t.f(),
+                        tab.nav_label(t.lang, touch),
+                        size,
+                        if selected { GOLD } else { PALE },
+                    ),
+                    FocusPolicy::Pass,
+                ));
                 if selected {
                     line(top, x + 4., y + h + 2., step - 13.);
                 }
@@ -977,10 +952,10 @@ fn class_panel(
         ui.spawn((
             Button,
             MenuAction::Class(i),
+            Skin::Tooltip,
             Hot(edge),
             Node {
                 border: UiRect::all(px(if active { 2. } else { 1. })),
-                border_radius: BorderRadius::all(px(4)),
                 ..rect(
                     17. + (i % 3) as f32 * 89.,
                     56. + (i / 3) as f32 * 75.,
@@ -1270,7 +1245,6 @@ fn daily_panel(
         FocusPolicy::Block,
     ))
     .with_children(|b| {
-        trim(b, t);
         label(
             b,
             t,
@@ -1392,7 +1366,6 @@ fn footer(
     let (bar_y, bar_height) = if touch { (680., 80.) } else { (686., 68.) };
     ui.spawn(frame(rect(18., bar_y, w - 36., bar_height)))
         .with_children(|b| {
-            trim(b, t);
             let dif = catalog.difficulties.iter().find(|d| d.key == difficulty.0);
             let name = dif.map_or(t.t("Normal", "普通"), |d| t.t(&d.en, &d.zh));
             if sub {
@@ -1591,7 +1564,6 @@ fn fallback(body: &mut ChildSpawnerCommands, t: Theme, tab: ArmoryTab, a: &Accou
     };
     body.spawn((EmptyTab, frame(rect(0., 0., SIDE, PANEL_H))))
         .with_children(|b| {
-            trim(b, t);
             heading(b, t, tab.label(t.lang));
             icon(b, path, rect(117., 79., 64., 64.));
             label(b, t, center(rect(16., 168., 265., 31.)), what, 16., PALE);
@@ -1696,6 +1668,7 @@ fn pool_tooltip(
     commands
         .spawn((
             PoolTip,
+            Skin::Tooltip,
             GlobalZIndex(620),
             FocusPolicy::Pass,
             Node {
@@ -1705,7 +1678,6 @@ fn pool_tooltip(
                 width: px(310),
                 padding: UiRect::all(px(14)),
                 border: UiRect::all(px(2)),
-                border_radius: BorderRadius::all(px(6)),
                 row_gap: px(6),
                 flex_direction: FlexDirection::Column,
                 ..default()

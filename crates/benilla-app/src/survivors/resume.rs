@@ -416,9 +416,8 @@ fn lobby(
         );
         cmd.entity(e).with_children(|p| {
             p.spawn((
-                Button,
+                super::menu::button_frame(at(0., 0., 242., 59.), true),
                 MenuAction::Continue,
-                frame(at(0., 0., 242., 59.), GOLD, Color::srgb(0.28, 0.044, 0.025)),
             ))
             .with_children(|b| {
                 t.center(

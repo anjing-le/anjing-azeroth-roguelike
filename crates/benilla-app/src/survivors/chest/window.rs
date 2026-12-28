@@ -287,25 +287,13 @@ fn button(
     title: &str,
     u: f32,
 ) {
-    p.spawn((
-        Button,
-        action,
-        frame(
-            Node {
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..n
-            },
-            EDGE,
-            DIM,
-        ),
-    ))
-    .with_children(|p| {
-        p.spawn((
-            hud::centered_bundle(t.font, title, 15. * u, PALE),
-            FocusPolicy::Pass,
-        ));
-    });
+    p.spawn((crate::survivors::menu::button_frame(n, false), action))
+        .with_children(|p| {
+            p.spawn((
+                hud::centered_bundle(t.font, title, 15. * u, PALE),
+                FocusPolicy::Pass,
+            ));
+        });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -376,7 +364,9 @@ fn draw(
     ))
     .with_children(|root| {
         root.spawn((
-            frame(at(f.origin.x, f.origin.y, w * u, f.height * u), GOLD, DARK),
+            at(f.origin.x, f.origin.y, w * u, f.height * u),
+            crate::survivors::skin::Skin::Dialog,
+            BackgroundColor(DARK),
             BoxShadow::new(Color::BLACK, px(0.), px(5.), px(6.), px(29.)),
         ))
         .with_children(|p| {

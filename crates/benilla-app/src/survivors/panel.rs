@@ -2,13 +2,14 @@
 use super::{
     hud,
     i18n::{HudFont, Locale},
+    skin::Skin,
 };
 use bevy::{prelude::*, ui::FocusPolicy};
-pub(super) const GOLD: Color = Color::srgb(1., 0.82, 0.32);
-pub(super) const PALE: Color = Color::srgb(1., 0.93, 0.76);
-pub(super) const MUTE: Color = Color::srgb(0.72, 0.68, 0.58);
+pub(super) const GOLD: Color = Color::srgb(1., 209. / 255., 0.);
+pub(super) const PALE: Color = Color::srgb(245. / 255., 230. / 255., 196. / 255.);
+pub(super) const MUTE: Color = Color::srgb(184. / 255., 168. / 255., 138. / 255.);
 pub(super) const EDGE: Color = Color::srgb(0.53, 0.37, 0.16);
-pub(super) const GREEN: Color = Color::srgb(0.4, 0.95, 0.48);
+pub(super) const GREEN: Color = Color::srgb(30. / 255., 1., 0.);
 pub(super) const RED: Color = Color::srgb(1., 0.42, 0.29);
 pub(super) const VIOLET: Color = Color::srgb(0.80, 0.55, 1.);
 pub(super) const DARK: Color = Color::srgba(0.027, 0.021, 0.016, 0.97);
@@ -34,10 +35,15 @@ pub(super) fn at(x: f32, y: f32, w: f32, h: f32) -> Node {
     }
 }
 pub(super) fn frame(n: Node, edge: Color, bg: Color) -> impl Bundle {
+    let skin = match (n.width, n.height) {
+        (Val::Px(w), Val::Px(h)) if w >= 440. && h >= 320. => Skin::Dialog,
+        (Val::Px(_), Val::Px(h)) if h >= 400. => Skin::Panel,
+        _ => Skin::Tooltip,
+    };
     (
+        skin,
         Node {
             border: UiRect::all(px(1.)),
-            border_radius: BorderRadius::all(px(4.)),
             ..n
         },
         BorderColor::all(edge),
@@ -116,24 +122,12 @@ impl<'a> Theme<'a> {
         active: bool,
     ) {
         let color = if active { GOLD } else { PALE };
-        p.spawn((
-            Button,
-            action,
-            frame(
-                Node {
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..n
-                },
-                if active { GOLD } else { EDGE },
-                if active { SELECT } else { DIM },
-            ),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                hud::centered_bundle(self.font, text, 15., color),
-                FocusPolicy::Pass,
-            ));
-        });
+        p.spawn((super::menu::button_frame(n, active), action))
+            .with_children(|b| {
+                b.spawn((
+                    hud::centered_bundle(self.font, text, 15., color),
+                    FocusPolicy::Pass,
+                ));
+            });
     }
 }

@@ -182,11 +182,6 @@ fn paint(
     ];
     let width = meter_width(result, phone);
     let pitch = if result { 29. } else { 41. };
-    // The native strip stores top and bottom rotated. GlueArt has already
-    // split and oriented the eight tiles for the shared backdrop renderer.
-    if let Some(edges) = &t.art.tooltip_border {
-        backdrop_border(ui, edges, 12., Color::WHITE);
-    }
     label(
         ui,
         t,
@@ -336,7 +331,7 @@ fn meter(
     art: Res<GlueArt>,
     spells: Option<Res<crate::ui_action::Spells>>,
     hud: Query<Entity, With<hud::HudRoot>>,
-    over: Query<Entity, With<hud::OverRoot>>,
+    over: Query<Entity, With<hud::OverPanel>>,
     meters: Query<Entity, With<Meter>>,
     mut labels: Query<(&Cell, &mut Text)>,
     mut fills: Query<(&Fill, &mut Node)>,
@@ -413,7 +408,13 @@ fn meter(
         art: &art,
     };
     let id = cmds
-        .spawn((Meter, frame(node), FocusPolicy::Pass))
+        .spawn((
+            Meter,
+            node,
+            Skin::Tooltip,
+            BackgroundColor(DARK),
+            FocusPolicy::Pass,
+        ))
         .with_children(|ui| paint(ui, t, &run, &list, spells.as_deref(), result, phone))
         .id();
     if result {

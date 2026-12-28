@@ -244,69 +244,149 @@ impl HudFont {
     }
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[path = "font_face.rs"]
+mod font_face;
+
+fn static_chinese(face: &ttf_parser::Face<'_>) -> bool {
+    !face.is_variable()
+        && face
+            .raw_face()
+            .table(ttf_parser::Tag::from_bytes(b"CFF2"))
+            .is_none()
+        && "A0简体中文领主宝箱技能".chars().all(|c| {
+            face.glyph_index(c)
+                .and_then(|id| face.glyph_bounding_box(id))
+                .is_some()
+        })
+}
+
 fn parse_font(bytes: Vec<u8>) -> Option<Font> {
-    if bytes.starts_with(b"ttcf") {
-        return None;
-    }
-    let face = ttf_parser::Face::parse(&bytes, 0).ok()?;
-    if !"简体中文领主宝箱技能"
-        .chars()
-        .all(|c| face.glyph_index(c).is_some())
-    {
+    if bytes.starts_with(b"ttcf") || !static_chinese(&ttf_parser::Face::parse(&bytes, 0).ok()?) {
         return None;
     }
     Font::try_from_bytes(bytes).ok()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn cjk_font() -> Option<Font> {
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn desktop_font(bytes: Vec<u8>) -> Option<Font> {
+    let Some(count) = ttf_parser::fonts_in_collection(&bytes) else {
+        return parse_font(bytes);
+    };
+    let face = (0..count.min(128))
+        .filter_map(|i| ttf_parser::Face::parse(&bytes, i).ok())
+        .filter(static_chinese)
+        .max_by_key(|face| {
+            let sc = face
+                .names()
+                .into_iter()
+                .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+                .filter_map(|n| n.to_string())
+                .any(|n| n.contains("SC"));
+            (
+                sc,
+                std::cmp::Reverse(face.weight().to_number().abs_diff(600)),
+            )
+        })?;
+    parse_font(font_face::standalone(&face)?)
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn candidates(
+    explicit: Option<std::path::PathBuf>,
+    data: Option<std::path::PathBuf>,
+) -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let mut paths: Vec<PathBuf> = explicit.into_iter().collect();
+    if let Some(dir) = data {
+        let fonts = dir.join("Fonts");
+        paths.extend(
+            ["FZLBJW.TTF", "FZXHLJW.TTF", "ARKai_T.ttf", "ARKai_C.ttf"]
+                .map(|file| fonts.join(file)),
+        );
+        // Also allow arbitrary names and lowercase extensions on case-sensitive disks.
+        let mut user: Vec<_> = std::fs::read_dir(&fonts)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("ttc")
+                })
+            })
+            .collect();
+        user.sort();
+        for path in user {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
     #[cfg(windows)]
-    let paths = {
+    {
         let root = std::env::var_os("SystemRoot")
             .or_else(|| std::env::var_os("WINDIR"))
             .unwrap_or_else(|| r"C:\Windows".into());
-        let fonts = std::path::PathBuf::from(root).join("Fonts");
+        let fonts = PathBuf::from(root).join("Fonts");
+        paths.extend(
+            [
+                "simhei.ttf",
+                "msyh.ttf",
+                "msyh.ttc",
+                "Deng.ttf",
+                "simkai.ttf",
+                "simfang.ttf",
+                "arialuni.ttf",
+            ]
+            .map(|name| fonts.join(name)),
+        );
+    }
+    #[cfg(not(windows))]
+    paths.extend(
         [
-            "simhei.ttf",
-            "Deng.ttf",
-            "msyh.ttf",
-            "simkai.ttf",
-            "simfang.ttf",
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansCJKsc-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttf",
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
         ]
-        .map(|name| fonts.join(name).to_string_lossy().into_owned())
-    };
-    // The mobile launcher has already checked every candidate for usable,
-    // non-variable outlines. Do not bypass its filter with desktop paths.
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    let paths: [&str; 0] = [];
-    #[cfg(not(any(windows, target_os = "ios", target_os = "android")))]
-    let paths = [
-        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansCJKsc-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.ttf",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttf",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
-    ];
-    for path in std::env::var("WOW_CJK_FONT")
-        .ok()
-        .into_iter()
-        .chain(paths.into_iter().map(String::from))
-    {
-        if !path.to_lowercase().ends_with(".ttf") {
-            continue;
-        }
+        .map(PathBuf::from),
+    );
+    paths
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub(super) fn cjk_font() -> Option<Font> {
+    for path in candidates(
+        std::env::var_os("WOW_CJK_FONT").map(Into::into),
+        std::env::var_os("WOW_DATA").map(Into::into),
+    ) {
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
-        if let Some(font) = parse_font(bytes) {
-            info!("survivors: Chinese font loaded from {path}");
+        if let Some(font) = desktop_font(bytes) {
+            info!("survivors: Chinese font loaded from {}", path.display());
             return Some(font);
         }
-        warn!("survivors: unusable Chinese font at {path}");
+        warn!("survivors: unusable Chinese font at {}", path.display());
     }
     None
+}
+
+// On mobile only consume the single face selected and outline-checked by the launcher.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(super) fn cjk_font() -> Option<Font> {
+    let file = std::path::PathBuf::from(std::env::var_os("WOW_CJK_FONT")?);
+    if !file.extension()?.eq_ignore_ascii_case("ttf") {
+        return None;
+    }
+    parse_font(std::fs::read(file).ok()?)
 }
 
 /// A web host can provide the player's TTF bytes before boot without a filesystem or network read.
@@ -681,6 +761,19 @@ mod tests {
     fn invalid_fonts_are_rejected() {
         assert!(parse_font(b"ttcf".to_vec()).is_none());
         assert!(parse_font(vec![1, 2]).is_none());
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[test]
+    fn user_fonts_precede_system_fonts() {
+        let paths = candidates(Some("override.ttf".into()), Some("Data".into()));
+        assert_eq!(paths[0], std::path::Path::new("override.ttf"));
+        for (i, name) in ["FZLBJW.TTF", "FZXHLJW.TTF", "ARKai_T.ttf"]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(paths[i + 1], std::path::Path::new("Data/Fonts").join(name));
+        }
     }
 
     #[cfg(target_os = "macos")]
