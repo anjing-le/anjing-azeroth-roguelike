@@ -25,6 +25,45 @@ pub(super) enum TouchMode {
 }
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum StickMode {
+    #[default]
+    Fixed,
+    Floating,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct TouchLayout {
+    pub mode: StickMode,
+    /// Fractions of available travel toward each edge. Positive Y is up.
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub scale: f32,
+    pub opacity: f32,
+}
+
+impl Default for TouchLayout {
+    fn default() -> Self {
+        Self {
+            mode: StickMode::Fixed,
+            offset_x: 0.,
+            offset_y: 0.,
+            scale: 1.,
+            opacity: 0.28,
+        }
+    }
+}
+
+impl TouchLayout {
+    fn normalize(&mut self) {
+        self.offset_x = self.offset_x.clamp(-1., 1.);
+        self.offset_y = self.offset_y.clamp(-1., 1.);
+        self.scale = self.scale.clamp(0.75, 1.35);
+        self.opacity = self.opacity.clamp(0.10, 0.80);
+    }
+}
+
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum CameraMode {
     Fixed,
     Orbit,
@@ -44,6 +83,7 @@ pub(super) enum TextMode {
 #[serde(default)]
 pub(super) struct SurvivorsSettings {
     pub touch_controls: TouchMode,
+    pub touch_layout: TouchLayout,
     pub mobile_perf: bool,
     pub click_to_open_chest: bool,
     pub bank_level_ups: bool,
@@ -83,6 +123,7 @@ impl Default for SurvivorsSettings {
     fn default() -> Self {
         Self {
             touch_controls: TouchMode::Auto,
+            touch_layout: default(),
             mobile_perf: super::touch::mobile_default(),
             click_to_open_chest: false,
             bank_level_ups: false,
@@ -168,6 +209,7 @@ pub(super) fn bindable(c: char) -> bool {
 
 impl SurvivorsSettings {
     fn normalize(&mut self) {
+        self.touch_layout.normalize();
         self.max_camera_dist = self.max_camera_dist.clamp(10.0, 100.0);
         self.default_camera_dist = self.default_camera_dist.clamp(TOUCH_NEAR, TOUCH_FAR);
         self.touch_sensitivity = self.touch_sensitivity.clamp(0.2, 3.);
@@ -226,13 +268,17 @@ impl SurvivorsSettings {
 pub(super) fn persist(
     prefs: Res<SurvivorsSettings>,
     mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
     mut saved: Local<Option<SurvivorsSettings>>,
 ) {
     if saved.is_none() {
         *saved = Some(prefs.clone());
         return;
     }
-    if mouse.pressed(MouseButton::Left) || saved.as_ref() == Some(&*prefs) {
+    if mouse.pressed(MouseButton::Left)
+        || touches.iter().next().is_some()
+        || saved.as_ref() == Some(&*prefs)
+    {
         return;
     }
     if let Err(e) = prefs.save() {
@@ -244,6 +290,40 @@ pub(super) fn persist(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partial_layout_uses_defaults_and_normalizes_old_or_outlying_values() {
+        let mut p: SurvivorsSettings = serde_json::from_str(
+            r#"{
+            "touch_layout":{"mode":"Floating","offset_x":-8,"offset_y":7,"scale":2},
+            "default_camera_dist":100, "touch_sensitivity":-1, "pinch_sensitivity":5
+        }"#,
+        )
+        .unwrap();
+        p.normalize();
+        let l = p.touch_layout;
+        assert_eq!(
+            (l.mode, l.offset_x, l.offset_y),
+            (StickMode::Floating, -1., 1.)
+        );
+        assert_eq!((l.scale, l.opacity), (1.35, 0.28));
+        assert_eq!(
+            (
+                p.default_camera_dist,
+                p.touch_sensitivity,
+                p.pinch_sensitivity
+            ),
+            (55., 0.2, 3.)
+        );
+        p.touch_layout.opacity = 0.;
+        p.touch_layout.scale = 0.;
+        p.normalize();
+        assert_eq!((p.touch_layout.opacity, p.touch_layout.scale), (0.1, 0.75));
+        assert_eq!(
+            p,
+            serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap()
+        );
+    }
+
     #[test]
     fn old_preferences_keep_defaults_and_repair_invalid_values() {
         let mut p: SurvivorsSettings =

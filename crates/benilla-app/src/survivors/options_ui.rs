@@ -3,7 +3,8 @@
 use super::super::{
     chest,
     profile::{save_code, BACKUPS, EXCHANGE},
-    settings::{self, CameraMode, TextMode, TouchMode},
+    settings::{self, CameraMode, StickMode, TextMode, TouchMode},
+    touch,
 };
 use super::*;
 #[cfg(not(target_arch = "wasm32"))]
@@ -49,6 +50,7 @@ enum Page {
     #[default]
     Controls,
     Touch,
+    Layout,
     Interface,
     Combat,
     Graphics,
@@ -96,6 +98,7 @@ enum Field {
     Key(Binding),
     Camera,
     TouchMode,
+    StickMode,
     Scroll,
     Background,
 }
@@ -130,6 +133,7 @@ impl Bar {
         match self.unit {
             "%" => format!("{:.0}%", value * 100.),
             "x" => format!("{value:.1}x"),
+            "scale" => format!("{value:.2}x"),
             _ => format!("{value:.0}"),
         }
     }
@@ -143,9 +147,10 @@ impl Bar {
 }
 
 impl Page {
-    const TABS: [Self; 8] = [
+    const TABS: [Self; 9] = [
         Self::Controls,
         Self::Touch,
+        Self::Layout,
         Self::Interface,
         Self::Combat,
         Self::Graphics,
@@ -157,6 +162,7 @@ impl Page {
         match self {
             Self::Controls => t.t("Controls", "控制"),
             Self::Touch => t.t("Touch", "触控"),
+            Self::Layout => t.t("Touch layout", "触控布局"),
             Self::Interface => t.t("Interface", "界面"),
             Self::Combat => t.t("Combat", "战斗"),
             Self::Graphics => t.t("Graphics", "图像"),
@@ -229,6 +235,57 @@ impl Page {
                             "Pinch sensitivity",
                             "双指缩放灵敏度",
                             Field::Bar(Bar::new(|s| &mut s.pinch_sensitivity, 0.2, 3., 0.1, "x")),
+                        ),
+                    ]
+                }
+            }
+            Self::Layout => {
+                const {
+                    &[
+                        ("Stick mode", "摇杆模式", Field::StickMode),
+                        (
+                            "Horizontal X",
+                            "水平偏移 X",
+                            Field::Bar(Bar::new(
+                                |s| &mut s.touch_layout.offset_x,
+                                -1.,
+                                1.,
+                                0.01,
+                                "%",
+                            )),
+                        ),
+                        (
+                            "Vertical Y",
+                            "垂直偏移 Y",
+                            Field::Bar(Bar::new(
+                                |s| &mut s.touch_layout.offset_y,
+                                -1.,
+                                1.,
+                                0.01,
+                                "%",
+                            )),
+                        ),
+                        (
+                            "Size",
+                            "摇杆大小",
+                            Field::Bar(Bar::new(
+                                |s| &mut s.touch_layout.scale,
+                                0.75,
+                                1.35,
+                                0.01,
+                                "scale",
+                            )),
+                        ),
+                        (
+                            "Opacity",
+                            "摇杆透明度",
+                            Field::Bar(Bar::new(
+                                |s| &mut s.touch_layout.opacity,
+                                0.10,
+                                0.80,
+                                0.01,
+                                "%",
+                            )),
                         ),
                     ]
                 }
@@ -366,6 +423,7 @@ impl Page {
                 "Pinch to zoom. Double-tap open ground to recenter. Starting distance applies to new runs.",
                 "双指缩放，双击空地回正。默认视距在新开局时生效。",
             ),
+            Self::Layout => t.t("Drag to preview", "拖动实时预览"),
             Self::Interface => t.t(
                 "The final damage summary always appears at the end of a run.",
                 "无论是否置顶，结算时都会显示本局伤害统计。",
@@ -407,6 +465,7 @@ enum Action {
     Close,
     Tab(Page),
     Change(usize),
+    ResetLayout,
     CopyCode,
     EditCode,
     ClearCode,
@@ -441,6 +500,9 @@ pub(in crate::survivors) struct Options {
     feedback: Option<(&'static str, &'static str, bool)>,
 }
 impl Options {
+    pub(in crate::survivors) fn layout_preview(&self) -> bool {
+        self.page == Page::Layout
+    }
     pub(in crate::survivors) fn rebinding(&self) -> bool {
         self.binding.is_some()
     }
@@ -488,6 +550,12 @@ impl Options {
                 *val = !*val;
             }
             Field::Key(k) => self.binding = Some(k),
+            Field::StickMode => {
+                s.touch_layout.mode = match s.touch_layout.mode {
+                    StickMode::Fixed => StickMode::Floating,
+                    StickMode::Floating => StickMode::Fixed,
+                };
+            }
             Field::TouchMode => {
                 s.touch_controls = match s.touch_controls {
                     TouchMode::Auto => TouchMode::On,
@@ -969,6 +1037,10 @@ fn handle(
             state.page = page;
         }
         Some(Action::Change(i)) => state.change(i, &mut settings),
+        Some(Action::ResetLayout) if state.layout_preview() => {
+            settings.touch_layout = default();
+            state.reset();
+        }
         Some(Action::Cancel) => state.reset(),
         Some(Action::Confirm) => {
             let Some(cat) = catalog else {
@@ -1013,23 +1085,34 @@ fn handle(
     }
 }
 
-fn slider(ui: &mut ChildSpawnerCommands, t: Theme, y: f32, bar: Bar, s: &mut SurvivorsSettings) {
+fn slider(
+    ui: &mut ChildSpawnerCommands,
+    t: Theme,
+    bounds: Rect,
+    font: f32,
+    bar: Bar,
+    s: &mut SurvivorsSettings,
+) {
     let v = *(bar.value)(s);
+    let (w, h) = (bounds.width() - font * 4.6, bounds.height());
     ui.spawn((
         Slider(bar),
         Interaction::default(),
         RelativeCursorPosition::default(),
-        rect(519., y + 6., 200., 30.),
+        rect(bounds.min.x, bounds.min.y, w, h),
     ))
     .with_children(|b| {
         b.spawn((
-            rect(0., 10., 200., 10.),
+            rect(0., h * 0.5 - font * 0.3, w, font * 0.6),
             BackgroundColor(Color::BLACK),
             FocusPolicy::Pass,
         ));
         b.spawn((
             Track,
-            rect(0., 11., 200. * bar.fraction(v), 8.),
+            Node {
+                width: percent(100. * bar.fraction(v)),
+                ..rect(0., h * 0.5 - font * 0.22, w, font * 0.44)
+            },
             BackgroundColor(EDGE),
             FocusPolicy::Pass,
         ))
@@ -1037,21 +1120,25 @@ fn slider(ui: &mut ChildSpawnerCommands, t: Theme, y: f32, bar: Bar, s: &mut Sur
             track.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    right: px(-4.),
-                    top: px(-6.),
-                    width: px(9.),
-                    height: px(20.),
-                    border_radius: BorderRadius::all(px(3.)),
+                    right: px(-0.32 * font),
+                    top: px(-0.50 * font),
+                    width: px(0.64 * font),
+                    height: px(1.44 * font),
+                    border_radius: BorderRadius::all(px(font * 0.2)),
                     ..default()
                 },
                 BackgroundColor(GOLD),
                 FocusPolicy::Pass,
             ));
         });
-        b.spawn((Value, center(rect(206., 0., 74., 30.)), FocusPolicy::Pass))
-            .with_children(|n| {
-                n.spawn(hud::centered_bundle(t.f(), bar.caption(v), 15., GOLD));
-            });
+        b.spawn((
+            Value,
+            center(rect(w + 0.5 * font, 0., 4.1 * font, h)),
+            FocusPolicy::Pass,
+        ))
+        .with_children(|n| {
+            n.spawn(hud::centered_bundle(t.f(), bar.caption(v), font, GOLD));
+        });
     });
 }
 
@@ -1078,7 +1165,7 @@ fn sliders(
         *(bar.value)(&mut settings) = value;
         for child in kids.iter() {
             if let Ok(mut line) = tracks.get_mut(child) {
-                line.width = px(200. * bar.fraction(value));
+                line.width = percent(100. * bar.fraction(value));
             }
             if let Ok(labels) = values.get(child) {
                 for label in labels.iter() {
@@ -1096,11 +1183,23 @@ fn preferences(
     t: Theme,
     state: &Options,
     s: &mut SurvivorsSettings,
+    area: Rect,
+    pitch: f32,
+    font: f32,
 ) {
+    let label_width = area.width() * if state.layout_preview() { 0.36 } else { 0.51 };
+    let height = pitch * 0.86;
     for (i, &(en, zh, field)) in state.page.rows().iter().enumerate() {
-        let y = 95. + i as f32 * 54.;
-        label(ui, t, rect(226., y, 280., 42.), t.t(en, zh), 16., PALE);
-        line(ui, 225., y + 47., 570.);
+        let y = area.min.y + i as f32 * pitch;
+        label(
+            ui,
+            t,
+            rect(area.min.x, y, label_width - font * 0.6, height),
+            t.t(en, zh),
+            font,
+            PALE,
+        );
+        line(ui, area.min.x, y + 0.93 * pitch, area.width());
         let (caption, on) = match field {
             Field::Switch(flag) => {
                 if *flag(s) {
@@ -1109,6 +1208,14 @@ fn preferences(
                     (t.t("Off", "关闭").to_string(), false)
                 }
             }
+            Field::StickMode => (
+                match s.touch_layout.mode {
+                    StickMode::Fixed => t.t("Fixed", "左下固定"),
+                    StickMode::Floating => t.t("Floating", "小幅浮动"),
+                }
+                .into(),
+                s.touch_layout.mode == StickMode::Floating,
+            ),
             Field::TouchMode => (
                 match s.touch_controls {
                     TouchMode::Auto => t.t("Auto", "自动"),
@@ -1156,18 +1263,24 @@ fn preferences(
             ),
             Field::Key(k) => (format!("[ {} ]", k.value(s)), false),
             Field::Bar(bar) => {
-                slider(ui, t, y, bar, s);
+                let bounds = Rect::new(area.min.x + label_width, y, area.max.x, y + height);
+                slider(ui, t, bounds, font, bar, s);
                 continue;
             }
         };
         button(
             ui,
             t,
-            rect(616., y + 4., 172., 34.),
+            rect(
+                area.max.x - area.width() * 0.40,
+                y,
+                area.width() * 0.40,
+                height,
+            ),
             Action::Change(i),
             caption,
             on,
-            16.,
+            font,
         );
     }
 }
@@ -1421,10 +1534,88 @@ fn saves(ui: &mut ChildSpawnerCommands, t: Theme, state: &Options, paused: bool)
     }
 }
 
+// Keep the left 36% clear so the preview occupies its exact in-game footprint.
+fn layout_bounds(size: Vec2) -> Rect {
+    let safe = touch::safe_area(size);
+    let w = (safe.max.x - size.x * 0.38).clamp(1., 540.);
+    let h = safe.height().clamp(1., 406.);
+    let y = safe.center().y - h * 0.5;
+    Rect::new(safe.max.x - w, y, safe.max.x, y + h)
+}
+
+fn layout_page(
+    screen: &mut ChildSpawnerCommands,
+    t: Theme,
+    state: &Options,
+    s: &mut SurvivorsSettings,
+    size: Vec2,
+    scale: f32,
+) {
+    let bounds = layout_bounds(size);
+    let dim = bounds.size() / scale;
+    let pitch = dim.y / 7.3;
+    let font = (pitch * 0.31).min(dim.x / 25.);
+    let pad = font;
+    screen
+        .spawn(frame(rect(
+            bounds.min.x / scale,
+            bounds.min.y / scale,
+            dim.x,
+            dim.y,
+        )))
+        .with_children(|ui| {
+            trim(ui, t);
+            label(
+                ui,
+                t,
+                rect(pad, 0., dim.x * 0.60, pitch),
+                state.page.title(t),
+                font * 1.2,
+                GOLD,
+            );
+            button(
+                ui,
+                t,
+                rect(dim.x * 0.64, pitch * 0.1, dim.x * 0.36 - pad, pitch * 0.82),
+                Action::Tab(Page::Touch),
+                t.t("Back", "返回"),
+                false,
+                font,
+            );
+            preferences(
+                ui,
+                t,
+                state,
+                s,
+                Rect::new(pad, pitch, dim.x - pad, 6. * pitch),
+                pitch,
+                font,
+            );
+            let width = (dim.x - 3. * pad) * 0.5;
+            for (i, action, label) in [
+                (0., Action::ResetLayout, t.t("Reset layout", "恢复默认")),
+                (1., Action::Close, t.t("Done", "完成")),
+            ] {
+                button(
+                    ui,
+                    t,
+                    rect(pad + (width + pad) * i, 6.1 * pitch, width, pitch * 0.90),
+                    action,
+                    label,
+                    i == 1.,
+                    font,
+                );
+            }
+        });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
     roots: Query<Entity, With<Overlay>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    scale: Res<UiScale>,
+    mut previous: Local<Option<(Vec2, f32)>>,
     state: Res<Options>,
     focus: Res<UiFocus>,
     phase: Res<State<Phase>>,
@@ -1439,9 +1630,13 @@ fn draw(
         }
         return;
     }
-    if !roots.is_empty() && !state.is_changed() && !lang.is_changed() {
+    let Ok(window) = windows.single() else { return };
+    let viewport = (window.size(), scale.0);
+    if !roots.is_empty() && !state.is_changed() && !lang.is_changed() && *previous == Some(viewport)
+    {
         return;
     }
+    *previous = Some(viewport);
     for e in &roots {
         commands.entity(e).despawn();
     }
@@ -1457,9 +1652,18 @@ fn draw(
             center(fill()),
             Interaction::default(),
             FocusPolicy::Block,
-            BackgroundColor(Color::srgba(0., 0., 0., 0.77)),
+            BackgroundColor(Color::srgba(
+                0.,
+                0.,
+                0.,
+                if state.layout_preview() { 0.24 } else { 0.77 },
+            )),
         ))
         .with_children(|screen| {
+            if state.layout_preview() {
+                layout_page(screen, t, &state, &mut s.clone(), viewport.0, viewport.1);
+                return;
+            }
             screen
                 .spawn(frame(Node {
                     width: px(832.),
@@ -1489,7 +1693,7 @@ fn draw(
                         button(
                             ui,
                             t,
-                            rect(24., 90. + i as f32 * 48., 162., 43.),
+                            rect(24., 84. + i as f32 * 44., 162., 40.),
                             Action::Tab(page),
                             page.title(t),
                             page == state.page,
@@ -1499,7 +1703,15 @@ fn draw(
                     if state.page == Page::Account {
                         saves(ui, t, &state, *phase.get() == Phase::Paused);
                     } else {
-                        preferences(ui, t, &state, &mut s.clone());
+                        preferences(
+                            ui,
+                            t,
+                            &state,
+                            &mut s.clone(),
+                            Rect::new(226., 92., 795., 473.),
+                            54.,
+                            16.,
+                        );
                     }
                     line(ui, 25., 483., 780.);
                     let (msg, col) = if let Some((en, zh, ok)) = state.feedback {
@@ -1753,9 +1965,89 @@ mod tests {
     }
 
     #[test]
+    fn paused_layout_adjustments_preview_and_reset_only_the_stick() {
+        for size in [
+            Vec2::new(640., 360.),
+            Vec2::new(874., 402.),
+            Vec2::new(1280., 720.),
+        ] {
+            let panel = layout_bounds(size);
+            assert!(panel.min.x > size.x * 0.36);
+            assert!(panel.max.y <= touch::safe_area(size).max.y + 0.001);
+        }
+        let mut app = App::new();
+        let old = SurvivorsSettings {
+            pinch_sensitivity: 2.5,
+            default_camera_dist: 33.,
+            ..default()
+        };
+        app.insert_resource(State::new(Phase::Paused))
+            .init_resource::<NextState<Phase>>()
+            .init_resource::<Selection>()
+            .init_resource::<AccountSave>()
+            .init_resource::<Lobby>()
+            .init_resource::<GlueClicks>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Locale>()
+            .init_resource::<GlueArt>()
+            .init_resource::<UiScale>()
+            .insert_resource(HudFont {
+                en: default(),
+                zh: default(),
+                has_zh: true,
+            })
+            .insert_resource(old.clone())
+            .insert_resource(UiFocus {
+                modal: true,
+                ..default()
+            })
+            .insert_resource(Options {
+                page: Page::Layout,
+                ..default()
+            })
+            .add_systems(
+                Update,
+                (crate::glue::glue_clicks, handle, draw, sliders).chain(),
+            );
+        app.world_mut().spawn((PrimaryWindow, Window::default()));
+        app.update();
+        let click = |app: &mut App, action| {
+            let world = app.world_mut();
+            let button = world
+                .query::<(Entity, &Action)>()
+                .iter(world)
+                .find(|(_, a)| **a == action)
+                .unwrap()
+                .0;
+            for state in [Interaction::Pressed, Interaction::Hovered] {
+                app.world_mut().entity_mut(button).insert(state);
+                app.update();
+            }
+        };
+        click(&mut app, Action::Change(0));
+        let world = app.world_mut();
+        for (mut pressed, mut cursor) in world
+            .query_filtered::<(&mut Interaction, &mut RelativeCursorPosition), With<Slider>>()
+            .iter_mut(world)
+        {
+            *pressed = Interaction::Pressed;
+            cursor.normalized = Some(Vec2::new(0.5, 0.));
+        }
+        app.update();
+        let layout = app.world().resource::<SurvivorsSettings>().touch_layout;
+        assert_eq!(layout.mode, StickMode::Floating);
+        assert_eq!((layout.offset_x, layout.offset_y), (1., 1.));
+        assert!((layout.scale - 1.35).abs() < 1e-5 && (layout.opacity - 0.8).abs() < 1e-5);
+        assert!(app.world().resource::<Options>().layout_preview());
+        click(&mut app, Action::ResetLayout);
+        assert_eq!(*app.world().resource::<SurvivorsSettings>(), old);
+        assert!(app.world().resource::<UiFocus>().modal);
+    }
+
+    #[test]
     fn controls_cover_saved_settings_without_clobbering_other_keys() {
         let mut s = SurvivorsSettings::default();
-        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 34);
+        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 39);
         assert_eq!(s.key_privacy, "F9");
         assert!(Binding::Privacy.set(&mut s, 'Z'));
         for key in ['W', 'G', 'C', 'R', '1', 'P', 'M', 'Z'] {

@@ -4,7 +4,7 @@ use super::{
     cards, chest, hud,
     i18n::{HudFont, Locale},
     menu, panel, privacy,
-    settings::{self, SurvivorsSettings, TouchMode, UiFocus},
+    settings::{self, StickMode, SurvivorsSettings, TouchLayout, TouchMode, UiFocus},
     Phase, Run,
 };
 use benilla_world::{particles::ParticleTuning, schedule::WorldStage, view::ViewDistance};
@@ -92,8 +92,48 @@ pub(super) struct Gestures {
     pub chest: bool,
 }
 
-fn radius(height: f32) -> f32 {
-    (height * 0.14).clamp(46., 80.)
+/// One logical-point layout for drawing, capture, movement and paused preview.
+#[derive(Clone, Copy)]
+struct StickZone {
+    center: Vec2,
+    radius: f32,
+    bounds: Rect,
+    mode: StickMode,
+}
+
+impl StickZone {
+    fn new(size: Vec2, layout: TouchLayout) -> Self {
+        let safe = safe_area(size);
+        let lo = Vec2::new(safe.min.x + 3., size.y * 0.45);
+        let hi = Vec2::new(size.x * 0.36, safe.max.y - 4.).max(lo);
+        let radius = ((size.y * 0.14).clamp(46., 80.) * layout.scale)
+            .min((hi - lo).min_element() * 0.5)
+            .max(1.);
+        let min = lo + radius;
+        let max = (hi - radius).max(min);
+        let home = min + (max - min) * Vec2::new(0.32, 0.60);
+        let shift = Vec2::new(layout.offset_x, -layout.offset_y).clamp(-Vec2::ONE, Vec2::ONE);
+        let center =
+            home + shift.max(Vec2::ZERO) * (max - home) + shift.min(Vec2::ZERO) * (home - min);
+        Self {
+            center,
+            radius,
+            bounds: Rect { min, max },
+            mode: layout.mode,
+        }
+    }
+
+    fn capture(self, at: Vec2) -> Option<Vec2> {
+        let offset = at - self.center;
+        if offset.length() > self.radius * 1.28 {
+            return None;
+        }
+        let shift = match self.mode {
+            StickMode::Fixed => Vec2::ZERO,
+            StickMode::Floating => offset.clamp_length_max(self.radius * 0.48),
+        };
+        Some((self.center + shift).clamp(self.bounds.min, self.bounds.max))
+    }
 }
 
 fn axis(offset: Vec2, radius: f32) -> Vec2 {
@@ -149,13 +189,13 @@ impl Gestures {
         self.look[0].at.distance(self.look[1].at).max(12.)
     }
 
-    fn input(&mut self, id: u64, phase: TouchPhase, at: Vec2, size: Vec2) {
+    fn input(&mut self, id: u64, phase: TouchPhase, at: Vec2, zone: StickZone) {
         let end = matches!(phase, TouchPhase::Ended | TouchPhase::Canceled);
         if phase == TouchPhase::Started {
             let finger = Finger { id, at };
-            if self.stick.is_none() && at.x <= size.x * 0.36 && at.y >= size.y * 0.45 {
+            if let Some(origin) = zone.capture(at).filter(|_| self.stick.is_none()) {
                 self.stick = Some(finger);
-                self.origin = at;
+                self.origin = origin;
             } else {
                 if self.look.is_empty() {
                     self.tap = Some(Tap { at, time: self.now });
@@ -191,7 +231,7 @@ impl Gestures {
         }
         self.axis = self
             .stick
-            .map_or(Vec2::ZERO, |f| axis(f.at - self.origin, radius(size.y)));
+            .map_or(Vec2::ZERO, |f| axis(f.at - self.origin, zone.radius));
         self.captured |= self.held();
     }
 }
@@ -276,6 +316,7 @@ fn route(
             .max_by_key(|(_, n, ..)| n.stack_index())
             .map(|(e, ..)| e)
     };
+    let zone = StickZone::new(size, prefs.touch_layout);
     let mut released = state.release.take();
     let mut pressed = None;
     let mut cursor = None;
@@ -311,7 +352,7 @@ fn route(
             }
         }
         if enabled && playing {
-            pad.input(id, event.phase, at, size);
+            pad.input(id, event.phase, at, zone);
         }
     }
     // Reflow after the first menu tap, not between its press and release:
@@ -345,14 +386,14 @@ fn route(
     // Right drag, wheel and keys retain the existing desktop bindings.
     if !enabled || !playing || real {
         if state.mouse {
-            pad.input(u64::MAX, TouchPhase::Canceled, Vec2::ZERO, size);
+            pad.input(u64::MAX, TouchPhase::Canceled, Vec2::ZERO, zone);
             state.mouse = false;
         }
     } else if simulate || prefs.touch_controls == TouchMode::On {
         let at = win.cursor_position();
         if mouse.just_pressed(MouseButton::Left) {
             if let Some(p) = at.filter(|&p| hit(p).is_none()) {
-                pad.input(u64::MAX, TouchPhase::Started, p, size);
+                pad.input(u64::MAX, TouchPhase::Started, p, zone);
                 state.mouse = true;
             } else {
                 pad.interrupt_taps();
@@ -365,7 +406,7 @@ fn route(
             } else {
                 TouchPhase::Ended
             };
-            pad.input(u64::MAX, phase, at.unwrap_or_default(), size);
+            pad.input(u64::MAX, phase, at.unwrap_or_default(), zone);
             state.mouse = held;
         }
     }
@@ -478,6 +519,17 @@ fn performance(
 /// Conservative landscape margins where the window backend exposes no cutout insets.
 fn inset(size: Vec2) -> f32 {
     (size.x * 0.07).clamp(32., 64.)
+}
+
+pub(super) fn safe_area(size: Vec2) -> Rect {
+    let side = inset(size).min(size.x * 0.12);
+    let bottom = (size.y * 0.068).clamp(26., 36.).min(size.y * 0.15);
+    Rect::new(
+        side,
+        6_f32.min(size.y * 0.1),
+        size.x - side,
+        size.y - bottom,
+    )
 }
 
 pub(super) fn menu_scale(size: Vec2) -> f32 {
@@ -622,13 +674,32 @@ fn overlay(
     });
 }
 
-#[derive(Component)]
-struct StickArt(bool);
+#[derive(Component, Clone, Copy)]
+enum StickArt {
+    Base,
+    Compass,
+    Tick(Vec2),
+    Thumb,
+}
 
+impl StickArt {
+    fn parts() -> impl Iterator<Item = Self> {
+        [Self::Base, Self::Compass, Self::Thumb]
+            .into_iter()
+            .chain([Vec2::NEG_Y, Vec2::X, Vec2::Y, Vec2::NEG_X].map(Self::Tick))
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn stick_art(
     mut cmd: Commands,
     pad: Res<Gestures>,
+    prefs: Res<SurvivorsSettings>,
+    focus: Res<UiFocus>,
+    options: Res<menu::Options>,
     phase: Res<State<Phase>>,
+    run: Res<Run>,
+    loading: Res<crate::loading_screen::LoadingScreen>,
     time: Res<Time<Real>>,
     scale: Res<UiScale>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -639,68 +710,98 @@ fn stick_art(
         &mut Node,
         &mut BorderColor,
         &mut BackgroundColor,
+        &mut GlobalZIndex,
     )>,
 ) {
-    if pad.stick.is_some() {
-        *fade = 1.;
-    } else if *fade == 0. {
-        return;
-    } else if !pad.enabled || !matches!(phase.get(), Phase::Playing | Phase::Portal) {
+    let preview = focus.modal && !focus.planning && options.layout_preview();
+    let visible = pad.enabled
+        && !focus.modal
+        && matches!(phase.get(), Phase::Playing | Phase::Portal)
+        && !run.training_panel
+        && run.dead_t.is_none()
+        && !loading.covering();
+    if !visible && !preview {
         *fade = 0.;
-    } else {
-        *fade = (*fade - time.delta_secs() * 6.).max(0.);
-    }
-    if *fade == 0. {
         for (entity, ..) in &parts {
             cmd.entity(entity).despawn();
         }
         return;
     }
     let Ok(win) = windows.single() else { return };
-    let r = radius(win.height());
-    let ring = |thumb| {
-        let center = if thumb {
-            pad.origin + pad.axis * r
-        } else {
-            pad.origin
+    let zone = StickZone::new(win.size(), prefs.touch_layout);
+    let held = visible && pad.stick.is_some();
+    let center = if held { pad.origin } else { zone.center };
+    let r = zone.radius;
+    if held {
+        *fade = 1.;
+    } else {
+        *fade = (*fade - time.delta_secs() * 5.).max(0.);
+    }
+    let alpha = prefs.touch_layout.opacity;
+    let light = alpha + (1. - alpha) * *fade * 0.24;
+    let draw = |part: StickArt| {
+        let obsidian = Color::srgb(0.028, 0.029, 0.042);
+        let gold = Color::srgb(0.70, 0.54, 0.30);
+        let (pos, half, fill, edge) = match part {
+            StickArt::Base => (
+                center,
+                Vec2::splat(r),
+                obsidian.with_alpha(light * 0.50),
+                gold.with_alpha(light),
+            ),
+            StickArt::Compass => (
+                center,
+                Vec2::splat(r * 0.89),
+                Color::NONE,
+                gold.with_alpha(light * 0.48),
+            ),
+            StickArt::Tick(dir) => (
+                center + dir * r * 0.89,
+                Vec2::ONE + dir.abs() * r * 0.075,
+                gold.with_alpha(light),
+                Color::NONE,
+            ),
+            StickArt::Thumb => (
+                center + pad.axis * r * 0.65,
+                Vec2::splat(r * 0.32),
+                obsidian.with_alpha(light * 0.85),
+                gold.with_alpha(light),
+            ),
         };
-        let half = if thumb { r * 0.4 } else { r };
         let s = scale.0;
         let node = Node {
-            border: UiRect::all(px(2. / s)),
+            border: UiRect::all(px(if matches!(part, StickArt::Tick(_)) {
+                0.
+            } else {
+                1. / s
+            })),
             border_radius: BorderRadius::MAX,
             ..panel::at(
-                (center.x - half) / s,
-                (center.y - half) / s,
-                2. * half / s,
-                2. * half / s,
+                (pos.x - half.x) / s,
+                (pos.y - half.y) / s,
+                2. * half.x / s,
+                2. * half.y / s,
             )
         };
-        let (fill, edge) = if thumb {
-            (
-                Color::srgba(0.54, 0.25, 0.045, *fade * 0.84),
-                panel::GOLD.with_alpha(*fade),
-            )
-        } else {
-            (
-                Color::srgba(0.025, 0.015, 0.01, *fade * 0.55),
-                panel::EDGE.with_alpha(*fade * 0.85),
-            )
-        };
-        (node, BorderColor::all(edge), BackgroundColor(fill))
+        let z = if preview { 722 } else { 405 };
+        (
+            node,
+            BorderColor::all(edge),
+            BackgroundColor(fill),
+            GlobalZIndex(z + i32::from(matches!(part, StickArt::Thumb))),
+        )
     };
     if parts.is_empty() {
-        for thumb in [false, true] {
-            cmd.spawn((
-                StickArt(thumb),
-                ring(thumb),
-                GlobalZIndex(405 + i32::from(thumb)),
-                FocusPolicy::Pass,
-            ));
+        for part in StickArt::parts() {
+            cmd.spawn((part, draw(part), FocusPolicy::Pass));
         }
     } else {
-        for (_, art, mut node, mut edge, mut bg) in &mut parts {
-            (*node, *edge, *bg) = ring(art.0);
+        for (_, part, mut node, mut edge, mut bg, mut z) in &mut parts {
+            let (n, e, b, order) = draw(*part);
+            node.set_if_neq(n);
+            edge.set_if_neq(e);
+            bg.set_if_neq(b);
+            z.set_if_neq(order);
         }
     }
 }
@@ -813,6 +914,95 @@ mod tests {
 
     const SIZE: Vec2 = Vec2::new(844., 390.);
 
+    fn zone() -> StickZone {
+        StickZone::new(SIZE, TouchLayout::default())
+    }
+
+    #[test]
+    fn stick_stays_in_the_safe_lower_left_at_all_sizes_and_offset_extremes() {
+        for size in [
+            SIZE,
+            Vec2::new(640., 360.),
+            Vec2::new(874., 402.),
+            Vec2::new(1280., 720.),
+        ] {
+            let safe = safe_area(size);
+            let home = StickZone::new(size, default());
+            assert!(home.center.x < size.x * 0.24 && home.center.y > size.y * 0.66);
+            assert_eq!(home.capture(home.center + Vec2::X * 10.), Some(home.center));
+            assert!(home
+                .capture(Vec2::new(size.x * 0.28, size.y * 0.30))
+                .is_none());
+            for scale in [0.75, 1., 1.35] {
+                for offset_x in [-1., 1.] {
+                    for offset_y in [-1., 1.] {
+                        let zone = StickZone::new(
+                            size,
+                            TouchLayout {
+                                mode: StickMode::Floating,
+                                scale,
+                                offset_x,
+                                offset_y,
+                                ..default()
+                            },
+                        );
+                        assert!((zone.radius - home.radius * scale).abs() < 0.001);
+                        assert_eq!(
+                            zone.center.x,
+                            if offset_x > 0. {
+                                zone.bounds.max.x
+                            } else {
+                                zone.bounds.min.x
+                            }
+                        );
+                        assert_eq!(
+                            zone.center.y,
+                            if offset_y > 0. {
+                                zone.bounds.min.y
+                            } else {
+                                zone.bounds.max.y
+                            }
+                        );
+                        for dir in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+                            let at = zone.center + dir * zone.radius;
+                            let origin = zone.capture(at).unwrap();
+                            assert!(origin.distance(zone.center) <= 0.48 * zone.radius + 0.001);
+                            assert!(origin.x - zone.radius >= safe.min.x);
+                            assert!(origin.y + zone.radius <= safe.max.y);
+                            assert!(origin.x + zone.radius <= size.x * 0.36 + 0.001);
+                            assert!(origin.y - zone.radius >= size.y * 0.45 - 0.001);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn floating_origin_tracks_nearby_presses_and_returns_control_on_release() {
+        let zone = StickZone::new(
+            SIZE,
+            TouchLayout {
+                mode: StickMode::Floating,
+                ..default()
+            },
+        );
+        let mut pad = Gestures::default();
+        pad.begin_frame(true, true, 0.);
+        let at = zone.center + Vec2::X * zone.radius * 0.3;
+        pad.input(3, Started, at, zone);
+        assert_eq!(pad.origin, at);
+        assert_eq!(pad.axis, Vec2::ZERO);
+        pad.input(3, Moved, at - Vec2::Y * zone.radius, zone);
+        assert!(pad.axis.abs_diff_eq(Vec2::NEG_Y, 1e-5));
+        pad.input(3, Ended, at, zone);
+        assert_eq!(pad.axis, Vec2::ZERO);
+        assert!(!pad.held());
+        pad.input(4, Started, zone.center + Vec2::X * zone.radius * 1.5, zone);
+        assert!(pad.stick.is_none());
+        assert_eq!(pad.look.len(), 1);
+    }
+
     #[test]
     fn radial_dead_zone_then_proportional_speed_with_unit_diagonals() {
         assert_eq!(axis(Vec2::ZERO, 50.), Vec2::ZERO);
@@ -829,25 +1019,25 @@ mod tests {
         let mut pad = Gestures::default();
         pad.begin_frame(true, true, 0.);
         let point = |x| Vec2::new(x, 150.);
-        pad.input(1, Started, Vec2::new(120., 270.), SIZE);
-        pad.input(1, Moved, Vec2::new(500., 270.), SIZE);
-        pad.input(2, Started, point(600.), SIZE);
-        pad.input(2, Moved, point(400.), SIZE);
+        pad.input(1, Started, zone().center, zone());
+        pad.input(1, Moved, zone().center + Vec2::X * 380., zone());
+        pad.input(2, Started, point(600.), zone());
+        pad.input(2, Moved, point(400.), zone());
         assert_eq!(pad.axis, Vec2::X);
         assert_eq!(pad.pan, Vec2::new(-200., 0.));
         pad.begin_frame(true, true, 0.);
-        pad.input(3, Started, point(500.), SIZE);
-        pad.input(4, Started, point(700.), SIZE);
-        pad.input(4, Moved, point(750.), SIZE);
-        pad.input(3, Moved, point(550.), SIZE);
-        pad.input(2, Moved, point(350.), SIZE);
+        pad.input(3, Started, point(500.), zone());
+        pad.input(4, Started, point(700.), zone());
+        pad.input(4, Moved, point(750.), zone());
+        pad.input(3, Moved, point(550.), zone());
+        pad.input(2, Moved, point(350.), zone());
         assert!((pad.zoom - 0.5).abs() < 1e-5);
         assert_eq!(pad.pan, Vec2::ZERO);
-        pad.input(4, Ended, point(750.), SIZE);
-        pad.input(2, Ended, point(350.), SIZE);
-        pad.input(3, Moved, point(555.), SIZE);
+        pad.input(4, Ended, point(750.), zone());
+        pad.input(2, Ended, point(350.), zone());
+        pad.input(3, Moved, point(555.), zone());
         assert_eq!(pad.pan, Vec2::new(5., 0.));
-        pad.input(1, Canceled, point(500.), SIZE);
+        pad.input(1, Canceled, point(500.), zone());
         assert_eq!(pad.axis, Vec2::ZERO);
         assert!(pad.held());
         pad.begin_frame(true, false, 0.);
@@ -996,6 +1186,44 @@ mod tests {
     }
 
     #[test]
+    fn idle_stick_brightens_on_press_fades_on_release_and_hides_on_pause() {
+        let (mut app, w) = input_app();
+        app.world_mut()
+            .resource_mut::<SurvivorsSettings>()
+            .touch_controls = TouchMode::On;
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(50));
+        app.update();
+        let opacity = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query::<(&StickArt, &BorderColor, Has<Interaction>)>()
+                .iter(world)
+                .find_map(|(part, edge, widget)| {
+                    assert!(!widget);
+                    matches!(part, StickArt::Base).then_some(edge.top.alpha())
+                })
+        };
+        assert_eq!(opacity(&mut app), Some(0.28));
+        event(&mut app, w, 1, Started, zone().center);
+        app.update();
+        let pressed = opacity(&mut app).unwrap();
+        assert!(pressed > 0.28 && pressed < 0.5);
+        event(&mut app, w, 1, Ended, zone().center);
+        app.update();
+        let fading = opacity(&mut app).unwrap();
+        assert!(fading > 0.28 && fading < pressed);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(opacity(&mut app), Some(0.28));
+        app.world_mut().insert_resource(State::new(Phase::Paused));
+        app.update();
+        assert_eq!(opacity(&mut app), None);
+    }
+
+    #[test]
     fn first_menu_tap_survives_auto_switch_and_manual_off_disables_gameplay() {
         let (mut app, w) = input_app();
         app.world_mut().insert_resource(State::new(Phase::Menu));
@@ -1046,7 +1274,7 @@ mod tests {
                 .resource_mut::<SurvivorsSettings>()
                 .pinch_sensitivity = 0.5;
             if moving {
-                let at = Vec2::new(150., 280.);
+                let at = zone().center;
                 event(&mut app, w, 7, Started, at);
                 event(&mut app, w, 7, Moved, at + Vec2::X * 100.);
             }
@@ -1137,23 +1365,23 @@ mod tests {
         let mut pad = Gestures::default();
         let tap = |pad: &mut Gestures, at, time| {
             pad.begin_frame(true, true, time);
-            pad.input(1, Started, at, SIZE);
-            pad.input(1, Ended, at, SIZE);
+            pad.input(1, Started, at, zone());
+            pad.input(1, Ended, at, zone());
             assert!(!pad.recenter);
         };
         tap(&mut pad, at, 0.);
         tap(&mut pad, at, 0.5);
         tap(&mut pad, at + Vec2::X * 50., 0.6);
-        pad.input(2, Started, at, SIZE);
-        pad.input(2, Moved, at + Vec2::X * 40., SIZE);
-        pad.input(2, Ended, at, SIZE);
+        pad.input(2, Started, at, zone());
+        pad.input(2, Moved, at + Vec2::X * 40., zone());
+        pad.input(2, Ended, at, zone());
         tap(&mut pad, at, 0.7);
-        pad.input(2, Started, at, SIZE);
-        pad.input(2, Canceled, at, SIZE);
+        pad.input(2, Started, at, zone());
+        pad.input(2, Canceled, at, zone());
         tap(&mut pad, at, 0.8);
-        pad.input(2, Started, at, SIZE);
+        pad.input(2, Started, at, zone());
         pad.begin_frame(true, true, 1.2);
-        pad.input(2, Ended, at, SIZE);
+        pad.input(2, Ended, at, zone());
         assert!(!pad.recenter);
     }
 
@@ -1195,7 +1423,7 @@ mod tests {
     #[test]
     fn touch_during_movement_routes_a_quick_tap_once_and_cancels_sliding_out() {
         let (mut app, w) = input_app();
-        let start = Vec2::new(150., 280.);
+        let start = zone().center;
         event(&mut app, w, 1, Started, start);
         event(&mut app, w, 1, Moved, start + Vec2::X * 100.);
         app.update();
