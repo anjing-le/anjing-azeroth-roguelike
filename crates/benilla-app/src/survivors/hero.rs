@@ -700,9 +700,6 @@ pub(super) fn hero_vitals(
             shown.push(owned.def.spell);
         }
     }
-    if run.passives.iter().any(|(p, _)| p.key == "renew") {
-        shown.push(139);
-    }
     run.bonuses.talents.auras(&mut shown);
     if !fx.auras() {
         shown.clear();

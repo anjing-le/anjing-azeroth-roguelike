@@ -438,17 +438,17 @@ pub(super) fn ability(key: &str) -> &'static str {
 
 pub(super) fn passive(key: &str) -> &'static str {
     match key {
-        "Blessing of Might" => "力量祝福",
-        "Power Word: Fortitude" => "真言术：韧",
-        "Aspect of the Pack" => "豹群守护",
-        "Renew" => "恢复",
-        "Arcane Intellect" => "奥术智慧",
-        "Amplify Magic" => "魔法增效",
-        "Detect Lesser Invisibility" => "侦测次级隐形",
-        "Blessing of Wisdom" => "智慧祝福",
-        "Mark of the Wild" => "野性印记",
-        "Blessing of Kings" => "王者祝福",
-        _ => "未知天赋",
+        "might" => "战争符文",
+        "fortitude" => "泰坦圣印",
+        "pack" => "迅捷长靴",
+        "renew" => "生命泉水",
+        "intellect" => "极速符文",
+        "amplify" => "扩散宝珠",
+        "detect" => "贪婪磁石",
+        "wisdom" => "老兵卷轴",
+        "wild" => "精钢护板",
+        "kings" => "精准透镜",
+        _ => "未知强化",
     }
 }
 
@@ -642,7 +642,7 @@ mod tests {
             assert_ne!(ability(def.key), "未知法术", "{}", def.key);
         }
         for p in data::PASSIVES {
-            assert_ne!(passive(p.name), "未知天赋");
+            assert_ne!(passive(p.key), "未知强化");
         }
         for class in data::CLASSES {
             let m = super::super::mobility::for_class(class.id).unwrap();

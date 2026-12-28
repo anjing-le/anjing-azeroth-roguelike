@@ -1498,11 +1498,13 @@ pub(super) fn describe_card(
         )
     };
     let new = Color::srgb(0.3, 1.0, 0.3);
+    let class = lang.text("Class Spell", "职业技能");
+    let boon = lang.text("Core Boon", "通用强化");
     match choice {
         Choice::NewAbility(def) => CardText {
             spell: def.spell,
             name: ability_name(def, spells, lang),
-            tag: lang.text("New spell", "新法术").into(),
+            tag: class.into(),
             tag_color: new,
             desc: body(def, &after(def, 1), lang),
             ranks: Some((0, 1, data::MAX_ABILITY_LEVEL)),
@@ -1572,7 +1574,7 @@ pub(super) fn describe_card(
             CardText {
                 spell: o.def.spell,
                 name: ability_name(o.def, spells, lang),
-                tag: format!("{} {} » {next}", lang.text("Rank", "等级"), o.level),
+                tag: format!("{class}  {} » {next}", o.level),
                 tag_color: Color::WHITE,
                 desc: lines.join("\n"),
                 ranks: Some((o.level, next, data::MAX_ABILITY_LEVEL)),
@@ -1580,8 +1582,8 @@ pub(super) fn describe_card(
         }
         Choice::NewPassive(p) => CardText {
             spell: p.spell,
-            name: lang.text(p.name, i18n::passive(p.name)).into(),
-            tag: lang.text("New talent", "新天赋").into(),
+            name: lang.text(p.name, i18n::passive(p.key)).into(),
+            tag: boon.into(),
             tag_color: new,
             desc: passive_text(p.stat, p.per_level * factor, lang),
             ranks: Some((0, 1, data::MAX_PASSIVE_LEVEL)),
@@ -1591,8 +1593,8 @@ pub(super) fn describe_card(
             let fmt = |v: f32| stat_value(p.stat, v);
             CardText {
                 spell: p.spell,
-                name: lang.text(p.name, i18n::passive(p.name)).into(),
-                tag: format!("{} {level} » {next}", lang.text("Rank", "等级")),
+                name: lang.text(p.name, i18n::passive(p.key)).into(),
+                tag: format!("{boon}  {level} » {next}"),
                 tag_color: Color::WHITE,
                 desc: format!(
                     "{}\n{} » {}",
@@ -1604,7 +1606,7 @@ pub(super) fn describe_card(
             }
         }
         Choice::Blessing(chest::Blessing::Lord) => CardText {
-            spell: 19740,
+            spell: 24865,
             name: lang.text("Lord's Blessing", "领主赐福").into(),
             tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
@@ -1617,7 +1619,7 @@ pub(super) fn describe_card(
             ranks: None,
         },
         Choice::Blessing(chest::Blessing::Might) => CardText {
-            spell: 19740,
+            spell: 16666,
             name: lang.text("Lord's Might", "领主之力").into(),
             tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
@@ -1630,7 +1632,7 @@ pub(super) fn describe_card(
             ranks: None,
         },
         Choice::Blessing(chest::Blessing::Fortitude) => CardText {
-            spell: 1243,
+            spell: 28773,
             name: lang.text("Lord's Fortitude", "领主坚韧").into(),
             tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
@@ -2535,7 +2537,7 @@ fn stat_total(stat: Stat, s: &Stats) -> String {
 
 fn passive_tip(p: &PassiveDef, level: u8, extra: f32, stats: &Stats, lang: Locale) -> Vec<TipLine> {
     let mut lines = vec![
-        TipLine::new(lang.text(p.name, i18n::passive(p.name)), Color::WHITE)
+        TipLine::new(lang.text(p.name, i18n::passive(p.key)), Color::WHITE)
             .header()
             .right(format!("{} {level}", lang.text("Rank", "等级")), TIP_GREY),
         TipLine::new(

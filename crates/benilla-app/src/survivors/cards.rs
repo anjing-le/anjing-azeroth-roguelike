@@ -706,6 +706,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_and_upgraded_cards_distinguish_boons_from_class_spells() {
+        let def = data::ability("cleave");
+        let mut run = Run::default();
+        run.abilities.push(Owned {
+            def,
+            level: 1,
+            cd: 0.,
+        });
+        for (lang, boon, class) in [
+            (Locale::Zh, "通用强化", "职业技能"),
+            (Locale::En, "Core Boon", "Class Spell"),
+        ] {
+            let card = |choice, r: &Run| hud::describe_card(choice, 1., r, None, lang);
+            assert_eq!(card(hud::Choice::NewAbility(def), &run).tag, class);
+            assert_eq!(
+                card(hud::Choice::Upgrade(0, 2), &run).tag,
+                format!("{class}  1 » 2")
+            );
+            for p in data::PASSIVES {
+                run.passives = vec![(p, 1)];
+                let new = card(hud::Choice::NewPassive(p), &run);
+                let up = card(hud::Choice::UpPassive(0, 2), &run);
+                assert_eq!(new.tag, boon);
+                assert_eq!(up.tag, format!("{boon}  1 » 2"));
+                assert_eq!(new.name, up.name);
+                assert_eq!((new.spell, up.spell), (p.spell, p.spell));
+            }
+        }
+    }
+
+    #[test]
     fn every_specialization_starts_in_its_deck_and_two_bans_lock_six_spells() {
         for class in data::CLASSES {
             for spec in draft::branches(class.id) {

@@ -494,9 +494,18 @@ mod tests {
         }
         assert!(chain.read(&format!("{PIN_ICON}.blp")).is_ok());
         let spells = benilla_formats::load_spell_catalog(&mut chain).unwrap();
-        for id in [774, 19740, 1243] {
-            let icon = spells.get(id).unwrap().icon.as_ref().unwrap();
-            assert!(chain.read(&format!("{icon}.blp")).is_ok());
+        use crate::survivors::{hud::describe_card, i18n::Locale};
+        for gift in [Blessing::Lord, Blessing::Might, Blessing::Fortitude] {
+            let card = describe_card(
+                Choice::Blessing(gift),
+                1.,
+                &Run::default(),
+                None,
+                Locale::En,
+            );
+            let icon = spells.get(card.spell).unwrap().icon.as_ref().unwrap();
+            assert!(icon.starts_with(r"Interface\Icons\INV_"));
+            benilla_formats::blp_to_rgba(&chain.read(&format!("{icon}.blp")).unwrap()).unwrap();
         }
     }
 }

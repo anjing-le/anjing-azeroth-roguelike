@@ -104,14 +104,9 @@ fn every_skill_has_a_decodable_icon_and_resolvable_visual_chain() {
         textures.len()
     );
 
-    let extra = PASSIVES
+    let extra = CLASSES
         .iter()
-        .map(|p| p.spell)
-        .chain(
-            CLASSES
-                .iter()
-                .map(|c| mobility::for_class(c.id).unwrap().spell),
-        )
+        .map(|c| mobility::for_class(c.id).unwrap().spell)
         .chain(ABILITIES.iter().flat_map(|d| [d.mark, d.totem.1]))
         .chain(rare::ICONS)
         .chain([
@@ -144,6 +139,56 @@ fn every_skill_has_a_decodable_icon_and_resolvable_visual_chain() {
         spells.get(6671).unwrap().icon.as_deref(),
         Some(r"Interface\Icons\INV_Scroll_05")
     );
+}
+
+#[test]
+fn core_boons_keep_legacy_resume_and_banish_keys() {
+    use crate::survivors::{hud::Power, Run};
+    let keys = [
+        "might",
+        "fortitude",
+        "pack",
+        "renew",
+        "intellect",
+        "amplify",
+        "detect",
+        "wisdom",
+        "wild",
+        "kings",
+    ];
+    assert_eq!(PASSIVES.len(), keys.len());
+    for (key, boon) in keys.into_iter().zip(PASSIVES) {
+        assert_eq!(boon.key, key);
+        let mut saved = serde_json::to_value(Run::default()).unwrap();
+        saved["passives"] = serde_json::json!([[key, 3]]);
+        let run: Run = serde_json::from_value(saved.clone()).unwrap();
+        assert!(std::ptr::eq(run.passives[0].0, boon));
+        assert_eq!(
+            serde_json::to_value(run).unwrap()["passives"],
+            saved["passives"]
+        );
+        let ban = serde_json::json!({"Passive": key});
+        let power: Power = serde_json::from_value(ban.clone()).unwrap();
+        assert_eq!(power, Power::Passive(boon.key));
+        assert_eq!(serde_json::to_value(power).unwrap(), ban);
+    }
+}
+
+#[test]
+fn ten_core_boons_use_distinct_decodable_neutral_item_icons() {
+    let path = benilla_formats::wow_data_or_skip!();
+    let mut chain = benilla_formats::open_chain(&path).unwrap();
+    let spells = load_spell_catalog(&mut chain).unwrap();
+    let mut icons = HashSet::new();
+    for boon in PASSIVES {
+        let row = spells.get(boon.spell).unwrap();
+        assert_eq!(row.spell_family, 0, "{}", boon.key);
+        let icon = row.icon.as_deref().unwrap();
+        assert!(icon.starts_with(r"Interface\Icons\INV_"), "{icon}");
+        assert!(icons.insert(icon), "{icon}");
+        check_blp(&chain, &format!("{icon}.blp"));
+    }
+    assert_eq!(icons.len(), 10);
 }
 
 #[test]
