@@ -70,6 +70,39 @@ pub(super) fn option_name(row: usize, right: bool) -> (&'static str, &'static st
     forks::OPTIONS[row][usize::from(right)].name
 }
 
+/// Read-only combat view. Thresholds come from the compiled talent points,
+/// never a second allocation against the current account budget.
+pub(super) fn report(spec: Spec, points: u8, lang: Locale) -> Vec<(String, Color)> {
+    use super::panel::{GOLD, GREEN, PALE};
+    let tree = &TREES[spec as usize];
+    let name = if lang.zh() {
+        tree.zh.into()
+    } else {
+        format!("{spec:?}")
+    };
+    let mut rows = vec![(
+        format!("{name}  ·  {points} {}", lang.text("points", "点")),
+        GOLD,
+    )];
+    for (need, m) in [10, 20, 30].into_iter().zip(&tree.milestones) {
+        let ok = points >= need;
+        let gray = Color::srgb_u8(136, 136, 136);
+        rows.push((
+            format!(
+                "({}/{need})  {}",
+                points.min(need),
+                lang.text(m.name.0, m.name.1)
+            ),
+            if ok { GREEN } else { gray },
+        ));
+        rows.push((
+            lang.text(m.effect.0, m.effect.1).to_owned(),
+            if ok { PALE } else { gray },
+        ));
+    }
+    rows
+}
+
 fn branch(tab: u32) -> Option<&'static Branch> {
     TREES.iter().find(|b| b.tab == tab)
 }

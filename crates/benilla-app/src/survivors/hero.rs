@@ -353,7 +353,7 @@ pub(super) fn camera_input(
         rig.right = false;
         return;
     }
-    if keys.just_pressed(KeyCode::KeyC) {
+    if keys.just_pressed(super::settings::CAMERA_KEY) {
         rig.touch_view = None;
         prefs.camera_follow_mode = if rig.mode == CamMode::Fixed {
             rig.last_free

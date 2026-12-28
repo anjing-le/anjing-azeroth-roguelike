@@ -149,9 +149,6 @@ pub(super) fn plugin(app: &mut App) {
                     .after(hud::keys)
                     .run_if(in_state(Phase::Cleared))
                     .run_if(super::privacy::visible),
-                extract
-                    .after(hero::hero_vitals)
-                    .after(super::cards::animate_cards),
                 travel
                     .run_if(super::privacy::visible)
                     .after(hero::drive_hero)
@@ -161,21 +158,13 @@ pub(super) fn plugin(app: &mut App) {
         );
 }
 
-/// Apply extraction last, including on frames that open a chest or finish a card.
-fn extract(
-    phase: Res<State<Phase>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut r: ResMut<Run>,
-    mut next: ResMut<NextState<Phase>>,
-) {
-    if !matches!(phase.get(), Phase::Playing | Phase::LevelUp)
-        || r.journey.floor == 0
-        || r.finale.is_some()
-        || r.won
-        || r.dead_t.is_some()
-        || r.hp <= 0.
-        || !keys.just_pressed(KeyCode::Escape)
-    {
+pub(super) fn can_extract(r: &Run) -> bool {
+    r.journey.floor > 0 && r.finale.is_none() && !r.won && r.dead_t.is_none() && r.hp > 0.
+}
+
+/// This is an explicit action in the pause menu. Esc must never cash out a live run.
+pub(super) fn extract(r: &mut Run, next: &mut NextState<Phase>) {
+    if !can_extract(r) {
         return;
     }
     r.won = true;
@@ -539,8 +528,8 @@ fn show_choice(
                         )
                     } else {
                         t.t(
-                            "Keep your build. In Endless, press Esc to extract with all earnings.",
-                            "保留本局构筑。无尽中按 Esc 随时撤离，带走全部收益。",
+                            "Keep your build. In Endless, extract from the pause menu.",
+                            "保留本局构筑。无尽中可从暂停菜单撤离并结算。",
                         )
                     },
                     if phone { 18. } else { 15. },
@@ -1041,27 +1030,19 @@ mod tests {
     }
 
     #[test]
-    fn escape_preserves_earnings_inside_or_outside_the_hand() {
-        for p in [Phase::LevelUp, Phase::Playing] {
-            let mut app = App::new();
-            let mut keys = ButtonInput::default();
-            keys.press(KeyCode::Escape);
-            let mut r = Run::default();
-            r.journey.floor = 5;
-            r.run_gold = 500;
-            app.insert_resource(r)
-                .insert_resource(keys)
-                .insert_resource(State::new(p))
-                .insert_resource(NextState::Pending(Phase::Playing))
-                .add_systems(Update, extract);
-            app.update();
-            let r = app.world().resource::<Run>();
-            assert!(r.won);
-            assert_eq!(r.run_gold, 500);
-            assert!(matches!(
-                app.world().resource::<NextState<Phase>>(),
-                NextState::Pending(Phase::GameOver)
-            ));
-        }
+    fn only_explicit_endless_extraction_settles_the_wallet() {
+        let mut r = Run {
+            run_gold: 500,
+            ..default()
+        };
+        let mut next = NextState::Unchanged;
+        extract(&mut r, &mut next);
+        assert!(!r.won);
+        r.journey.floor = 5;
+        assert!(can_extract(&r));
+        extract(&mut r, &mut next);
+        assert!(r.won && !can_extract(&r));
+        assert_eq!(r.run_gold, 500);
+        assert!(matches!(next, NextState::Pending(Phase::GameOver)));
     }
 }

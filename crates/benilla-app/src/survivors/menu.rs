@@ -1206,7 +1206,7 @@ fn zone_panel(
             17.,
             GOLD,
         );
-        label(ui,t,rect(20.,450.,SIDE-38.,106.),t.t("Endless hall. Start at floor 1. Clear a round in 90s or survive the timer. Double bosses from floor 3. ESC extracts with all rewards.","终局无尽殿堂，从第 1 层开始。击杀首领或坚持 90 秒进层，第 3 层起挑战双首领。按 Esc 撤离，保留全部收益。"),15.,PALE);
+        label(ui,t,rect(20.,450.,SIDE-38.,106.),t.t("Endless hall. Start at floor 1. Clear a round in 90s or survive the timer. Double bosses from floor 3. Extract from the pause menu.","终局无尽殿堂，从第 1 层开始。击杀首领或坚持 90 秒进层，第 3 层起挑战双首领。从暂停菜单撤离并结算。"),15.,PALE);
     } else if let Some(zone) = rows.iter().find(|z| z.map == sel.map) {
         let pitch = (155. / zone.timeline.len().max(1) as f32).min(29.);
         for (i, &(sec, name)) in zone.timeline.iter().enumerate() {

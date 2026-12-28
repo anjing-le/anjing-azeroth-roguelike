@@ -179,6 +179,7 @@ pub(super) struct ArtDone;
 pub(super) enum TipFor {
     Ability(usize),
     Passive(usize),
+    Micro(super::action_bar::Action),
     Mobility,
 }
 
@@ -192,6 +193,7 @@ pub(super) struct TipBody;
 pub(super) enum UiAction {
     Resume,
     Suspend,
+    Extract,
     Poster,
     Language,
     MainMenu,
@@ -344,6 +346,17 @@ fn edged_button(action: UiAction, base: Color, edge: Color) -> impl Bundle {
     )
 }
 
+fn slot_node(size: f32) -> Node {
+    Node {
+        width: px(size),
+        height: px(size),
+        flex_shrink: 0.,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    }
+}
+
 fn icon(spell: u32, size: f32) -> impl Bundle {
     (
         Node {
@@ -397,90 +410,95 @@ pub(super) fn setup_hud(
             Visibility::Hidden,
         ))
         .with_children(|root| {
-            // `MainMenuExpBar`, 1024×13 at the bottom centre. The reference stacks it on the
-            // 40-unit action bar; with no action bar here it rests on the screen's edge.
             root.spawn((
-                XpBar,
-                Interaction::default(),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Percent(50.0),
-                    bottom: Val::Px(0.0),
-                    margin: UiRect::left(Val::Px(-512.0)),
-                    width: Val::Px(1024.0),
-                    height: Val::Px(13.0),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+                super::action_bar::Rack,
+                Node::default(),
+                bevy::ui::FocusPolicy::Pass,
             ))
-            .with_children(|bar| {
-                bar.spawn((
-                    XpFill,
+            .with_children(|root| {
+                super::action_bar::spawn(root, f);
+                root.spawn((
+                    XpBar,
+                    bevy::ui::FocusPolicy::Pass,
                     Node {
-                        width: Val::Percent(0.0),
-                        height: Val::Percent(100.0),
+                        position_type: PositionType::Absolute,
+                        left: px(0.),
+                        bottom: Val::Px(0.0),
+                        width: percent(100),
+                        height: px(18.),
                         ..default()
                     },
-                    ImageNode {
-                        color: Color::NONE,
-                        ..default()
-                    },
-                    UiArt::tinted(
-                        "Interface\\TargetingFrame\\UI-StatusBar",
-                        Color::srgb(0.58, 0.0, 0.55),
-                    ),
-                ));
-                // `MainMenuXPBarTexture0`..`3`: the segment rules, 256×10 on the bar's top.
-                for (i, top) in [0.792_968_75, 0.542_968_75, 0.292_968_75, 0.042_968_75]
-                    .into_iter()
-                    .enumerate()
-                {
+                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+                ))
+                .with_children(|bar| {
                     bar.spawn((
+                        XpFill,
                         Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(256.0 * i as f32),
-                            top: Val::Px(0.0),
-                            width: Val::Px(256.0),
-                            height: Val::Px(10.0),
+                            width: Val::Percent(0.0),
+                            height: Val::Percent(100.0),
                             ..default()
                         },
                         ImageNode {
                             color: Color::NONE,
                             ..default()
                         },
-                        UiArt::crop(
-                            "Interface\\MainMenuBar\\UI-MainMenuBar-Dwarf",
-                            [0.0, 1.0, top, top + 0.039_062_5],
+                        UiArt::tinted(
+                            "Interface\\TargetingFrame\\UI-StatusBar",
+                            Color::srgb(0.56, 0.11, 0.86),
                         ),
                     ));
-                }
-                // `MainMenuBarExpText`, `TextStatusBarText` centred one unit up, shown on hover.
-                bar.spawn(Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    top: Val::Px(-1.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
-                .with_children(|n| {
-                    n.spawn((
-                        XpText,
-                        Text::new(""),
-                        TextFont {
-                            font: number_font.clone(),
-                            font_size: 14.0,
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                        TextShadow {
-                            offset: Vec2::new(1.0, 1.0),
-                            color: Color::BLACK,
-                        },
-                        TextLayout::new(Justify::Center, LineBreak::NoWrap),
-                        Visibility::Hidden,
-                    ));
+                    // `MainMenuXPBarTexture0`..`3`: the segment rules, 256×10 on the bar's top.
+                    for (i, top) in [0.792_968_75, 0.542_968_75, 0.292_968_75, 0.042_968_75]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        bar.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: percent(25. * i as f32),
+                                top: Val::Px(0.0),
+                                width: percent(25),
+                                height: percent(100),
+                                ..default()
+                            },
+                            ImageNode {
+                                color: Color::NONE,
+                                ..default()
+                            },
+                            UiArt::crop(
+                                "Interface\\MainMenuBar\\UI-MainMenuBar-Dwarf",
+                                [0.0, 1.0, top, top + 0.039_062_5],
+                            ),
+                        ));
+                    }
+                    // `MainMenuBarExpText`, `TextStatusBarText` always visible below the active spells.
+                    bar.spawn(Node {
+                        position_type: PositionType::Absolute,
+                        width: Val::Percent(100.0),
+                        height: Val::Percent(100.0),
+                        top: Val::Px(-1.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    })
+                    .with_children(|n| {
+                        n.spawn((
+                            XpText,
+                            Text::new(""),
+                            TextFont {
+                                font: number_font.clone(),
+                                font_size: 14.0,
+                                ..default()
+                            },
+                            TextColor(Color::WHITE),
+                            TextShadow {
+                                offset: Vec2::new(1.0, 1.0),
+                                color: Color::BLACK,
+                            },
+                            TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                            bevy::ui::FocusPolicy::Pass,
+                        ));
+                    });
                 });
             });
             minimap::spawn_cluster(root, f, &map);
@@ -568,26 +586,8 @@ pub(super) fn setup_hud(
             })
             .with_children(|row| {
                 row.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(6.0),
-                    width: Val::Px(300.0),
+                    width: px(300.),
                     ..default()
-                })
-                .with_children(|col| {
-                    col.spawn((
-                        AbilityRow,
-                        Node {
-                            column_gap: Val::Px(4.0),
-                            ..default()
-                        },
-                    ));
-                    col.spawn((
-                        PassiveRow,
-                        Node {
-                            column_gap: Val::Px(4.0),
-                            ..default()
-                        },
-                    ));
                 });
                 // The clock, with the level and the kill count on one line under it.
                 row.spawn(Node {
@@ -877,6 +877,7 @@ pub(super) fn setup_hud(
                 ));
                 for (label, zh, action) in [
                     ("Resume", "继续游戏", UiAction::Resume),
+                    ("Extract and settle", "撤离并结算", UiAction::Extract),
                     ("Save and leave", "保存进度并暂离", UiAction::Suspend),
                     ("Language: English", "语言：中文", UiAction::Language),
                     ("Abandon run", "放弃本局", UiAction::MainMenu),
@@ -1488,6 +1489,7 @@ pub(super) fn buttons(
     >,
     mut next: ResMut<NextState<Phase>>,
     mut exit: MessageWriter<AppExit>,
+    mut run: ResMut<Run>,
     mut lang: ResMut<Locale>,
     fonts: Res<HudFont>,
     phase: Res<State<Phase>>,
@@ -1505,6 +1507,7 @@ pub(super) fn buttons(
             match (*action, *phase.get()) {
                 (UiAction::Language, Phase::Paused) => lang.toggle(&fonts),
                 (UiAction::Resume, Phase::Paused) => next.set(Phase::Playing),
+                (UiAction::Extract, Phase::Paused) => super::endgame::extract(&mut run, &mut next),
                 (UiAction::MainMenu, Phase::Paused | Phase::GameOver) => next.set(Phase::Menu),
                 (UiAction::Quit, Phase::Paused | Phase::GameOver) => {
                     exit.write(AppExit::Success);
@@ -1540,16 +1543,12 @@ pub(super) fn keys(
             }
         }
         Phase::Playing => {
-            if (keys.just_pressed(KeyCode::KeyP)
-                || (keys.just_pressed(KeyCode::Escape)
-                    && (run.journey.floor == 0 || run.finale.is_some())))
-                && run.dead_t.is_none()
-            {
+            if keys.just_pressed(KeyCode::Escape) && run.dead_t.is_none() {
                 next.set(Phase::Paused);
             }
         }
         Phase::Paused => {
-            if keys.any_just_pressed([KeyCode::Escape, KeyCode::KeyP]) {
+            if keys.just_pressed(KeyCode::Escape) {
                 next.set(Phase::Playing);
             }
         }
@@ -1818,10 +1817,12 @@ pub(super) fn refresh_hud(
     }
     if let Ok(mut t) = texts.p6().single_mut() {
         let xp = format!(
-            "{} {} / {}",
-            lang.text("XP", "经验"),
+            "{} {}   ·   {} / {}   ({:.1}%)",
+            lang.text("Level", "等级"),
+            run.level,
             run.xp as u32,
-            need as u32
+            need as u32,
+            (100. * run.xp / need).clamp(0., 100.)
         );
         if **t != xp {
             **t = xp;
@@ -1912,6 +1913,10 @@ pub(super) fn refresh_hud(
     }
 
     // The ability and passive icons, rebuilt when the build changes.
+    if *phase.get() == Phase::Menu {
+        *last_version = None;
+        return;
+    }
     if *last_version == Some(run.version) && !lang.is_changed() {
         return;
     }
@@ -1930,61 +1935,65 @@ pub(super) fn refresh_hud(
                         } else {
                             o.def.spell
                         };
-                        (icon, o.level, 40.0, TipFor::Ability(i))
+                        (icon, o.level, super::action_bar::SLOT, TipFor::Ability(i))
                     })
                     .collect()
             } else {
                 run.passives
                     .iter()
                     .enumerate()
-                    .map(|(i, (p, l))| (p.spell, *l, 30.0, TipFor::Passive(i)))
+                    .map(|(i, (p, l))| (p.spell, *l, super::action_bar::PIP, TipFor::Passive(i)))
                     .collect()
             };
+            let occupied = entries.len();
             for (spell, level, size, tip) in entries {
-                let ability = match &tip {
-                    TipFor::Ability(i) => Some(*i),
-                    _ => None,
+                let ability = if let TipFor::Ability(i) = tip {
+                    Some(i)
+                } else {
+                    None
                 };
-                row.spawn((
-                    Node {
-                        width: Val::Px(size),
-                        height: Val::Px(size),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BorderColor::all(EDGE),
-                    Interaction::default(),
-                    tip,
-                ))
-                .with_children(|slot| {
-                    slot.spawn(icon(spell, size - 2.0));
-                    // The cooldown sweep sits over the icon, under the level text.
-                    if let Some(i) = ability {
-                        let handle = sweeps.add(SweepUiMaterial { sweep: 0.0 });
-                        slot.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                width: Val::Percent(100.0),
-                                height: Val::Percent(100.0),
-                                ..default()
-                            },
-                            MaterialNode(handle.clone()),
-                            AbilitySweep { handle, index: i },
-                        ));
-                    }
-                    slot.spawn(Node {
-                        position_type: PositionType::Absolute,
-                        right: Val::Px(2.0),
-                        bottom: Val::Px(0.0),
-                        ..default()
-                    })
-                    .with_children(|n| {
-                        n.spawn((
-                            PhoneText(12., 17.),
-                            text(f, level.to_string(), 12.0, Color::WHITE),
-                        ));
+                row.spawn((slot_node(size), Interaction::default(), tip))
+                    .with_children(|slot| {
+                        super::action_bar::quick_frame(slot, size);
+                        slot.spawn(icon(spell, size - if is_abilities { 7. } else { 4. }));
+                        // The cooldown sweep sits over the icon, under the level text.
+                        if let Some(i) = ability {
+                            let handle = sweeps.add(SweepUiMaterial { sweep: 0.0 });
+                            slot.spawn((
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    width: Val::Percent(100.0),
+                                    height: Val::Percent(100.0),
+                                    ..default()
+                                },
+                                MaterialNode(handle.clone()),
+                                AbilitySweep { handle, index: i },
+                            ));
+                        }
+                        slot.spawn(Node {
+                            position_type: PositionType::Absolute,
+                            right: Val::Px(2.0),
+                            bottom: Val::Px(0.0),
+                            ..default()
+                        })
+                        .with_children(|n| {
+                            n.spawn((
+                                PhoneText(12., 17.),
+                                text(f, level.to_string(), 12.0, Color::WHITE),
+                            ));
+                        });
                     });
-                });
+            }
+            if is_abilities {
+                for _ in occupied..data::MAX_ABILITIES {
+                    row.spawn((
+                        slot_node(super::action_bar::SLOT),
+                        bevy::ui::FocusPolicy::Pass,
+                    ))
+                    .with_children(|slot| {
+                        super::action_bar::quick_frame(slot, super::action_bar::SLOT);
+                    });
+                }
             }
         });
     }
@@ -2146,7 +2155,8 @@ pub(super) fn screen_layout(
     touch: Res<super::touch::TouchUi>,
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
-    mut parts: Query<(&ScreenPart, &mut Node)>,
+    mut parts: Query<(&ScreenPart, &mut Node, Option<&UiAction>)>,
+    run: Option<Res<Run>>,
     mut fonts: Query<(&PhoneText, &mut TextFont)>,
 ) {
     let Ok(window) = windows.single() else { return };
@@ -2154,7 +2164,7 @@ pub(super) fn screen_layout(
     let size = window.size();
     let safe = super::touch::safe_area(size);
     let s = scale.0;
-    for (part, mut node) in &mut parts {
+    for (part, mut node, action) in &mut parts {
         let mut next = node.clone();
         match part {
             ScreenPart::Hud => {
@@ -2198,13 +2208,21 @@ pub(super) fn screen_layout(
                 next.row_gap = px(if phone { 4. / s } else { 8. });
             }
             ScreenPart::PauseButton => {
+                let endless = run.as_deref().is_some_and(super::endgame::can_extract);
+                if matches!(action, Some(UiAction::Extract)) {
+                    next.display = if endless {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    };
+                }
                 next.width = px(if phone {
                     (safe.width() * 0.40).clamp(194., 276.) / s
                 } else {
                     240.
                 });
                 next.height = px(if phone {
-                    ((safe.height() - 76.) / 6.).clamp(32., 50.) / s
+                    ((safe.height() - 80.) / if endless { 7. } else { 6. }).clamp(28., 50.) / s
                 } else {
                     46.
                 });
@@ -2311,23 +2329,6 @@ pub(super) fn hero_plate(
         let size = text_px(LEVEL_H, basis) / s;
         if font.font_size != size {
             font.font_size = size;
-        }
-    }
-}
-
-/// `MainMenuExpBar`'s `OnEnter` and `OnLeave`: the numbers show while the cursor is on the bar.
-pub(super) fn xp_hover(
-    bars: Query<&Interaction, (With<XpBar>, Changed<Interaction>)>,
-    mut texts: Query<&mut Visibility, With<XpText>>,
-) {
-    for interaction in &bars {
-        let want = if *interaction == Interaction::None {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-        for mut v in &mut texts {
-            *v = want;
         }
     }
 }
@@ -2500,7 +2501,7 @@ pub(super) fn ability_name(
     }
 }
 
-fn rank_name(
+pub(super) fn rank_name(
     def: &AbilityDef,
     level: u8,
     run: &Run,
@@ -2515,7 +2516,7 @@ fn rank_name(
     }
 }
 
-fn body(def: &AbilityDef, c: &Cast, lang: Locale) -> String {
+pub(super) fn body(def: &AbilityDef, c: &Cast, lang: Locale) -> String {
     if lang.zh() {
         zh_body(def, c)
     } else {
@@ -2802,7 +2803,7 @@ fn stat_label(stat: Stat) -> &'static str {
     }
 }
 
-fn passive_text(stat: Stat, v: f32, lang: Locale) -> String {
+pub(super) fn passive_text(stat: Stat, v: f32, lang: Locale) -> String {
     if lang.zh() {
         return format!("{} +{}。", zh_stat(stat), stat_value(stat, v));
     }
@@ -3036,6 +3037,11 @@ pub(super) fn icon_tooltip(
             .passives
             .get(i)
             .map(|&(p, level)| passive_tip(p, level, run.bonuses.extra(p.key), &stats, *lang)),
+        TipFor::Micro(action) => Some(vec![TipLine::new(
+            action.label(*lang, settings.sound_enabled),
+            GOLD,
+        )
+        .header()]),
         TipFor::Mobility => run.mobility().map(|m| {
             vec![
                 TipLine::new(

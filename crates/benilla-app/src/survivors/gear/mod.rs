@@ -68,6 +68,54 @@ pub(super) fn battle_gear(r: &Run, l: Locale) -> (String, String) {
     (armor, weapon)
 }
 
+/// Use the exact loadout captured at the pull, including a resumed run. The
+/// lobby may have switched presets, profiles or armour looks in the meantime.
+pub(super) fn equipment(r: &Run, l: Locale) -> Vec<(String, Color)> {
+    use super::panel::{GOLD, GREEN, MUTE, PALE};
+    let Some(hero) = r.avatar.as_ref().map(|a| &a.profile) else {
+        return Vec::new();
+    };
+    let Some(class) = data::CLASSES.iter().position(|c| c.id == r.class.id) else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for (index, count) in sets::counts(class, hero)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, n)| *n > 0)
+    {
+        rows.push((text(l, sets::TIER_NAMES[index]).to_owned(), GOLD));
+        for (threshold, bonus) in [2, 4].into_iter().zip(sets::BONUSES[index]) {
+            let color = if count >= threshold {
+                GREEN
+            } else {
+                Color::srgb_u8(136, 136, 136)
+            };
+            rows.push((
+                format!("({}/{threshold})  {}", count.min(threshold), text(l, bonus)),
+                color,
+            ));
+        }
+    }
+    for (slot, key) in hero.equipped_gear.iter().enumerate() {
+        let piece = key
+            .as_deref()
+            .and_then(|k| Piece::decode(class, k))
+            .filter(|p| p.slot == slot && p.owned(hero));
+        rows.push(if let Some(piece) = piece {
+            (piece.label(l, hero.race), PALE)
+        } else {
+            (format!("{}   –", text(l, sets::SLOT_NAMES[slot])), MUTE)
+        });
+    }
+    rows
+}
+pub(super) fn run_relics(run: &Run) -> Vec<Relic> {
+    let mut relics = run.bonuses.gear.relics.iter().copied().collect::<Vec<_>>();
+    relics.sort_unstable_by_key(|r| r.0);
+    relics
+}
+
 pub(super) fn practice_pool(class: usize) -> Vec<Relic> {
     (0..4)
         .flat_map(|group| codex::category(group, class))

@@ -193,7 +193,7 @@ impl Page {
                             "点击移动",
                             Switch(|s| &mut s.click_to_move),
                         ),
-                        ("Camera mode", "镜头模式", Field::Camera),
+                        ("Camera mode [V]", "镜头模式 [V]", Field::Camera),
                         ("Smart Camera", "智能视角", Switch(|s| &mut s.smart_camera)),
                         (
                             "Mouse zoom limit",
@@ -439,8 +439,8 @@ impl Page {
                 "各声道音量同时受主音量控制。",
             ),
             Self::Keys => t.t(
-                "Choose a letter, or F1–F12 for the boss key. W A S D C G M P are reserved.",
-                "点击后按字母键，老板键也支持 F1–F12。W A S D C G M P 为保留键。",
+                "C Character   P Spells   N Talents   M Map   V Camera   F Mobility   Esc Menu",
+                "C 人物    P 构筑    N 天赋    M 地图    V 视角    F 位移    Esc 菜单。老板键可用 F1–F12。",
             ),
             Self::Account => t.t(
                 "Paste a save code or old JSON. Review the account before replacing it.",

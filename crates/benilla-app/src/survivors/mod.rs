@@ -5,6 +5,7 @@
 //! off ([`crate::run_mode::CaptureMode`]).
 
 mod abilities;
+mod action_bar;
 mod apparitions;
 mod auto;
 mod cards;
@@ -26,6 +27,7 @@ mod hud;
 mod i18n;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod install;
+mod journal;
 mod math;
 mod menu;
 mod minimap;
@@ -72,6 +74,8 @@ impl Plugin for SurvivorsPlugin {
         app.insert_resource(crate::run_mode::CaptureMode)
             .add_plugins(grade::plugin)
             .add_plugins(skin::plugin)
+            .add_plugins(action_bar::plugin)
+            .add_plugins(journal::plugin)
             .init_state::<Phase>()
             .init_resource::<Rng>()
             .insert_resource(i18n::Locale::load())
@@ -230,7 +234,6 @@ impl Plugin for SurvivorsPlugin {
                     i18n::sync,
                     hud::apply_ui_scale,
                     hud::fill_art,
-                    hud::xp_hover,
                     hud::icon_tooltip,
                     hud::hero_plate,
                     chest::pin_position,

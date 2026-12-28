@@ -244,8 +244,10 @@ pub(super) fn privacy_key(label: &str) -> Option<KeyCode> {
         })
 }
 
+pub(super) const CHARACTER_KEY: KeyCode = KeyCode::KeyC;
+pub(super) const CAMERA_KEY: KeyCode = KeyCode::KeyV;
 pub(super) fn bindable(c: char) -> bool {
-    c.is_ascii_uppercase() && !"WASDCGMP".contains(c)
+    c.is_ascii_uppercase() && !"WASDCGMVPNF".contains(c)
 }
 
 impl SurvivorsSettings {
@@ -331,6 +333,21 @@ pub(super) fn persist(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn classic_keys_are_reserved_and_old_conflicts_are_migrated() {
+        assert_eq!(CHARACTER_KEY, KeyCode::KeyC);
+        assert_eq!(CAMERA_KEY, KeyCode::KeyV);
+        for c in "CVPNMF".chars() {
+            assert!(!bindable(c));
+            let mut s = SurvivorsSettings {
+                key_banked_levelup: c,
+                key_privacy: c.to_string(),
+                ..default()
+            };
+            s.normalize();
+            assert_eq!((s.key_banked_levelup, s.key_privacy), ('L', "F9".into()));
+        }
+    }
     #[test]
     fn performance_loads_v02_switches_and_round_trips_all_profiles() {
         use MobilePerf::*;

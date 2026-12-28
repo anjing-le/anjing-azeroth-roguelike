@@ -35,6 +35,7 @@ pub(super) fn plugin(app: &mut App) {
 #[derive(Component, Clone, Copy)]
 pub(super) enum Skin {
     Dialog,
+    Overlay,
     Panel,
     Tooltip,
     Button,
@@ -113,7 +114,16 @@ fn frame(p: &mut ChildSpawnerCommands, art: &Art, kind: Skin) {
             Color::srgba(0.12, 0.12, 0.23, 0.76),
         )
     } else {
-        (&art.wall, &art.stone, 20., Color::WHITE)
+        (
+            &art.wall,
+            &art.stone,
+            20.,
+            if matches!(kind, Skin::Overlay) {
+                Color::WHITE.with_alpha(0.52)
+            } else {
+                Color::WHITE
+            },
+        )
     };
     if let Some(bg) = bg {
         p.spawn((
@@ -127,7 +137,7 @@ fn frame(p: &mut ChildSpawnerCommands, art: &Art, kind: Skin) {
         p.spawn((layer(0.), ZIndex(-1), FocusPolicy::Pass))
             .with_children(|p| backdrop_border(p, edges, size, Color::WHITE));
     }
-    if matches!(kind, Skin::Dialog) {
+    if matches!(kind, Skin::Dialog | Skin::Overlay) {
         if let Some(header) = &art.header {
             p.spawn((
                 Node {

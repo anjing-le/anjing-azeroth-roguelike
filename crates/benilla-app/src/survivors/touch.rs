@@ -475,7 +475,7 @@ pub(super) enum Action {
     View,
 }
 
-fn shortcuts(
+pub(super) fn shortcuts(
     buttons: Query<(Entity, &Action)>,
     clicks: Res<crate::glue::GlueClicks>,
     prefs: Res<SurvivorsSettings>,
@@ -529,7 +529,7 @@ fn shortcuts(
             pad.cycle = true;
             return;
         }
-        Action::Pause => KeyCode::KeyP,
+        Action::Pause => KeyCode::Escape,
         Action::Map => KeyCode::KeyM,
         Action::Levels => settings::key(prefs.key_banked_levelup),
     };
@@ -1708,7 +1708,7 @@ mod tests {
         app.update();
         for (action, i, key) in [
             (Action::Levels, 2, KeyCode::KeyQ),
-            (Action::Pause, 0, KeyCode::KeyP),
+            (Action::Pause, 0, KeyCode::Escape),
         ] {
             let at = locate(&mut app, action, i);
             for phase in [Started, Ended] {

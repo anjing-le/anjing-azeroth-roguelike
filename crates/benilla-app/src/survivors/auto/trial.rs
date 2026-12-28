@@ -8,6 +8,7 @@ use crate::survivors::{
     endgame::Route,
     gear::loot_table::{TIMES, ZONES},
     hero,
+    hud::UiAction,
     menu::{ArmoryTab, MenuAction},
     perks, zones,
 };
@@ -195,6 +196,7 @@ pub(in crate::survivors) fn interact(
             Option<&perks::Action>,
             Option<&Control>,
             Option<&Route>,
+            Option<&UiAction>,
             &mut Interaction,
         ),
         With<Button>,
@@ -210,6 +212,7 @@ pub(in crate::survivors) fn interact(
         Shop(perks::Action),
         Card(Control),
         Path(Route),
+        Extract,
     }
     use Click::*;
     if auto.trial == Trial::Off {
@@ -285,7 +288,11 @@ pub(in crate::survivors) fn interact(
             exit.write(AppExit::Success);
             return;
         }
-        Phase::Playing | Phase::LevelUp
+        Phase::Paused if auto.trial == Trial::Endless && run.journey.floor >= 5 => {
+            keys.release(KeyCode::Escape);
+            Extract
+        }
+        Phase::Playing
             if auto.trial == Trial::Endless
                 && run.journey.floor >= 5
                 && run.elapsed - run.journey.floor_began > 4.5 =>
@@ -307,12 +314,15 @@ pub(in crate::survivors) fn interact(
         Phase::Portal if auto.wait > 1.3 => Path(Route::Cross),
         _ => return,
     };
-    let Some((_, _, _, _, mut mouse)) = buttons.iter_mut().find(|(m, p, c, r, _)| match &action {
-        Menu(t) => *m == Some(t),
-        Shop(t) => *p == Some(t),
-        Card(t) => *c == Some(t),
-        Path(t) => *r == Some(t),
-    }) else {
+    let Some((_, _, _, _, _, mut mouse)) =
+        buttons.iter_mut().find(|(m, p, c, r, u, _)| match &action {
+            Menu(t) => *m == Some(t),
+            Shop(t) => *p == Some(t),
+            Card(t) => *c == Some(t),
+            Path(t) => *r == Some(t),
+            Extract => *u == Some(&UiAction::Extract),
+        })
+    else {
         return;
     };
     *pressed = !*pressed;
@@ -392,9 +402,9 @@ pub(in crate::survivors) fn camera(
                 window,
             });
         }
-        9 => keys.press(KeyCode::KeyC),
-        10 => keys.release(KeyCode::KeyC),
-        11 => keys.press(KeyCode::KeyC),
+        9 => keys.press(super::super::settings::CAMERA_KEY),
+        10 => keys.release(super::super::settings::CAMERA_KEY),
+        11 => keys.press(super::super::settings::CAMERA_KEY),
         12 => {
             exit.write(AppExit::Success);
         }

@@ -118,7 +118,7 @@ struct Art {
 pub(super) struct MiniMap {
     zoom: usize,
     shown: bool,
-    big: bool,
+    pub(super) big: bool,
     image: Handle<Image>,
     art: Option<Art>,
     /// Decoded 256² tiles by ADT index, `None` where no art was authored, for the map `dir` names.
@@ -178,7 +178,7 @@ pub(super) fn spawn_cluster(root: &mut ChildSpawnerCommands, font: &Handle<Font>
     };
     root.spawn((
         FullMap,
-        GlobalZIndex(23),
+        ZIndex(23),
         Node {
             position_type: PositionType::Absolute,
             top: percent(50),
@@ -198,7 +198,27 @@ pub(super) fn spawn_cluster(root: &mut ChildSpawnerCommands, font: &Handle<Font>
             ..ImageNode::new(map.image.clone())
         },
         bevy::ui::FocusPolicy::Pass,
-    ));
+    ))
+    .with_children(|panel| {
+        panel
+            .spawn((
+                Node {
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..at(0., 475., 508., 33.)
+                },
+                BackgroundColor(Color::srgba(0., 0., 0., 0.72)),
+                bevy::ui::FocusPolicy::Pass,
+            ))
+            .with_child((
+                super::i18n::Words(
+                    "M Map   C Character   P Spells   N Talents   V Camera",
+                    "M 地图   C 人物   P 构筑   N 天赋   V 视角",
+                ),
+                super::hud::centered_bundle(font, "", 16., super::panel::GOLD),
+                bevy::ui::FocusPolicy::Pass,
+            ));
+    });
     root.spawn(Node {
         position_type: PositionType::Absolute,
         right: Val::Px(0.0),
