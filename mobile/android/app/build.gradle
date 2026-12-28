@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'com.anjing.azeroth.roguelike'
+    compileSdk 35
+    ndkVersion "28.2.13676358"
+    defaultConfig {
+        applicationId 'com.anjing.azeroth.roguelike'
+        minSdk 26 // cpal uses AAudio
+        targetSdk 35
+        versionCode providers.gradleProperty("versionCode").getOrElse("1").toInteger()
+        versionName providers.gradleProperty("versionName").getOrElse("dev")
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    // Only cargo-ndk output is staged. Data is supplied by the player at runtime.
+    sourceSets.main {
+        jniLibs.srcDirs = [providers.gradleProperty("nativeLibs").getOrElse("../../../target/mobile/android/jniLibs")]
+        assets.srcDirs = []
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // Signing happens outside Gradle, with the user's local key.
+    buildTypes.release { minifyEnabled false }
+}
+
+dependencies {
+    // Align AppCompat's legacy jdk7/jdk8 artifacts with the merged stdlib.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    // android-activity 0.6.1 provides the native glue. Do not link prefab as well.
+    implementation 'androidx.games:games-activity:4.4.0'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.documentfile:documentfile:1.0.1'
+}
