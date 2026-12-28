@@ -31,10 +31,27 @@ command -v xcodegen >/dev/null || { echo "Install XcodeGen: brew install xcodege
 work="$root/target/mobile/ios"
 mkdir -p "$work" "$root/target/mobile"
 # Ask rustc for this build's exact Apple frameworks and system libraries.
-CARGO_TERM_COLOR=never cargo rustc "${args[@]}" --release --crate-type staticlib -- --print native-static-libs 2>&1 | tee "$work/rust.log"
+CARGO_TERM_COLOR=never cargo rustc "${args[@]}" --release --crate-type staticlib \
+    --message-format=json-render-diagnostics -- --print native-static-libs \
+    2>&1 > "$work/artifacts.jsonl" | tee "$work/rust.log"
 native=$(sed -n 's/^.*native-static-libs: //p' "$work/rust.log" | tail -1)
 archive="$(cd "$CARGO_TARGET_DIR" && pwd)/$target/release/libwarcraft_survivors_mobile.a"
 [[ -n "$native" && -s "$archive" ]] || { echo "Missing Rust library or native linker flags." >&2; exit 1; }
+# mlua-sys requests static:-bundle=lua5.1. Its archive is deliberately
+# outside the Rust staticlib. Only use the path Cargo resolved for this build.
+lua_dir=$(python3 - "$work/artifacts.jsonl" <<'PYTHON'
+import json, pathlib, sys
+with open(sys.argv[1]) as messages:
+    for message in map(json.loads, messages):
+        if "static:-bundle=lua5.1" in message.get("linked_libs", []):
+            for directory in message["linked_paths"]:
+                path = pathlib.Path(directory.partition("=")[2])
+                if (path / "liblua5.1.a").is_file():
+                    print(path)
+                    sys.exit()
+raise SystemExit("Missing target Lua 5.1 archive")
+PYTHON
+)
 # Whitelist project inputs. Rebuilding after a signed build must never carry
 # an old provisioning profile into an unsigned app.
 stage=$(mktemp -d "$work/stage.XXXXXXXX")
@@ -48,12 +65,12 @@ fi
 xcodebuild -project "$stage/AzerothSurvivors.xcodeproj" -scheme AzerothSurvivors \
     -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
     -derivedDataPath "$stage/DerivedData" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-    "AZS_STATIC_LIB=$archive" "AZS_NATIVE_LIBS=$native" "MARKETING_VERSION=$version" \
+    "LIBRARY_SEARCH_PATHS=\"$lua_dir\"" "AZS_STATIC_LIB=$archive" "AZS_NATIVE_LIBS=$native" "MARKETING_VERSION=$version" \
     "CURRENT_PROJECT_VERSION=${AZS_BUILD_NUMBER:-1}" \
     "PRODUCT_BUNDLE_IDENTIFIER=${IOS_BUNDLE_ID:-com.anjing.azeroth.roguelike}" \
     "${signing[@]}" build
 app="$stage/DerivedData/Build/Products/Release-iphoneos/AzerothSurvivors.app"
-xcrun lipo -verify_arch arm64 "$app/AzerothSurvivors"
+xcrun lipo "$app/AzerothSurvivors" -verify_arch arm64
 if [[ -n "${IOS_TEAM_ID:-}" ]]; then
     codesign --verify --strict "$app"
     test -s "$app/embedded.mobileprovision"
