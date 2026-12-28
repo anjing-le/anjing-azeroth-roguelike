@@ -6,6 +6,7 @@ mod planner;
 mod quartermaster;
 pub(super) use quartermaster::tomes_button;
 mod sets;
+pub(in crate::survivors) use sets::apply as apply_preview;
 mod solver;
 #[cfg(test)]
 mod tests;
@@ -137,6 +138,17 @@ pub(super) struct Loadout {
     mutations: HashMap<u32, Mutation>,
     relics: HashSet<Relic>,
     receipts: std::collections::VecDeque<Receipt>,
+}
+
+impl Loadout {
+    pub(in crate::survivors) fn relic_list(&self) -> Vec<Relic> {
+        let mut out: Vec<Relic> = self.relics.iter().copied().collect();
+        out.sort_unstable_by_key(|r| r.0);
+        out
+    }
+    pub(in crate::survivors) fn relic_count(&self) -> usize {
+        self.relics.len()
+    }
 }
 
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]

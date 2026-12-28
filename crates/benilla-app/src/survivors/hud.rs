@@ -22,6 +22,7 @@ const EDGE: Color = Color::srgb(0.55, 0.45, 0.25);
 const BUTTON: Color = Color::srgba(0.18, 0.06, 0.04, 0.95);
 const BUTTON_HOT: Color = Color::srgba(0.36, 0.12, 0.06, 0.98);
 const DIM: Color = Color::srgb(0.6, 0.6, 0.6);
+#[allow(dead_code)]
 pub(super) const DIM_GREY: Color = DIM;
 pub(super) const GOLD_TONE: Color = GOLD;
 
@@ -86,6 +87,8 @@ pub(super) struct PassiveRow;
 pub(super) struct OfferRow;
 /// The line under LEVEL UP: which level this is.
 #[derive(Component)]
+pub(super) struct LevelBadge;
+#[derive(Component)]
 pub(super) struct LevelUpSub;
 #[derive(Component)]
 pub(super) struct OfferTitle;
@@ -133,9 +136,24 @@ pub(super) struct OverLine;
 #[derive(Component)]
 pub(super) struct OverStat(usize);
 
+#[derive(Component)]
+pub(super) struct StartPrompt;
+#[derive(Component)]
+pub(super) struct StartPromptText;
+#[derive(Component)]
+pub(super) struct LeftBuildBar;
+#[derive(Component)]
+pub(super) struct LeftSpellRow;
+#[derive(Component)]
+pub(super) struct LeftRelicRow;
+#[derive(Component)]
+pub(super) struct ChatLogBox;
+
 /// An icon slot filled from the spell's `SpellIcon` once the client data is up.
 #[derive(Component)]
 pub(super) struct SpellIcon(pub(super) u32);
+#[derive(Component)]
+pub(super) struct ItemIcon(pub(super) u32);
 #[derive(Component)]
 pub(super) struct IconDone;
 
@@ -174,6 +192,7 @@ pub(super) struct ArtDone;
 pub(super) enum TipFor {
     Ability(usize),
     Passive(usize),
+    Relic(usize),
     Micro(super::action_bar::Action),
     Mobility,
 }
@@ -200,6 +219,7 @@ pub(super) enum UiAction {
 pub(super) struct BaseColor(Color);
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 pub(super) enum Choice {
     NewAbility(&'static AbilityDef),
     Upgrade(usize, u8),
@@ -497,6 +517,74 @@ pub(super) fn setup_hud(
             minimap::spawn_cluster(root, f, &map);
             super::zones::ui::campaign(root, f);
             super::player_frame::spawn(root, f);
+            // Center-screen "Move to begin." prompt (1:1 Azeroth Survivors).
+            root.spawn((
+                StartPrompt,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(0.0),
+                    right: Val::Percent(0.0),
+                    top: Val::Percent(36.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Visibility::Hidden,
+                bevy::ui::FocusPolicy::Pass,
+            ))
+            .with_child((
+                StartPromptText,
+                centered(f, "Move to begin.", 42.0, Color::srgb(0.95, 0.85, 0.52)),
+                bevy::ui::FocusPolicy::Pass,
+            ));
+            // Left-side 2-row spell & relic overview under the portrait (desktop, 1:1 Azeroth Survivors).
+            root.spawn((
+                LeftBuildBar,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(10.),
+                    top: px(112.),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(5.),
+                    ..default()
+                },
+                bevy::ui::FocusPolicy::Pass,
+            ))
+            .with_children(|col| {
+                col.spawn((
+                    LeftSpellRow,
+                    Node {
+                        column_gap: px(4.),
+                        ..default()
+                    },
+                    bevy::ui::FocusPolicy::Pass,
+                ));
+                col.spawn((
+                    LeftRelicRow,
+                    Node {
+                        column_gap: px(4.),
+                        row_gap: px(4.),
+                        flex_wrap: FlexWrap::Wrap,
+                        max_width: px(260.),
+                        ..default()
+                    },
+                    bevy::ui::FocusPolicy::Pass,
+                ));
+            });
+            // Bottom-left classic WoW transparent combat/event chat feed (desktop, 1:1 Azeroth Survivors).
+            root.spawn((
+                ChatLogBox,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(12.),
+                    bottom: px(76.),
+                    width: px(390.),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(2.),
+                    ..default()
+                },
+                bevy::ui::FocusPolicy::Pass,
+            ));
             let size = super::hud_layout::MOVE;
             root.spawn((
                 MobilitySlot,
@@ -733,14 +821,35 @@ pub(super) fn setup_hud(
                 bevy::ui::FocusPolicy::Pass,
             ));
             root.spawn((
+                Node {
+                    padding: UiRect::axes(px(12.), px(3.)),
+                    border: UiRect::all(px(1.)),
+                    border_radius: BorderRadius::all(px(3.)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.75, 0.56, 0.16, 0.25)),
+                BorderColor::all(GOLD.with_alpha(0.75)),
+                bevy::ui::FocusPolicy::Pass,
+            ))
+            .with_child((
+                LevelBadge,
+                PhoneText(13., 18.),
+                centered(f, "LEVEL 2", 13.0, GOLD),
+            ));
+            root.spawn((
                 OfferTitle,
-                PhoneText(52., 38.),
-                centered(f, "LEVEL UP", 52.0, GOLD),
+                PhoneText(48., 36.),
+                centered(f, "LEVEL UP!", 48.0, GOLD),
             ));
             root.spawn((
                 LevelUpSub,
-                PhoneText(16., 21.),
-                centered(f, "Choose your power", 16.0, Color::srgb(0.85, 0.78, 0.6)),
+                PhoneText(15., 20.),
+                centered(
+                    f,
+                    "Choose a spell. Its rarity determines its power.",
+                    15.0,
+                    Color::srgb(0.85, 0.78, 0.6),
+                ),
             ));
             root.spawn((
                 OfferRow,
@@ -799,7 +908,11 @@ pub(super) fn setup_hud(
                 BackgroundColor(super::panel::DARK),
             ))
             .with_children(|root| {
-                root.spawn((Words("Paused", "游戏暂停"), centered(f, "", 30.0, GOLD)));
+                root.spawn((Words("Menu", "菜单"), centered(f, "", 36.0, GOLD)));
+                root.spawn((
+                    Words("Press Esc to resume", "按 Esc 键返回"),
+                    centered(f, "", 14., DIM),
+                ));
                 root.spawn((
                     super::resume::ErrorLabel,
                     centered(f, "", 15., Color::srgb(1., 0.39, 0.18)),
@@ -1097,18 +1210,8 @@ fn choices_for(run: &Run, rng: &mut Rng, keep: &[Choice]) -> Vec<Choice> {
             }
         }
     }
-    for (i, (_, level)) in run.passives.iter().enumerate() {
-        if *level < u8::MAX {
-            pool.push((Choice::UpPassive(i, level + 1), 0.8));
-        }
-    }
-    if run.passives.len() < data::MAX_PASSIVES {
-        for p in data::PASSIVES {
-            if !run.passives.iter().any(|(q, _)| q.key == p.key) {
-                pool.push((Choice::NewPassive(p), 0.5));
-            }
-        }
-    }
+    // Level-up drafts deal pure class spells (matching Azeroth Survivors), leaving global stat
+    // bonuses to relics/rings/trinkets/gear/talents. Passives remain supported for legacy saves.
     let count = if run.picks == 0 && run.bonuses.first_four {
         4
     } else {
@@ -1249,9 +1352,26 @@ pub(super) fn offer_title(
     lang: Res<Locale>,
     offer: Res<Offer>,
     run: Res<Run>,
-    mut hint: Query<&mut Text, (With<OfferHint>, Without<OfferTitle>, Without<LevelUpSub>)>,
-    mut title: Query<&mut Text, With<OfferTitle>>,
-    mut sub: Query<&mut Text, (With<LevelUpSub>, Without<OfferTitle>)>,
+    mut badge_q: Query<
+        &mut Text,
+        (
+            With<LevelBadge>,
+            Without<OfferHint>,
+            Without<OfferTitle>,
+            Without<LevelUpSub>,
+        ),
+    >,
+    mut hint: Query<
+        &mut Text,
+        (
+            With<OfferHint>,
+            Without<OfferTitle>,
+            Without<LevelUpSub>,
+            Without<LevelBadge>,
+        ),
+    >,
+    mut title: Query<&mut Text, (With<OfferTitle>, Without<LevelBadge>)>,
+    mut sub: Query<&mut Text, (With<LevelUpSub>, Without<OfferTitle>, Without<LevelBadge>)>,
 ) {
     if !offer.is_changed() && !lang.is_changed() && !touch.is_changed() {
         return;
@@ -1299,25 +1419,34 @@ pub(super) fn offer_title(
     let level = run
         .level
         .saturating_sub(run.pending_levels.saturating_sub(1));
-    let style = run.style().name;
-    let (t, s) = match offer.kind {
+    let (b, t, s) = match offer.kind {
         OfferKind::LevelUp => (
-            lang.text("LEVEL UP", "等级提升"),
             if lang.zh() {
-                format!("{} · 等级 {level} · 选择一项强化", style.1)
+                format!("等级 {level}")
             } else {
-                format!("{} · Level {level} · Choose your power", style.0)
+                format!("LEVEL {level}")
             },
+            lang.text("LEVEL UP!", "升级！"),
+            lang.text(
+                "Choose a spell. Its rarity determines its power.",
+                "选择一个法术。它的稀有度决定了它的强度。",
+            )
+            .to_owned(),
         ),
         OfferKind::SilverRare => (
+            lang.text("RARE", "稀有").to_owned(),
             lang.text("RARE ELITE", "银龙战利品"),
             super::rare::subtitle(*lang),
         ),
         OfferKind::BossChest => (
+            lang.text("CHEST", "宝箱").to_owned(),
             lang.text("BOSS CHEST", "领主宝箱"),
             run.bonuses.gear.receipt(*lang, run.race, spells.as_deref()),
         ),
     };
+    if let Ok(mut text) = badge_q.single_mut() {
+        text.0 = b;
+    }
     if let Ok(mut text) = title.single_mut() {
         text.0 = t.into();
     }
@@ -1517,9 +1646,14 @@ pub(super) struct CardText {
     pub spell: u32,
     pub name: String,
     pub tag: String,
+    #[allow(dead_code)]
     pub tag_color: Color,
+    pub corner: String,
+    pub corner_new: bool,
+    pub footer: String,
     pub desc: String,
     /// `(rank now, awarded rank, top rank)`, for the pips; `None` for the healthstone.
+    #[allow(dead_code)]
     pub ranks: Option<(u8, u8, u8)>,
 }
 
@@ -1554,6 +1688,14 @@ pub(super) fn describe_card(
             name: ability_name(def, spells, lang),
             tag: class.into(),
             tag_color: new,
+            corner: lang.text("NEW", "新").into(),
+            corner_new: true,
+            footer: format!(
+                "{} · {}/{}",
+                lang.text("Uses spell slot", "占用法术栏位"),
+                (run.abilities.len() + 1).min(data::MAX_ABILITIES),
+                data::MAX_ABILITIES
+            ),
             desc: body(def, &after(def, 1), lang),
             ranks: None,
         },
@@ -1635,6 +1777,9 @@ pub(super) fn describe_card(
                 name: rank_name(o.def, next, run, spells, lang),
                 tag: format!("{class}  Lv {} » {next}", o.level),
                 tag_color: Color::WHITE,
+                corner: format!("{} {next}", lang.text("Lv", "等级")),
+                corner_new: false,
+                footer: lang.text("Empowers your spell", "强化你已掌握的法术").into(),
                 desc: lines.join("\n"),
                 ranks: None,
             }
@@ -1644,6 +1789,9 @@ pub(super) fn describe_card(
             name: lang.text(p.name, i18n::passive(p.key)).into(),
             tag: boon.into(),
             tag_color: new,
+            corner: lang.text("NEW", "新").into(),
+            corner_new: true,
+            footer: lang.text("Passive boon", "通用被动强化").into(),
             desc: passive_text(p.stat, p.per_level * factor, lang),
             ranks: None,
         },
@@ -1655,6 +1803,9 @@ pub(super) fn describe_card(
                 name: lang.text(p.name, i18n::passive(p.key)).into(),
                 tag: format!("{boon}  Lv {level} » {next}"),
                 tag_color: Color::WHITE,
+                corner: format!("{} {next}", lang.text("Lv", "等级")),
+                corner_new: false,
+                footer: lang.text("Empowers your boon", "强化已有被动").into(),
                 desc: format!(
                     "{}\n{} » {}",
                     lang.text(stat_label(p.stat), zh_stat(p.stat)),
@@ -1669,6 +1820,9 @@ pub(super) fn describe_card(
             name: lang.text("Lord's Blessing", "领主赐福").into(),
             tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
+            corner: lang.text("BOON", "赐福").into(),
+            corner_new: false,
+            footer: lang.text("Permanent this run", "本局永久生效").into(),
             desc: lang
                 .text(
                     "+10% damage, +15% maximum health. Restores all health.",
@@ -1682,6 +1836,9 @@ pub(super) fn describe_card(
             name: lang.text("Lord's Might", "领主之力").into(),
             tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
+            corner: lang.text("BOON", "赐福").into(),
+            corner_new: false,
+            footer: lang.text("Permanent this run", "本局永久生效").into(),
             desc: lang
                 .text(
                     "+20% damage. Restores all health.",
@@ -1695,6 +1852,9 @@ pub(super) fn describe_card(
             name: lang.text("Lord's Fortitude", "领主坚韧").into(),
             tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
+            corner: lang.text("BOON", "赐福").into(),
+            corner_new: false,
+            footer: lang.text("Permanent this run", "本局永久生效").into(),
             desc: lang
                 .text(
                     "+30% maximum health. Restores all health.",
@@ -1708,6 +1868,9 @@ pub(super) fn describe_card(
             name: lang.text("Healthstone", "治疗石").into(),
             tag: lang.text("Restore", "恢复").into(),
             tag_color: Color::WHITE,
+            corner: lang.text("HEAL", "恢复").into(),
+            corner_new: false,
+            footer: lang.text("Instant restore", "立即恢复生命").into(),
             desc: lang
                 .text(
                     "Everything is mastered. Restores all health.",
@@ -1925,38 +2088,302 @@ pub(super) fn refresh_hud(
 }
 
 /// Fill icon slots from `SpellIcon.dbc` once the client data and the asset reader are up.
+#[derive(Default)]
+pub(super) struct ExtrasCache {
+    build: Option<(u32, usize, Locale, bool)>,
+    chat: Option<(u32, bool, Locale, bool)>,
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn refresh_extras(
+    mut commands: Commands,
+    phase: Res<State<Phase>>,
+    run: Res<Run>,
+    selection: Res<Selection>,
+    font: Res<HudFont>,
+    lang: Res<Locale>,
+    settings: Res<SurvivorsSettings>,
+    touch: Res<super::touch::TouchUi>,
+    mut prompt: Query<&mut Visibility, With<StartPrompt>>,
+    mut prompt_text: Query<&mut Text, With<StartPromptText>>,
+    mut left_bar: Query<
+        &mut Visibility,
+        (
+            With<LeftBuildBar>,
+            Without<StartPrompt>,
+            Without<ChatLogBox>,
+        ),
+    >,
+    left_rows: Query<(Entity, Has<LeftSpellRow>), Or<(With<LeftSpellRow>, With<LeftRelicRow>)>>,
+    mut chat_box: Query<
+        (Entity, &mut Visibility),
+        (
+            With<ChatLogBox>,
+            Without<StartPrompt>,
+            Without<LeftBuildBar>,
+        ),
+    >,
+    mut sweeps: ResMut<Assets<SweepUiMaterial>>,
+    mut cache: Local<ExtrasCache>,
+) {
+    let phone = touch.mobile_layout();
+    let playing = *phase.get() == Phase::Playing;
+    if let Ok(mut vis) = prompt.single_mut() {
+        let want = if playing && run.awaiting_move {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+    }
+    if let Ok(mut t) = prompt_text.single_mut() {
+        let want = lang.text("Move to begin.", "移动以开始。");
+        if t.0 != want {
+            t.0 = want.into();
+        }
+    }
+    if let Ok(mut vis) = left_bar.single_mut() {
+        let want = if !phone && matches!(*phase.get(), Phase::Playing | Phase::LevelUp) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+    }
+    let f = font.get(*lang);
+    let build_key = (run.version, run.bonuses.gear.relic_count(), *lang, phone);
+    if !phone && *phase.get() != Phase::Menu && cache.build != Some(build_key) {
+        cache.build = Some(build_key);
+        for (row, is_spells) in &left_rows {
+            commands.entity(row).despawn_related::<Children>();
+            if is_spells {
+                commands.entity(row).with_children(|r| {
+                    for (i, o) in run.abilities.iter().enumerate() {
+                        let sp = if run.evolved_pain(o.def, o.level) {
+                            super::styles::TOUCH
+                        } else {
+                            o.def.spell
+                        };
+                        let size = 36.;
+                        r.spawn((slot_node(size), Interaction::default(), TipFor::Ability(i)))
+                            .with_children(|slot| {
+                                super::action_bar::quick_frame(slot, size);
+                                slot.spawn(icon(sp, size - 6.));
+                                let handle = sweeps.add(SweepUiMaterial { sweep: 0.0 });
+                                slot.spawn((
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        width: Val::Percent(100.0),
+                                        height: Val::Percent(100.0),
+                                        ..default()
+                                    },
+                                    MaterialNode(handle.clone()),
+                                    AbilitySweep { handle, index: i },
+                                ));
+                                slot.spawn(Node {
+                                    position_type: PositionType::Absolute,
+                                    right: px(2.),
+                                    bottom: px(0.),
+                                    ..default()
+                                })
+                                .with_child(text(f, o.level.to_string(), 11.0, Color::WHITE));
+                            });
+                    }
+                });
+            } else {
+                commands.entity(row).with_children(|r| {
+                    for (i, relic) in run.bonuses.gear.relic_list().into_iter().take(12).enumerate()
+                    {
+                        let size = 34.;
+                        let edge = if relic.skill().is_some() {
+                            super::cards::LEGENDARY
+                        } else {
+                            super::cards::RARE
+                        };
+                        r.spawn((
+                            Interaction::default(),
+                            TipFor::Relic(i),
+                            Node {
+                                width: px(size),
+                                height: px(size),
+                                border: UiRect::all(px(1.5)),
+                                border_radius: BorderRadius::all(px(3.)),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.03, 0.03, 0.04, 0.9)),
+                            BorderColor::all(edge),
+                        ))
+                        .with_children(|slot| {
+                            let inner = Node {
+                                width: px(size - 5.),
+                                height: px(size - 5.),
+                                ..default()
+                            };
+                            if let Some(def) = relic.skill() {
+                                slot.spawn((
+                                    inner,
+                                    ImageNode {
+                                        color: Color::NONE,
+                                        ..default()
+                                    },
+                                    SpellIcon(def.spell),
+                                ));
+                            } else if let Some(disp) = relic.display() {
+                                slot.spawn((
+                                    inner,
+                                    ImageNode {
+                                        color: Color::NONE,
+                                        ..default()
+                                    },
+                                    ItemIcon(disp),
+                                ));
+                            }
+                        });
+                    }
+                });
+            }
+        }
+    }
+    if let Ok((box_e, mut vis)) = chat_box.single_mut() {
+        let show = !phone && matches!(*phase.get(), Phase::Playing | Phase::LevelUp);
+        let want = if show {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+        let chat_key = (run.chat_ver, run.awaiting_move, *lang, show);
+        if show && cache.chat != Some(chat_key) {
+            cache.chat = Some(chat_key);
+            commands.entity(box_e).despawn_related::<Children>();
+            commands.entity(box_e).with_children(|c| {
+                let hero_name = run
+                    .avatar
+                    .as_ref()
+                    .map(|a| a.profile.name.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("");
+                let intro = if lang.zh() {
+                    format!(
+                        "{}{}{}进入了{}。{}",
+                        lang.race(run.race),
+                        lang.class(run.class),
+                        hero_name,
+                        lang.map(selection.map_def()),
+                        if run.awaiting_move {
+                            "移动以开始。"
+                        } else {
+                            ""
+                        }
+                    )
+                } else {
+                    format!(
+                        "{} {} {} entered {}.{}",
+                        lang.race(run.race),
+                        lang.class(run.class),
+                        hero_name,
+                        lang.map(selection.map_def()),
+                        if run.awaiting_move {
+                            " Move to begin."
+                        } else {
+                            ""
+                        }
+                    )
+                };
+                c.spawn(text(f, intro, 12.5, Color::srgb(0.95, 0.90, 0.42)));
+                for &notice in &run.chat_log {
+                    let msg = lang.notice(notice, settings.click_to_open_chest);
+                    let col = match notice {
+                        super::Notice::Approaching(_) | super::Notice::Frenzy => {
+                            Color::srgb(1.0, 0.34, 0.28)
+                        }
+                        super::Notice::Relic(r) if r.skill().is_some() => super::cards::LEGENDARY,
+                        _ => Color::srgb(0.96, 0.92, 0.46),
+                    };
+                    c.spawn(text(f, msg, 12.5, col));
+                }
+            });
+        }
+    }
+    if *phase.get() == Phase::Menu {
+        cache.build = None;
+        cache.chat = None;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn fill_icons(
     mut commands: Commands,
     mut slots: Query<(Entity, &mut ImageNode, &SpellIcon), Without<IconDone>>,
+    mut item_slots: Query<
+        (Entity, &mut ImageNode, &ItemIcon),
+        (Without<IconDone>, Without<SpellIcon>),
+    >,
     spells: Option<Res<crate::ui_action::Spells>>,
+    items: Option<Res<crate::entities::ItemDisplays>>,
     mut assets: Option<ResMut<benilla_assets::WorldAssets>>,
     mut images: ResMut<Assets<Image>>,
     mut cache: Local<HashMap<u32, Handle<Image>>>,
+    mut item_cache: Local<HashMap<u32, Handle<Image>>>,
 ) {
-    let (Some(spells), Some(assets)) = (spells.as_deref(), assets.as_deref_mut()) else {
+    let Some(assets) = assets.as_deref_mut() else {
         return;
     };
-    for (e, mut img, icon) in &mut slots {
-        let handle = match cache.get(&icon.0) {
-            Some(h) => Some(h.clone()),
-            None => {
-                let path = spells
-                    .catalog
-                    .get(icon.0)
-                    .and_then(|d| d.icon.clone())
-                    .unwrap_or_else(|| "Interface\\Icons\\INV_Misc_QuestionMark".into());
-                let h = assets.sprite_texture(&format!("{path}.blp"), &mut images);
-                if let Some(h) = &h {
-                    cache.insert(icon.0, h.clone());
+    if let Some(spells) = spells.as_deref() {
+        for (e, mut img, icon) in &mut slots {
+            let handle = match cache.get(&icon.0) {
+                Some(h) => Some(h.clone()),
+                None => {
+                    let path = spells
+                        .catalog
+                        .get(icon.0)
+                        .and_then(|d| d.icon.clone())
+                        .unwrap_or_else(|| "Interface\\Icons\\INV_Misc_QuestionMark".into());
+                    let h = assets.sprite_texture(&format!("{path}.blp"), &mut images);
+                    if let Some(h) = &h {
+                        cache.insert(icon.0, h.clone());
+                    }
+                    h
                 }
-                h
+            };
+            if let Some(h) = handle {
+                img.image = h;
+                img.color = Color::WHITE;
             }
-        };
-        if let Some(h) = handle {
-            img.image = h;
-            img.color = Color::WHITE;
+            commands.entity(e).insert(IconDone);
         }
-        commands.entity(e).insert(IconDone);
+    }
+    if let Some(items) = items.as_deref() {
+        for (e, mut img, icon) in &mut item_slots {
+            let handle = match item_cache.get(&icon.0) {
+                Some(h) => Some(h.clone()),
+                None => {
+                    let path = items
+                        .catalog
+                        .get(icon.0)
+                        .and_then(|d| d.icon.clone())
+                        .unwrap_or_else(|| "Interface\\Icons\\INV_Misc_QuestionMark".into());
+                    let h = assets.sprite_texture(&format!("{path}.blp"), &mut images);
+                    if let Some(h) = &h {
+                        item_cache.insert(icon.0, h.clone());
+                    }
+                    h
+                }
+            };
+            if let Some(h) = handle {
+                img.image = h;
+                img.color = Color::WHITE;
+            }
+            commands.entity(e).insert(IconDone);
+        }
     }
 }
 
@@ -2989,6 +3416,18 @@ pub(super) fn icon_tooltip(
             .passives
             .get(i)
             .map(|&(p, level)| passive_tip(p, level, run.bonuses.extra(p.key), &stats, *lang)),
+        TipFor::Relic(i) => run.bonuses.gear.relic_list().get(i).copied().map(|r| {
+            let col = if r.skill().is_some() {
+                super::cards::LEGENDARY
+            } else {
+                super::cards::RARE
+            };
+            let mut out = vec![TipLine::new(r.name(*lang), col).header()];
+            for line in r.effect(*lang).lines() {
+                out.push(TipLine::new(line, Color::srgb(0.25, 1.0, 0.42)));
+            }
+            out
+        }),
         TipFor::Micro(action) => Some(vec![TipLine::new(
             action.label(*lang, settings.sound_enabled),
             GOLD,

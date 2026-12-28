@@ -129,11 +129,11 @@ impl Affixes {
     }
     pub fn valid(self, rank: u8) -> bool {
         let n = u16::from(rank);
-        self.power <= n * 26
+        self.power <= n * 32
             && self.targets <= n * 2
-            && self.haste <= n * 11
-            && self.area <= n * 20
-            && self.crit <= n * 9
+            && self.haste <= n * 22
+            && self.area <= n * 27
+            && self.crit <= n * 15
     }
     pub fn percent(n: u16) -> f32 {
         f32::from(n) * 0.01
@@ -159,19 +159,17 @@ impl Luck {
         self.time + self.danger + self.bonus
     }
 
-    /// Choose only effects this cast actually consumes. Support spells can
-    /// roll a critical heal/absorb/extension, never extra enemies or area.
+    /// Choose one clean, quality-driven stat roll matching Azeroth Survivors' single-affix cards.
     pub fn affixes(self, def: &AbilityDef, grade: Rarity, rng: &mut Rng) -> Affixes {
         use Rarity::*;
         use Stat::*;
         let luck = self.total().clamp(0., 2.);
-        let (count, tier) = match grade {
-            Common => (1, 0),
-            Uncommon if rng.f32() < 0.30 + 0.30 * luck => (2, 1),
-            Uncommon => (1, 1),
-            Rare => (2, 2),
-            Epic => (2 + usize::from(rng.f32() < 0.40 + 0.25 * luck), 3),
-            Legendary => (3, 4),
+        let tier = match grade {
+            Common => 0,
+            Uncommon => 1,
+            Rare => 2,
+            Epic => 3,
+            Legendary => 4,
         };
         let mut eligible = vec![Power, Haste, Crit];
         if matches!(
@@ -184,17 +182,15 @@ impl Luck {
             eligible.push(Area);
         }
         let mut result = Affixes::default();
-        for _ in 0..count {
-            let stat = eligible.swap_remove(rng.index(eligible.len()));
-            let high = rng.f32() < 0.15 + 0.30 * luck;
-            let premium = u16::from(high || grade == Legendary);
-            match stat {
-                Power => result.power = [5, 8, 12, 17, 24][tier] + 2 * premium,
-                Haste => result.haste = [2, 3, 5, 7, 10][tier] + premium,
-                Crit => result.crit = [2, 3, 4, 6, 8][tier] + premium,
-                Area => result.area = [4, 6, 9, 13, 18][tier] + 2 * premium,
-                Targets => result.targets = 1 + u16::from(tier >= 3 && (tier == 4 || premium == 1)),
-            }
+        let stat = eligible.swap_remove(rng.index(eligible.len()));
+        let high = rng.f32() < 0.20 + 0.30 * luck;
+        let premium = u16::from(high || grade == Legendary);
+        match stat {
+            Power => result.power = [8, 12, 16, 22, 30][tier] + 2 * premium,
+            Haste => result.haste = [4, 7, 11, 15, 20][tier] + 2 * premium,
+            Crit => result.crit = [3, 5, 7, 10, 14][tier] + premium,
+            Area => result.area = [6, 10, 14, 19, 25][tier] + 2 * premium,
+            Targets => result.targets = 1 + u16::from(tier == 4 && premium == 1),
         }
         result
     }
@@ -249,16 +245,10 @@ mod tests {
         let lucky = Luck::new(600., 5, 10, 0.7, false);
         let mut rng = Rng(0x514A832);
         for d in data::ABILITIES {
-            for (grade, min, max) in [
-                (Common, 1, 1),
-                (Uncommon, 1, 2),
-                (Rare, 2, 2),
-                (Epic, 2, 3),
-                (Legendary, 3, 3),
-            ] {
+            for grade in [Common, Uncommon, Rare, Epic, Legendary] {
                 for _ in 0..32 {
                     let a = ordinary.affixes(d, grade, &mut rng);
-                    assert!((min..=max).contains(&a.entries().count()), "{}", d.key);
+                    assert_eq!(a.entries().count(), 1, "{}", d.key);
                     assert!(a.valid(1));
                     if d.radius == 0. {
                         assert_eq!(a.area, 0);
@@ -282,10 +272,9 @@ mod tests {
             }
             stats
         };
-        for grade in [Uncommon, Epic] {
-            assert!(samples(lucky, grade).0 > samples(ordinary, grade).0 + 400);
+        for grade in [Uncommon, Rare, Epic] {
+            assert!(samples(lucky, grade).1 > samples(ordinary, grade).1);
         }
-        assert!(samples(lucky, Rare).1 > samples(ordinary, Rare).1);
     }
 
     #[test]

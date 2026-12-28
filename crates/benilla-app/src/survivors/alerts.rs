@@ -24,6 +24,7 @@ impl Run {
     pub(super) fn alert(&mut self,n:Notice){
         debug_assert!(n.raid());
         self.banners.push_front((n,DURATION));
+        self.push_chat(n);
         // Multiple simultaneous bosses produce only one warning sound.
         self.sounds.raid=true;
     }

@@ -280,7 +280,7 @@ pub(super) fn drive_hero(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     phase: Res<State<Phase>>,
-    run: Res<Run>,
+    mut run: ResMut<Run>,
     selection: Res<Selection>,
     rig: Res<CamRig>,
     aim: Res<AimPoint>,
@@ -376,6 +376,9 @@ pub(super) fn drive_hero(
                 };
             }
             if dir != Vec3::ZERO && dt > 0.0 {
+                if playing && run.awaiting_move {
+                    run.awaiting_move = false;
+                }
                 let dir = dir.normalize();
                 let speed = run.stats().speed * run.haste_mult() * run.ride.multiplier() * throttle;
                 pos += dir * speed * dt;
@@ -591,6 +594,9 @@ pub(super) fn hero_vitals(
         if *t > 3.0 {
             next.set(Phase::GameOver);
         }
+        return;
+    }
+    if run.awaiting_move {
         return;
     }
     run.elapsed += dt;

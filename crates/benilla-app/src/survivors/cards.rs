@@ -30,15 +30,14 @@ pub(super) use super::draft::Rarity;
 
 pub(super) fn badge(stat: super::draft::Stat, n: u16, lang: Locale) -> (String, Color) {
     use super::draft::Stat::*;
-    let (name, hex) = match stat {
-        Power => (lang.text("Power", "强度"), 0xff8155),
-        Targets => (lang.text("Foes", "目标"), 0x61cdfc),
-        Haste => (lang.text("Haste", "急速"), 0xffde58),
-        Area => (lang.text("Area", "范围"), 0x60e6a1),
-        Crit => (lang.text("Crit", "暴击"), 0xdc99ff),
+    let text = match stat {
+        Power => format!("+{n}% {}", lang.text("Damage", "伤害")),
+        Targets => format!("+{n} {}", lang.text("Target", "目标")),
+        Haste => format!("-{n}% {}", lang.text("Cooldown", "冷却时间")),
+        Area => format!("+{n}% {}", lang.text("Area", "范围")),
+        Crit => format!("+{n}% {}", lang.text("Crit Chance", "暴击几率")),
     };
-    let unit = if stat == Targets { "" } else { "%" };
-    (format!("{name}+{n}{unit}"), hud::rgb(hex))
+    (text, Color::srgb(0.18, 1.0, 0.36))
 }
 
 impl Rarity {
@@ -246,30 +245,61 @@ pub(super) fn deal_cards(
                     ),
                     bevy::ui::FocusPolicy::Pass,
                 ));
-                // The key and the rarity on one line along the top.
+                // Top row: circular key badge on left, crisp NEW / Lv N badge on right (1:1 Azeroth Survivors).
                 c.spawn(Node {
                     width: Val::Percent(100.0),
                     justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
                     ..default()
                 })
                 .with_children(|top| {
-                    top.spawn(hud::text_bundle(
+                    top.spawn((
+                        Node {
+                            width: px(if phone { 26. } else { 22. }),
+                            height: px(if phone { 26. } else { 22. }),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(px(1.)),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.08, 0.08, 0.09, 0.85)),
+                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.25)),
+                    ))
+                    .with_child(hud::text_bundle(
                         f,
                         format!("{}", i + 1),
-                        if phone { 19. } else { 15. },
-                        hud::DIM_GREY,
+                        if phone { 16. } else { 13. },
+                        Color::srgb(0.82, 0.82, 0.82),
                     ));
-                    let label = match choice.power(&run) {
-                        Some(hud::Power::Passive(_)) => {
-                            format!("{} ×{:.2}", rarity.label(*lang), rarity.factor())
-                        }
-                        _ => rarity.label(*lang).to_owned(),
+                    let (bg, fg, bd) = if card.corner_new {
+                        (
+                            if rarity == Rarity::Uncommon {
+                                rc
+                            } else {
+                                Color::srgb(0.95, 0.95, 0.95)
+                            },
+                            Color::srgb(0.05, 0.05, 0.05),
+                            rc.with_alpha(0.8),
+                        )
+                    } else {
+                        (rc.with_alpha(0.22), rc.mix(&Color::WHITE, 0.3), rc.with_alpha(0.7))
                     };
-                    top.spawn(hud::text_bundle(
+                    top.spawn((
+                        Node {
+                            padding: UiRect::axes(px(7.), px(2.)),
+                            border: UiRect::all(px(1.)),
+                            border_radius: BorderRadius::all(px(3.)),
+                            ..default()
+                        },
+                        BackgroundColor(bg),
+                        BorderColor::all(bd),
+                    ))
+                    .with_child(hud::text_bundle(
                         f,
-                        label,
-                        if phone { 19. } else { 13. },
-                        rc,
+                        card.corner.clone(),
+                        if phone { 15. } else { 12. },
+                        fg,
                     ));
                 });
                 // The icon in a gold-rimmed socket.
@@ -306,6 +336,13 @@ pub(super) fn deal_cards(
                         SpellIcon(card.spell),
                     ));
                 });
+                // Rarity subtitle right above the spell name.
+                c.spawn(hud::centered_bundle(
+                    f,
+                    rarity.label(*lang),
+                    if phone { 16. } else { 12.5 },
+                    rc.mix(&Color::WHITE, 0.15),
+                ));
                 let long = card.name.chars().count() > 11;
                 c.spawn(hud::centered_bundle(
                     f,
@@ -317,78 +354,52 @@ pub(super) fn deal_cards(
                             16.
                         }
                     } else if phone {
-                        25.
+                        24.
                     } else {
-                        21.
+                        20.
                     },
-                    rc.mix(&Color::WHITE, 0.25),
+                    rc.mix(&Color::WHITE, 0.35),
                 ));
                 c.spawn(hud::centered_bundle(
                     f,
                     card.tag,
-                    if phone { 20. } else { 14. },
-                    card.tag_color,
+                    if phone { 17. } else { 12.5 },
+                    Color::srgb(0.68, 0.66, 0.60),
                 ));
-                // The pips: rank now, and the one this pick fills.
-                if let Some((have, awarded, max)) = card.ranks {
-                    c.spawn(Node {
-                        column_gap: Val::Px(4.0),
-                        margin: UiRect::vertical(Val::Px(2.0)),
-                        ..default()
-                    })
-                    .with_children(|pips| {
-                        for r in 0..max {
-                            let color = if r < have {
-                                hud::GOLD_TONE
-                            } else if r < awarded {
-                                rc
-                            } else {
-                                Color::srgba(1.0, 1.0, 1.0, 0.12)
-                            };
-                            pips.spawn((
-                                Node {
-                                    width: Val::Px(14.0),
-                                    height: Val::Px(6.0),
-                                    border_radius: BorderRadius::all(Val::Px(2.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(color),
-                            ));
-                        }
-                    });
-                }
-                if roll.affixes.entries().next().is_some() {
-                    c.spawn(Node {
-                        column_gap: px(3.),
-                        justify_content: JustifyContent::Center,
-                        ..default()
-                    })
-                    .with_children(|tags| {
-                        for (stat, n) in roll.affixes.entries() {
-                            let (label, ink) = badge(stat, n, *lang);
-                            tags.spawn((
-                                Node {
-                                    padding: UiRect::axes(px(3.), px(2.)),
-                                    border: UiRect::bottom(px(1.)),
-                                    ..default()
-                                },
-                                BackgroundColor(ink.with_alpha(0.13)),
-                                BorderColor::all(ink),
-                            ))
-                            .with_child(hud::text_bundle(
-                                f,
-                                label,
-                                if phone { 15. } else { 11.5 },
-                                ink,
-                            ));
-                        }
-                    });
+                // Clean headline green stat line for spell upgrades (1:1 Azeroth Survivors).
+                if let Some((stat, n)) = roll.affixes.entries().next() {
+                    let (label, ink) = badge(stat, n, *lang);
+                    c.spawn((
+                        Node {
+                            margin: UiRect::vertical(px(4.)),
+                            ..default()
+                        },
+                        hud::centered_bundle(f, label, if phone { 20. } else { 16.5 }, ink),
+                    ));
                 }
                 c.spawn(hud::centered_bundle(
                     f,
                     card.desc,
-                    if phone { 16. } else { 14. },
-                    Color::srgb(0.92, 0.9, 0.84),
+                    if phone { 15. } else { 13. },
+                    Color::srgb(0.88, 0.86, 0.80),
+                ));
+                // Bottom divider & slot/empowerment footer pinned to card base.
+                c.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        margin: UiRect::top(Val::Auto),
+                        padding: UiRect::top(px(6.)),
+                        border: UiRect::top(px(1.)),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+                ))
+                .with_child(hud::centered_bundle(
+                    f,
+                    card.footer,
+                    if phone { 14. } else { 11.5 },
+                    Color::srgb(0.62, 0.60, 0.54),
                 ));
                 // The landing shine, a bright band that crosses once.
                 c.spawn((
@@ -628,9 +639,56 @@ pub(super) fn controls(
         if reroll || b.skips > 0 {
             p.spawn(Node {
                 column_gap: px(14.),
+                align_items: AlignItems::Center,
                 ..default()
             })
             .with_children(|r| {
+                // Visual 6-slot SPELLS bar showing currently learned spells (1:1 Azeroth Survivors).
+                r.spawn(Node {
+                    column_gap: px(5.),
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|bar| {
+                    bar.spawn(hud::text_bundle(
+                        t.font,
+                        "SPELLS",
+                        12.,
+                        Color::srgb(0.68, 0.64, 0.56),
+                    ));
+                    for slot in 0..data::MAX_ABILITIES {
+                        let owned = run.abilities.get(slot);
+                        bar.spawn((
+                            Node {
+                                width: px(34.),
+                                height: px(34.),
+                                border: UiRect::all(px(1.5)),
+                                border_radius: BorderRadius::all(px(4.)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.05, 0.04, 0.04, 0.88)),
+                            BorderColor::all(if owned.is_some() {
+                                hud::GOLD_TONE.with_alpha(0.75)
+                            } else {
+                                Color::srgba(1.0, 1.0, 1.0, 0.16)
+                            }),
+                        ))
+                        .with_children(|cell| {
+                            if let Some(o) = owned {
+                                cell.spawn((
+                                    Node {
+                                        width: Val::Percent(100.),
+                                        height: Val::Percent(100.),
+                                        border_radius: BorderRadius::all(px(3.)),
+                                        ..default()
+                                    },
+                                    ImageNode::default(),
+                                    SpellIcon(o.def.spell),
+                                ));
+                            }
+                        });
+                    }
+                });
                 if reroll {
                     t.button(
                         r,
@@ -1015,12 +1073,13 @@ mod tests {
         let mut o = Offer::default();
         o.roll(&mut r, &mut rng);
         assert!(matches!(o.choices()[0], hud::Choice::Upgrade(0, 2)));
-        let rolled = o.rolled(0).affixes.power;
+        let rolled_affixes = o.rolled(0).affixes;
+        let rolled = rolled_affixes.power;
+        assert_eq!(rolled_affixes.entries().count(), 1);
         hud::pick(0, &mut r, &mut o, &mut rng, &mut NextState::default());
         let p = Params::for_owned(&r.abilities[0], &r.stats(), &r.bonuses);
-        // A boss chest awards one rank and one rolled set of affixes.
-        assert_eq!(r.abilities[0].affixes.power, rolled);
-        assert!(rolled > 0);
+        // A boss chest awards one rank and one rolled single affix.
+        assert_eq!(r.abilities[0].affixes, rolled_affixes);
         assert!((p.duration - (4.12 + 4. * 0.01 * f32::from(rolled))).abs() < 1e-5);
     }
 

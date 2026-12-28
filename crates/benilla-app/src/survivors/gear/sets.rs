@@ -480,7 +480,7 @@ pub(super) fn stats(rank: u8, slot: usize) -> (f32, f32) {
     }
 }
 
-pub(super) fn apply(b: &mut RunBonuses, a: &AccountSave) {
+pub(in crate::survivors) fn apply(b: &mut RunBonuses, a: &AccountSave) {
     let h = a.hero();
     let mut rank_sum = [0u32; TIERS];
     let count = counts(a.active_class, h);

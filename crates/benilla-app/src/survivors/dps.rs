@@ -407,7 +407,7 @@ fn paint(
 
 #[derive(Default)]
 struct Snapshot {
-    layout: Option<(bool, bool, bool, Locale, Vec<u32>)>,
+    layout: Option<(bool, bool, bool, bool, Locale, Vec<u32>)>,
     next: f32,
 }
 
@@ -430,7 +430,9 @@ fn meter(
     touch: Res<super::super::touch::TouchUi>,
 ) {
     let result = *phase.get() == Phase::GameOver;
-    if !result && (*phase.get() != Phase::Playing || (!prefs.pin_dps_meter && !run.training)) {
+    let draft = *phase.get() == Phase::LevelUp && !touch.mobile_layout();
+    let live = *phase.get() == Phase::Playing || draft;
+    if !result && (!live || (!prefs.pin_dps_meter && !run.training)) {
         for e in &meters {
             cmds.entity(e).despawn();
         }
@@ -458,6 +460,7 @@ fn meter(
     let phone = !result && touch.mobile_layout();
     let layout = (
         result,
+        draft,
         phone,
         folded,
         *lang,
@@ -508,6 +511,10 @@ fn meter(
         cmds.entity(parent).insert_children(4, &[id]);
     } else {
         cmds.entity(id).insert(hud_layout::Dock::Meter(list.len()));
+        if draft {
+            // Keep Details! readable above the level-up vignette while picking cards.
+            cmds.entity(id).insert(GlobalZIndex(425));
+        }
         cmds.entity(parent).add_child(id);
     }
 }

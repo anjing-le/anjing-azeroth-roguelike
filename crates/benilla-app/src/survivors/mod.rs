@@ -236,7 +236,7 @@ impl Plugin for SurvivorsPlugin {
                     (cards::deal_cards, cards::controls),
                     cards::choose_card,
                     cards::animate_cards.run_if(privacy::visible),
-                    hud::refresh_hud,
+                    (hud::refresh_hud, hud::refresh_extras).chain(),
                     zones::ui::refresh,
                     hud::refresh_results,
                     hud::fill_icons,
@@ -543,6 +543,9 @@ fn finish_setup(mut run: ResMut<Run>) {
             }
         }
         run.hp = run.stats().max_hp * run.starting_health;
+        run.awaiting_move = !run.training && run.elapsed == 0.0;
+        run.chat_log.clear();
+        run.chat_ver = run.chat_ver.wrapping_add(1);
         run.fresh = false;
     }
 }
@@ -649,6 +652,12 @@ pub(super) struct Run {
     pub picks: u32,
     /// Bumped whenever abilities or passives change, so the HUD rebuilds the icon rows once.
     pub version: u32,
+    #[serde(default)]
+    pub awaiting_move: bool,
+    #[serde(skip)]
+    pub chat_log: std::collections::VecDeque<Notice>,
+    #[serde(skip)]
+    pub chat_ver: u32,
     #[serde(skip)]
     pub banners: std::collections::VecDeque<(Notice, f32)>,
 }
@@ -717,6 +726,9 @@ impl Default for Run {
             starting_health: 1.,
             picks: 0,
             version: 0,
+            awaiting_move: false,
+            chat_log: default(),
+            chat_ver: 0,
             banners: default(),
         }
     }
@@ -838,9 +850,18 @@ impl Run {
         }
     }
 
+    pub fn push_chat(&mut self, notice: Notice) {
+        if self.chat_log.len() >= 6 {
+            self.chat_log.pop_front();
+        }
+        self.chat_log.push_back(notice);
+        self.chat_ver = self.chat_ver.wrapping_add(1);
+    }
+
     pub fn announce(&mut self, notice: Notice, seconds: f32) {
         self.sounds.drop(notice);
         self.banners.push_back((notice, seconds));
+        self.push_chat(notice);
     }
 
     pub fn level_up(&mut self) {

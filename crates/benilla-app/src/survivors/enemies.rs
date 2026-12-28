@@ -380,7 +380,7 @@ pub(super) fn spawn_enemies(
     world: Ground,
 ) {
     let Ok(h) = hero.single() else { return };
-    if run.dead_t.is_some() || run.training {
+    if run.dead_t.is_some() || run.training || run.awaiting_move {
         return;
     }
     let h = h.translation;

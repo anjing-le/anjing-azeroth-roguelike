@@ -294,7 +294,7 @@ impl Relic {
         let name = self.charm().map_or_else(|| SIGILS[self.0].1, |c| c.1);
         text(lang, name)
     }
-    pub(super) fn effect(self, lang: Locale) -> String {
+    pub(in crate::survivors) fn effect(self, lang: Locale) -> String {
         if let Some(c) = self.charm() {
             return format!("{}\n{}", label(lang, c.2), label(lang, c.3));
         }

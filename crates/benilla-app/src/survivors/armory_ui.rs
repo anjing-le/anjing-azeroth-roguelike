@@ -794,6 +794,89 @@ pub(super) fn hero_panel(
         18.,
     );
     let width = (w - 16.).min(524.);
+    // Compact green stat summary of currently equipped gear (1:1 Azeroth Survivors lobby).
+    let gear_summary = {
+        let mut b = super::super::RunBonuses::default();
+        super::super::gear::apply_preview(&mut b, account);
+        let mut parts: Vec<String> = Vec::new();
+        if b.max_hp > 0.005 {
+            parts.push(format!(
+                "+{:.0}% {}",
+                b.max_hp * 100.,
+                t.t("Max HP", "最大生命值")
+            ));
+        }
+        if b.might > 0.005 {
+            parts.push(format!(
+                "+{:.0}% {}",
+                b.might * 100.,
+                t.t("Damage", "伤害")
+            ));
+        }
+        if b.crit > 0.005 {
+            parts.push(format!(
+                "+{:.0}% {}",
+                b.crit * 100.,
+                t.t("Crit", "暴击几率")
+            ));
+        }
+        if b.combat.crit_bonus > 0.005 {
+            parts.push(format!(
+                "+{:.0}% {}",
+                b.combat.crit_bonus * 100.,
+                t.t("Crit dmg", "暴击伤害")
+            ));
+        }
+        if b.area > 0.005 {
+            parts.push(format!(
+                "+{:.0}% {}",
+                b.area * 100.,
+                t.t("Area", "范围")
+            ));
+        }
+        if b.combat.cooldown_cut > 0.005 {
+            parts.push(format!(
+                "-{:.0}% {}",
+                b.combat.cooldown_cut * 100.,
+                t.t("Cooldown", "冷却")
+            ));
+        }
+        if b.speed > 0.005 {
+            parts.push(format!(
+                "+{:.0}% {}",
+                b.speed * 100.,
+                t.t("Speed", "移速")
+            ));
+        }
+        if b.combat.extra_targets > 0 {
+            parts.push(format!(
+                "+{} {}",
+                b.combat.extra_targets,
+                t.t("Target", "目标")
+            ));
+        }
+        if b.armor > 0.05 {
+            parts.push(format!("+{:.1} {}", b.armor, t.t("Armor", "护甲")));
+        }
+        if b.combat.repeat > 0.005 {
+            parts.push(format!(
+                "{:.0}% {}",
+                b.combat.repeat * 100.,
+                t.t("Double cast", "双重施法")
+            ));
+        }
+        parts.join("  ·  ")
+    };
+    if !gear_summary.is_empty() {
+        label(
+            ui,
+            t,
+            center(rect(cx - width / 2., 374., width, 20.)),
+            gear_summary,
+            12.,
+            GREEN,
+        );
+    }
     ui.spawn(frame(rect(cx - width / 2., 455., width, 131.)))
         .with_children(|b| {
             label(
