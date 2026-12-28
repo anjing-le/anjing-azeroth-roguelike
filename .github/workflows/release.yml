@@ -1,0 +1,139 @@
+name: Desktop release
+
+'on':
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS-arm64
+            runner: macos-15
+          - platform: macOS-x86_64
+            runner: macos-15-intel
+          - platform: Windows-x86_64
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          make macos-release
+          lipo 'Azeroth Survivors.app/Contents/MacOS/warcraft-survivors' -verify_arch "$(uname -m)"
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: |
+            target/releases/*-${{ matrix.platform }}.zip
+            target/releases/*-${{ matrix.platform }}.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: assets
+      - name: Verify all three ZIPs, file lists and SHA-256 checksums
+        working-directory: assets
+        shell: python
+        run: |
+          import hashlib, os, re, stat, zipfile
+          from pathlib import Path
+
+          app = "Azeroth Survivors.app/Contents/"
+          mac = {app + "Info.plist", app + "MacOS/warcraft-survivors", app + "_CodeSignature/CodeResources"}
+          packages = {
+              "macOS-arm64": mac,
+              "macOS-x86_64": mac,
+              "Windows-x86_64": {"Azeroth-Survivors.exe", "使用说明.txt"},
+          }
+          versions = set()
+          for platform, allowed in packages.items():
+              candidates = list(Path(".").glob(f"*-{platform}.zip"))
+              if len(candidates) != 1:
+                  raise SystemExit(f"Expected one {platform} ZIP, got {len(candidates)}")
+              archive = candidates[0]
+              match = re.fullmatch(r"Azeroth-Survivors-(\d+\.\d+\.\d+)-" + platform + r"\.zip", archive.name)
+              if not match:
+                  raise SystemExit(f"Unexpected archive name: {archive}")
+              versions.add(match[1])
+              with archive.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              if Path(f"{archive}.sha256").read_text("ascii") != f"{digest}  {archive}\n":
+                  raise SystemExit(f"Invalid checksum for {archive}")
+              with zipfile.ZipFile(archive) as bundle:
+                  files = []
+                  for item in bundle.infolist():
+                      name = item.filename
+                      if name.lower().endswith(".mpq") or stat.S_ISLNK(item.external_attr >> 16):
+                          raise SystemExit(f"Disallowed ZIP entry: {name}")
+                      if item.is_dir() and any(path.startswith(name) for path in allowed):
+                          continue
+                      if not item.file_size:
+                          raise SystemExit(f"Empty ZIP entry: {name}")
+                      files.append(name)
+                  if sorted(files) != sorted(allowed) or bundle.testzip() is not None:
+                      raise SystemExit(f"Invalid or unexpected content in {archive}: {files}")
+              print(f"Verified {archive}")
+          if len(versions) != 1 or len(list(Path(".").iterdir())) != 6:
+              raise SystemExit("Expected exactly three matching ZIP and checksum pairs")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print(f"VERSION={versions.pop()}", file=env)
+      - name: Publish GitHub Release
+        working-directory: assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == v* ]]; then
+            tag="$GITHUB_REF_NAME"
+            opts=(--verify-tag)
+          else
+            # A manual run outside a version tag releases its exact commit.
+            tag="v$VERSION-manual.$GITHUB_RUN_ID"
+            opts=(--target "$GITHUB_SHA")
+          fi
+          # The game tag may differ from the upstream workspace version.
+          if [[ "$tag" =~ ^v[0-9][0-9A-Za-z._-]*$ && "$tag" != "v$VERSION" ]]; then
+            for archive in *.zip; do
+              published="${archive/-$VERSION-/-${tag#v}-}"
+              mv "$archive" "$published"
+              sha256sum "$published" > "$published.sha256"
+              rm "$archive.sha256"
+            done
+          fi
+          if gh release view "$tag" >/dev/null; then
+            gh release upload "$tag" ./*.zip ./*.zip.sha256 --clobber
+          else
+            gh release create "$tag" "${opts[@]}" --title "$tag" --generate-notes ./*.zip ./*.zip.sha256
+          fi

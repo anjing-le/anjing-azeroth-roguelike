@@ -256,10 +256,24 @@ fn parse_font(bytes: Vec<u8>) -> Option<Font> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn cjk_font() -> Option<Font> {
+    #[cfg(windows)]
+    let paths = {
+        let root = std::env::var_os("SystemRoot")
+            .or_else(|| std::env::var_os("WINDIR"))
+            .unwrap_or_else(|| r"C:\Windows".into());
+        let fonts = std::path::PathBuf::from(root).join("Fonts");
+        [
+            "simhei.ttf",
+            "Deng.ttf",
+            "msyh.ttf",
+            "simkai.ttf",
+            "simfang.ttf",
+        ]
+        .map(|name| fonts.join(name).to_string_lossy().into_owned())
+    };
+    #[cfg(not(windows))]
     let paths = [
         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        r"C:\Windows\Fonts\simhei.ttf",
-        r"C:\Windows\Fonts\msyh.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansCJKsc-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
