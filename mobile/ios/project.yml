@@ -11,6 +11,7 @@ targets:
       - Assets.xcassets
     settings:
       base:
+        PRODUCT_NAME: AzerothSurvivors
         PRODUCT_BUNDLE_IDENTIFIER: com.anjing.azeroth.roguelike
         INFOPLIST_FILE: Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

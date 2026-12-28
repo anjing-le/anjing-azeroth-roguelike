@@ -59,12 +59,14 @@ trap 'rm -rf "$stage"' EXIT
 cp -R mobile/ios/{main.m,Info.plist,project.yml,Assets.xcassets} "$stage/"
 (cd "$stage" && xcodegen generate)
 signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
+signing_flags=()
 if [[ -n "${IOS_TEAM_ID:-}" ]]; then
     signing=(DEVELOPMENT_TEAM="$IOS_TEAM_ID" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development")
+    signing_flags=(-allowProvisioningUpdates)
 fi
 xcodebuild -project "$stage/AzerothSurvivors.xcodeproj" -scheme AzerothSurvivors \
     -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-    -derivedDataPath "$stage/DerivedData" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+    -derivedDataPath "$stage/DerivedData" "${signing_flags[@]}" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
     "LIBRARY_SEARCH_PATHS=\"$lua_dir\"" "AZS_STATIC_LIB=$archive" "AZS_NATIVE_LIBS=$native" "MARKETING_VERSION=$version" \
     "CURRENT_PROJECT_VERSION=${AZS_BUILD_NUMBER:-1}" \
     "PRODUCT_BUNDLE_IDENTIFIER=${IOS_BUNDLE_ID:-com.anjing.azeroth.roguelike}" \
