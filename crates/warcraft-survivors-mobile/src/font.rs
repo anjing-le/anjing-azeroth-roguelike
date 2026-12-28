@@ -5,10 +5,32 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use ttf_parser::Face;
 
+struct OutlineProbe;
+impl ttf_parser::OutlineBuilder for OutlineProbe {
+    fn move_to(&mut self, _: f32, _: f32) {}
+    fn line_to(&mut self, _: f32, _: f32) {}
+    fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {}
+    fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {}
+    fn close(&mut self) {}
+}
+
 fn supports_zh(face: &Face<'_>) -> bool {
-    "简体中文领主宝箱技能"
-        .chars()
-        .all(|c| face.glyph_index(c).is_some())
+    // Reject CFF2 / variable collections that cosmic-text/swash cannot rasterize after extraction.
+    if face.is_variable()
+        || face
+            .raw_face()
+            .table_records
+            .into_iter()
+            .any(|t| &t.tag.to_bytes() == b"CFF2")
+    {
+        return false;
+    }
+    "A0简体中文领主宝箱技能".chars().all(|c| {
+        let Some(gid) = face.glyph_index(c) else {
+            return false;
+        };
+        face.outline_glyph(gid, &mut OutlineProbe).is_some()
+    })
 }
 
 fn user_font(dir: &Path) -> Option<PathBuf> {
