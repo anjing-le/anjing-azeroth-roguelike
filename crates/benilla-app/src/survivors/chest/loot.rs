@@ -27,9 +27,12 @@ pub(super) fn roll(r: &Run, a: &mut AccountSave, rng: &mut Rng) -> Vec<Prize> {
         );
     }
     items.extend(mounts::rewards(r, a).map(Prize::Mount));
-    let first = gear::choose_relic(r, a, rng, true, None);
-    let second = gear::choose_relic(r, a, rng, false, first);
-    items.extend(first.into_iter().chain(second).map(Prize::Relic));
+    items.extend(
+        gear::boss_relics(r, a, rng)
+            .into_iter()
+            .flatten()
+            .map(Prize::Relic),
+    );
     items.push(Prize::Coins);
     items
 }

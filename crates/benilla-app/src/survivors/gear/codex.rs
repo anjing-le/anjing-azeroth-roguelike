@@ -392,6 +392,32 @@ impl Relic {
     }
 }
 
+/// The first discovery is the guarantee. No separate "first run" flag can
+/// strand a new account that died, suspended or changed class before its chest.
+/// Prefer the opening attack so a new player can see the upgrade immediately.
+fn guaranteed_sigil(run: &Run, a: &AccountSave) -> Option<Relic> {
+    if run.training || a.codex_discovered.iter().any(|id| id.starts_with("sigil.")) {
+        return None;
+    }
+    run.abilities
+        .iter()
+        .filter(|o| o.level > 0 && run.class.pool.contains(&o.def.key))
+        .filter_map(|o| sigil(o.def.key))
+        .find(|s| !run.bonuses.gear.relics.contains(s))
+}
+
+/// Both instant and manual caches reserve the pair before applying anything.
+/// Only a successful pickup records the discovery; an old partial save can
+/// never reserve the same fallback trinket twice.
+pub(in crate::survivors) fn boss_relics(
+    run: &Run,
+    a: &AccountSave,
+    rng: &mut Rng,
+) -> [Option<Relic>; 2] {
+    let first = guaranteed_sigil(run, a).or_else(|| choose(run, a, rng, true, None));
+    [first, choose(run, a, rng, false, first)]
+}
+
 /// Prefer learned spells. When all of those have a necklace, grant a usable
 /// general item instead of a sigil that may be banned or outside the deck.
 pub(in crate::survivors) fn draw(
@@ -406,7 +432,7 @@ pub(in crate::survivors) fn draw(
 }
 
 /// Roll a pending row without applying its buff or recording a discovery.
-pub(in crate::survivors) fn choose(
+fn choose(
     run: &Run,
     a: &AccountSave,
     rng: &mut Rng,
@@ -419,6 +445,7 @@ pub(in crate::survivors) fn choose(
         pool = run
             .abilities
             .iter()
+            .filter(|o| o.level > 0 && run.class.pool.contains(&o.def.key))
             .filter_map(|o| sigil(o.def.key))
             .filter(free)
             .collect();
@@ -440,4 +467,51 @@ pub(in crate::survivors) fn choose(
         }
     }
     Some(pool[rng.index(pool.len())])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::survivors::{draft, Owned};
+
+    #[test]
+    fn first_boss_guarantees_one_learned_class_sigil_in_every_specialization() {
+        for (c, class) in data::CLASSES.iter().enumerate() {
+            for spec in draft::branches(class.id) {
+                let mut a = AccountSave {
+                    active_class: c,
+                    ..default()
+                };
+                a.codex_discovered.insert("charm.34034".into());
+                let mut r = Run { class, ..default() };
+                let learned = data::ability(draft::pool(spec)[0]);
+                let foreign = data::ability(data::CLASSES[(c + 1) % 9].start);
+                for def in [foreign, learned] {
+                    r.abilities.push(Owned {
+                        def,
+                        level: 1,
+                        cd: 0.,
+                    });
+                }
+                let guaranteed = guaranteed_sigil(&r, &a).unwrap();
+                assert_eq!(guaranteed.skill().unwrap().key, learned.key);
+                for seed in 1..=32 {
+                    let pair = boss_relics(&r, &a, &mut Rng(seed));
+                    assert_eq!(pair[0], Some(guaranteed));
+                    assert!(pair[1].unwrap().skill().is_none());
+                    assert_eq!(a.codex_discovered.len(), 1);
+                }
+                assert!(guaranteed.collect(&mut r, &mut a));
+                assert!(a
+                    .codex_discovered
+                    .contains(&format!("sigil.{}", learned.key)));
+                assert!(r.bonuses.gear.mutations.contains_key(&learned.spell));
+                r.bonuses.gear = default();
+                assert!(guaranteed_sigil(&r, &a).is_none());
+                a.active_class = (c + 1) % 9;
+                r.class = &data::CLASSES[a.active_class];
+                assert!(guaranteed_sigil(&r, &a).is_none());
+            }
+        }
+    }
 }

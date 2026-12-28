@@ -1,5 +1,5 @@
 //! Difficulty gates and combat multipliers. A missing record differs from a Normal
-//! clear (record 0). Heroic ranks are local to each zone, Turbo is account-wide.
+//! clear (record 0). Cleared heroic ranks travel to every unlocked region.
 use super::{
     gear::loot_table::{self, ZONES},
     i18n::Locale,
@@ -94,6 +94,14 @@ impl Difficulty {
             1.
         }
     }
+    /// A maximum also represents every lower badge. A shared unlock is
+    /// permission to enter, not a local clear or a free gear upgrade.
+    pub fn cleared(self, a: &AccountSave, z: usize) -> bool {
+        self.0 <= 5
+            && a.max_heroic_by_zone
+                .get(ZONES[z].key)
+                .is_some_and(|&n| n >= self.0)
+    }
     pub fn playable(self, a: &AccountSave, z: usize) -> bool {
         zones::unlocked(a, z)
             && match self.0 {
@@ -102,10 +110,7 @@ impl Difficulty {
                     .max_heroic_by_zone
                     .get("naxxramas")
                     .is_some_and(|v| *v >= 5),
-                k => a
-                    .max_heroic_by_zone
-                    .get(ZONES[z].key)
-                    .is_some_and(|v| v.saturating_add(1) >= k),
+                k => Self(k - 1).cleared(a, z) || zones::highest_heroic(a) >= k,
             }
     }
     pub fn row(self, a: &AccountSave, z: usize) -> LobbyDifficulty {
@@ -114,6 +119,7 @@ impl Difficulty {
             en: self.label(Locale::En).into(),
             zh: self.label(Locale::Zh).into(),
             unlocked: self.playable(a, z),
+            cleared: self.cleared(a, z),
         }
     }
     pub fn marks(self) -> f32 {

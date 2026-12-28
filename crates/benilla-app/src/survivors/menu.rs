@@ -110,6 +110,7 @@ pub(super) struct LobbyDifficulty {
     pub en: String,
     pub zh: String,
     pub unlocked: bool,
+    pub cleared: bool,
 }
 #[derive(Resource, Default, PartialEq, Eq)]
 pub(super) struct LobbyCatalog {
@@ -1516,10 +1517,12 @@ fn footer(
                 for (i, d) in catalog.difficulties.iter().enumerate() {
                     let mode = super::difficulty::Difficulty::from_key(&d.key);
                     let name = t.t(&d.en, &d.zh);
-                    let suffix = if d.unlocked {
-                        ""
-                    } else {
+                    let suffix = if !d.unlocked {
                         t.t(" (Locked)", "（未解锁）")
+                    } else if d.cleared {
+                        t.t(" · Clear", " · 已通关")
+                    } else {
+                        ""
                     };
                     button(
                         b,
@@ -1533,7 +1536,7 @@ fn footer(
                     let y = 12. + i as f32 * 48.;
                     label(
                         b, t, rect(212., y, width - 222., 22.),
-                        mode.description(t.lang), 14., if d.unlocked { PALE } else { MUTE },
+                        mode.description(t.lang), 14., if d.cleared { GREEN } else if d.unlocked { PALE } else { MUTE },
                     );
                     label(
                         b, t, rect(212., y + 21., width - 222., 21.),
@@ -1542,8 +1545,8 @@ fn footer(
                 }
                 line(b, 16., h - 61., width - 32.);
                 let hint = t.t(
-                    "Clear a region to unlock the next one and the next difficulty here. All heroes share progress.",
-                    "通关后解锁下一区域和本区的下一档难度，全账号共享进度。",
+                    "Heroic clears open that rank on all unlocked maps. A higher clear includes every lower rank.",
+                    "任意图通关英雄难度，所有已解锁地图可直打同阶。本图通关高阶即点亮所有低阶。",
                 );
                 label(b, t, center(rect(13., h - 55., width - 26., 45.)), hint, 14., PALE);
             });

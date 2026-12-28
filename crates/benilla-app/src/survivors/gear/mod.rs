@@ -25,7 +25,7 @@ use super::{
 };
 use bevy::prelude::*;
 use codex::Mutation::{self, *};
-pub(super) use codex::{choose as choose_relic, draw, Relic};
+pub(super) use codex::{boss_relics, draw, Relic};
 pub(super) use ui::Icons;
 /// The run snapshot reflects what was worn at the pull, even after a lobby edit.
 /// Slot 9 is independent of the eight armor pieces, as in sets::apply.
@@ -126,10 +126,9 @@ fn rewards(
         loot_table::open(&mut run, &mut a, &mut rng, event, &mut receipt.items);
         receipt.gold = a.gold.saturating_sub(before);
         run.journey.gold = run.journey.gold.saturating_add(receipt.gold);
-        for necklace in [true, false] {
-            if let Some(relic) = draw(&mut run, &mut a, &mut rng, necklace) {
-                receipt.relics.push(relic);
-            }
+        for relic in boss_relics(&run, &a, &mut rng).into_iter().flatten() {
+            relic.gain(&mut run, &mut a);
+            receipt.relics.push(relic);
         }
         run.bonuses.gear.receipts.push_back(receipt);
         info!(

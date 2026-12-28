@@ -55,30 +55,69 @@ fn one_campaign_drives_menu_timing_enemies_and_drops() {
 }
 
 #[test]
-fn normal_clear_is_not_a_missing_record_and_heroics_are_per_region() {
+fn heroic_progress_is_shared_without_spending_local_clears_or_skipping_map_gates() {
     let mut a = AccountSave::default();
     let modes: Vec<_> = Difficulty::all().collect();
     assert_eq!(modes.len(), 7);
     assert!(modes[0].playable(&a, 0));
+    assert!(!modes[0].cleared(&a, 0));
     assert!(!modes[1].playable(&a, 0));
-    for z in 0..ZONES.len() {
-        assert!(!modes[1].playable(&a, z));
-        for i in 0..=5 {
-            assert!(modes[i].playable(&a, z));
-            assert!(!modes[i + 1].playable(&a, z));
-            clear(&mut a, z, modes[i]);
-            clear(&mut a, z, modes[0]);
-            assert_eq!(a.max_heroic_by_zone[ZONES[z].key], i as u8);
-        }
-        assert_eq!(a.unlocked_zones.len(), (z + 2).min(ZONES.len()));
+    a.max_heroic_by_zone.insert("unknown_old_area".into(), 5);
+    assert!(!modes[1].playable(&a, 0));
+    clear(&mut a, 0, modes[0]);
+    assert!(modes[1].playable(&a, 0));
+    assert!(!modes[1].playable(&a, 1));
+    for i in 1..=5 {
+        assert!(modes[i].playable(&a, 0));
+        assert!(!modes[i + 1].playable(&a, 0));
+        clear(&mut a, 0, modes[i]);
+        clear(&mut a, 0, modes[0]);
+        assert_eq!(highest_heroic(&a), i as u8);
+        assert!(modes[i].playable(&a, 1));
+        assert!(!modes[i + 1].playable(&a, 1));
+        assert!(!modes[i].cleared(&a, 1));
+        assert!(!modes[i].playable(&a, 2));
+    }
+    for z in 1..ZONES.len() {
         a.active_class = (z + 1) % 9;
+        assert!(modes[5].playable(&a, z));
+        assert!(!modes[6].playable(&a, z));
+        assert!(!modes[0].cleared(&a, z));
+        clear(&mut a, z, modes[5]);
         a = AccountSave::from_json(&a.to_json().unwrap()).unwrap();
+        assert_eq!(a.unlocked_zones.len(), (z + 2).min(ZONES.len()));
+        let rows = catalog(&a, map(z)).difficulties;
+        assert!(rows[..6].iter().all(|d| d.unlocked && d.cleared));
+        assert!(!rows[6].cleared);
     }
     for z in 0..ZONES.len() {
         assert!(modes.iter().all(|d| d.playable(&a, z)));
     }
     assert_eq!(modes[6].speed(), 1.5);
     assert_eq!(Difficulty::from_key("unknown"), modes[0]);
+}
+
+#[test]
+fn skipping_to_heroic_three_promotes_only_owned_items_from_that_zone() {
+    use crate::survivors::gear::{loot_table::drops, Acquisition};
+    let mut a = AccountSave::default();
+    let modes: Vec<_> = Difficulty::all().collect();
+    clear(&mut a, 0, modes[0]);
+    clear(&mut a, 1, modes[3]);
+    let gear = drops(0, 0, 0).next().unwrap();
+    let away = drops(0, 1, 1).next().unwrap();
+    assert_eq!(gear.collect(&mut a, 0), Acquisition::New);
+    assert_eq!(away.collect(&mut a, 0), Acquisition::New);
+    assert!(modes[3].playable(&a, 0));
+    assert!(!modes[3].cleared(&a, 0));
+    assert!(!modes[4].playable(&a, 0));
+    assert_eq!(gear.rank(&a), 0);
+    clear(&mut a, 0, modes[3]);
+    assert_eq!((gear.rank(&a), away.rank(&a)), (3, 0));
+    assert_eq!(a.hero().collected_gear.len(), 2);
+    assert!(modes[..4].iter().all(|d| d.cleared(&a, 0)));
+    assert!(modes[4].playable(&a, 0) && !modes[4].cleared(&a, 0));
+    assert!(!modes[4].playable(&a, 2));
 }
 
 #[test]

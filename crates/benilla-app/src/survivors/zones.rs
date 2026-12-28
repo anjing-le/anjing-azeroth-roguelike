@@ -118,6 +118,16 @@ pub(super) fn skills(zone: usize) -> [Skill; 2] {
 pub(super) fn unlocked(a: &AccountSave, zone: usize) -> bool {
     zone == 0 || a.unlocked_zones.iter().any(|k| k == ZONES[zone].key)
 }
+/// Only campaign keys count. Unknown entries in imported accounts, daily
+/// challenges and endless arenas cannot bypass progression.
+pub(super) fn highest_heroic(a: &AccountSave) -> u8 {
+    ZONES
+        .iter()
+        .filter_map(|z| a.max_heroic_by_zone.get(z.key).copied())
+        .max()
+        .unwrap_or(0)
+        .min(5)
+}
 pub(super) fn clear(a: &mut AccountSave, zone: usize, d: Difficulty) {
     let key = ZONES[zone].key;
     super::gear::promote(a, zone, d.rank());
@@ -149,7 +159,15 @@ pub(super) fn catalog(a: &AccountSave, selected: usize) -> LobbyCatalog {
                 timeline: vec![],
             }))
             .collect(),
-        difficulties: Difficulty::all().map(|d| d.row(a, zone)).collect(),
+        difficulties: Difficulty::all()
+            .map(|d| {
+                let mut row = d.row(a, zone);
+                if hall(selected) {
+                    row.cleared = false;
+                }
+                row
+            })
+            .collect(),
     }
 }
 
