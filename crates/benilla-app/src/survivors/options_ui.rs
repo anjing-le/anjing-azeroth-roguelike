@@ -194,6 +194,7 @@ impl Page {
                             Switch(|s| &mut s.click_to_move),
                         ),
                         ("Camera mode", "镜头模式", Field::Camera),
+                        ("Smart Camera", "智能视角", Switch(|s| &mut s.smart_camera)),
                         (
                             "Mouse zoom limit",
                             "鼠标最大视距",
@@ -417,8 +418,8 @@ impl Page {
                 )
             }
             Self::Touch => t.t(
-                "Pinch to zoom. Double-tap open ground to recenter. Starting distance applies to new runs.",
-                "双指缩放，双击空地回正。默认视距在新开局时生效。",
+                "Release the stick and pinch outside it to zoom. Double-tap open ground to recenter.",
+                "松开摇杆，在摇杆区外双指缩放。双击空地回正。默认视距在新开局时生效。",
             ),
             Self::Layout => t.t("Drag to preview", "拖动实时预览"),
             Self::Interface => t.t(
@@ -1829,7 +1830,7 @@ fn draw(
                             &state,
                             &mut s.clone(),
                             Rect::new(226., 92., 795., 473.),
-                            54.,
+                            54_f32.min(381. / state.page.rows().len() as f32),
                             16.,
                         );
                     }
@@ -2191,7 +2192,19 @@ mod tests {
     #[test]
     fn controls_cover_saved_settings_without_clobbering_other_keys() {
         let mut s = SurvivorsSettings::default();
-        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 39);
+        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 40);
+        let mut options = Options {
+            page: Page::Controls,
+            ..default()
+        };
+        let smart = Page::Controls
+            .rows()
+            .iter()
+            .position(|r| r.0 == "Smart Camera")
+            .unwrap();
+        let was_on = s.smart_camera;
+        options.change(smart, &mut s);
+        assert_ne!(s.smart_camera, was_on);
         assert_eq!(s.key_privacy, "F9");
         assert!(Binding::Privacy.set(&mut s, 'Z'));
         for key in ['W', 'G', 'C', 'R', '1', 'P', 'M', 'Z'] {

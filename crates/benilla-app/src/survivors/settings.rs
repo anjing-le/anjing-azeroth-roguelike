@@ -131,6 +131,8 @@ pub(super) struct SurvivorsSettings {
     pub pinch_sensitivity: f32,
     pub click_to_move: bool,
     pub camera_follow_mode: CameraMode,
+    #[serde(default = "super::touch::mobile_default")]
+    pub smart_camera: bool,
     pub mouse_sensitivity: f32,
     pub invert_mouse: bool,
     pub pin_dps_meter: bool,
@@ -171,6 +173,7 @@ impl Default for SurvivorsSettings {
             pinch_sensitivity: 1.,
             click_to_move: false,
             camera_follow_mode: CameraMode::Follow,
+            smart_camera: super::touch::mobile_default(),
             mouse_sensitivity: 1.0,
             invert_mouse: false,
             pin_dps_meter: true,
@@ -332,6 +335,18 @@ mod tests {
     fn performance_loads_v02_switches_and_round_trips_all_profiles() {
         use MobilePerf::*;
         let defaults: SurvivorsSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.smart_camera, super::super::touch::mobile_default());
+        for enabled in [true, false] {
+            let prefs = SurvivorsSettings {
+                smart_camera: enabled,
+                ..default()
+            };
+            let json = serde_json::to_string(&prefs).unwrap();
+            assert_eq!(
+                serde_json::from_str::<SurvivorsSettings>(&json).unwrap(),
+                prefs
+            );
+        }
         assert_eq!(
             defaults.mobile_perf,
             if super::super::touch::mobile_default() {

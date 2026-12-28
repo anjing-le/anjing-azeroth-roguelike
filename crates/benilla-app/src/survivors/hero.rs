@@ -69,6 +69,10 @@ pub(super) struct CamRig {
     left: bool,
     #[serde(skip)]
     right: bool,
+    #[serde(skip)]
+    move_yaw: Option<f32>,
+    #[serde(skip)]
+    look_grace: f32,
     pub orbit: f32,
     #[serde(skip)]
     pub preview_yaw: Option<f32>,
@@ -92,6 +96,8 @@ impl Default for CamRig {
             ui_drag: false,
             left: false,
             right: false,
+            move_yaw: None,
+            look_grace: 0.,
             orbit: 0.6,
             preview_yaw: None,
             yaw: 0.0,
@@ -239,6 +245,45 @@ impl CamRig {
             self.yaw = heading;
         }
     }
+    // Latch the axes at the start of a continuous push. Feeding the camera's own
+    // rotation back into a held diagonal would turn a straight run into a circle.
+    fn movement_yaw(&mut self, smart: bool, moving: bool, heading: Vec3) -> f32 {
+        if smart && self.mode == CamMode::Follow && moving && !self.right {
+            return *self.move_yaw.get_or_insert(self.yaw);
+        }
+        self.move_yaw = None;
+        if !self.right && (self.left || self.recenter) {
+            yaw_toward(heading)
+        } else {
+            self.yaw
+        }
+    }
+
+    fn chase(&mut self, smart: bool, looking: bool, heading: f32, moving: bool, dt: f32) {
+        if self.mode != CamMode::Follow {
+            return;
+        }
+        if !smart {
+            self.look_grace = 0.;
+            if self.recenter && moving && !self.left && !self.right {
+                self.follow(heading, dt);
+            }
+            return;
+        }
+        if looking || self.left || self.right {
+            self.look_grace = 0.38;
+            return;
+        }
+        self.look_grace = (self.look_grace - dt).max(0.);
+        if self.look_grace > 0. || !moving {
+            return;
+        }
+        let diff = heading - self.yaw;
+        let delta = diff.sin().atan2(diff.cos());
+        let dt = dt.min(0.05);
+        let limit = 2.8 * dt;
+        self.yaw += (delta * (1. - (-4.5 * dt).exp())).clamp(-limit, limit);
+    }
     fn pointer(&mut self, mouse: &ButtonInput<MouseButton>, over_ui: bool, delta: Vec2) {
         let l = MouseButton::Left;
         let r = MouseButton::Right;
@@ -301,6 +346,7 @@ pub(super) fn camera_input(
         })
         .sum();
     if !active {
+        rig.move_yaw = None;
         rig.drag = None;
         rig.click = false;
         rig.left = false;
@@ -322,6 +368,7 @@ pub(super) fn camera_input(
             .map_or(0., |h| yaw_toward(h.rotation * Vec3::NEG_Z))
     };
     if rig.mode != mode {
+        rig.move_yaw = None;
         let was_fixed = rig.mode == CamMode::Fixed;
         rig.mode = mode;
         rig.recenter = false;
@@ -357,9 +404,12 @@ pub(super) fn camera_input(
         rig.orbit_by(motion.delta, prefs.mouse_sensitivity, prefs.invert_mouse);
         if rig.right {
             rig.recenter = false;
-        } else if rig.mode == CamMode::Follow && motion.delta != Vec2::ZERO {
+        } else if !prefs.smart_camera && rig.mode == CamMode::Follow && motion.delta != Vec2::ZERO {
             rig.recenter = true;
         }
+    }
+    if prefs.smart_camera {
+        rig.recenter = false;
     }
 }
 
@@ -371,7 +421,7 @@ pub(super) fn drive_hero(
     phase: Res<State<Phase>>,
     run: Res<Run>,
     selection: Res<Selection>,
-    rig: Res<CamRig>,
+    mut rig: ResMut<CamRig>,
     aim: Res<AimPoint>,
     touch: Res<super::touch::Gestures>,
     prefs: Res<SurvivorsSettings>,
@@ -419,11 +469,7 @@ pub(super) fn drive_hero(
                     throttle = touch.axis.length();
                 }
                 if orbit {
-                    let yaw = if !rig.right && (rig.left || rig.recenter) {
-                        yaw_toward(held_heading)
-                    } else {
-                        rig.yaw
-                    };
+                    let yaw = rig.movement_yaw(prefs.smart_camera, dir != Vec3::ZERO, held_heading);
                     dir = Quat::from_rotation_y(yaw) * dir;
                 }
             }
@@ -592,6 +638,7 @@ pub(super) fn place_camera(
     player: Res<crate::player::Player>,
     run: Res<Run>,
     prefs: Res<super::settings::SurvivorsSettings>,
+    touch: Res<super::touch::Gestures>,
     world: Ground,
     hero: Query<(&Transform, &MovementState), CameraSubject>,
     mut cams: Query<&mut Transform, With<WorldCamera>>,
@@ -609,16 +656,15 @@ pub(super) fn place_camera(
             focus + Vec3::Y * 1.1,
         )
     } else {
-        if rig.recenter
-            && !rig.left
-            && !rig.right
-            && rig.mode == CamMode::Follow
-            && matches!(phase.get(), Phase::Playing | Phase::Portal)
-        {
+        if matches!(phase.get(), Phase::Playing | Phase::Portal) && !run.opening_chest() {
             if let Ok((h, m)) = hero.single() {
-                if m.speed > 0.1 {
-                    rig.follow(yaw_toward(h.rotation * Vec3::NEG_Z), time.delta_secs());
-                }
+                rig.chase(
+                    prefs.smart_camera,
+                    touch.looking(),
+                    yaw_toward(h.rotation * Vec3::NEG_Z),
+                    m.speed > 0.1,
+                    time.delta_secs(),
+                );
             }
         }
         let top = rig.mode == CamMode::Fixed;
@@ -799,6 +845,55 @@ mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::window::{CursorLeft, WindowFocused};
+
+    #[test]
+    fn smart_camera_follows_a_steady_diagonal_without_steering_it_and_yields_to_look() {
+        for hz in [30., 60., 120.] {
+            let mut rig = CamRig::default();
+            let dt = 1. / hz;
+            let mut dir = Vec3::NEG_Z;
+            for _ in 0..(2. * hz) as usize {
+                let basis = rig.movement_yaw(true, true, dir);
+                dir = Quat::from_rotation_y(basis) * Vec3::new(1., 0., -1.).normalize();
+                assert!((yaw_toward(dir) + std::f32::consts::FRAC_PI_4).abs() < 0.001);
+                rig.chase(true, false, yaw_toward(dir), true, dt);
+            }
+            assert!((rig.yaw - yaw_toward(dir)).abs() < 0.001);
+            rig.orbit_by(Vec2::new(150., 0.), 1., false);
+            let manual = rig.yaw;
+            rig.chase(true, true, 0., true, dt);
+            for _ in 0..(0.3 * hz) as usize {
+                rig.chase(true, false, 0., true, dt);
+            }
+            assert_eq!(rig.yaw, manual);
+            for _ in 0..(0.3 * hz) as usize {
+                let before = rig.yaw;
+                rig.chase(true, false, 0., true, dt);
+                assert!((rig.yaw - before).abs() <= 2.81 * dt);
+            }
+            assert!(rig.yaw > manual && rig.yaw < 0.);
+            rig.movement_yaw(true, false, dir);
+            assert_eq!(rig.movement_yaw(true, true, dir), rig.yaw);
+        }
+    }
+
+    #[test]
+    fn smart_camera_uses_shortest_arc_and_respects_manual_modes_and_idle() {
+        let mut rig = CamRig {
+            yaw: 3.1,
+            ..default()
+        };
+        rig.chase(true, false, -3.1, true, 0.04);
+        assert!(rig.yaw > 3.1);
+        let before = rig.yaw;
+        rig.chase(true, false, 1., false, 0.04);
+        rig.chase(false, false, 1., true, 0.04);
+        for mode in [CamMode::Fixed, CamMode::Orbit] {
+            rig.mode = mode;
+            rig.chase(true, false, 1., true, 0.04);
+        }
+        assert_eq!(before, rig.yaw);
+    }
 
     #[test]
     fn classic_orbit_preserves_heading_until_right_drag_and_ignores_gui_drags() {

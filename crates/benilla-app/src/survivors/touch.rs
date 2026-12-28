@@ -115,6 +115,7 @@ pub(super) struct Gestures {
     pub axis: Vec2,
     pub pan: Vec2,
     pub zoom: f32,
+    pinch_blocked: bool,
     pub chest: bool,
 }
 
@@ -151,9 +152,13 @@ impl StickZone {
         }
     }
 
+    fn protects(self, at: Vec2) -> bool {
+        at.distance_squared(self.center) <= (self.radius * 1.58).powi(2)
+    }
+
     fn capture(self, at: Vec2) -> Option<Vec2> {
         let offset = at - self.center;
-        if offset.length() > self.radius * 1.28 {
+        if !self.protects(at) {
             return None;
         }
         let shift = match self.mode {
@@ -175,6 +180,10 @@ fn axis(offset: Vec2, radius: f32) -> Vec2 {
 }
 
 impl Gestures {
+    pub(super) fn looking(&self) -> bool {
+        !self.look.is_empty() || self.pan != Vec2::ZERO
+    }
+
     fn held(&self) -> bool {
         self.stick.is_some() || !self.look.is_empty()
     }
@@ -190,6 +199,7 @@ impl Gestures {
         self.captured = self.held();
         self.pan = Vec2::ZERO;
         self.zoom = 1.;
+        self.pinch_blocked = self.stick.is_some();
         self.chest = false;
     }
 
@@ -219,17 +229,29 @@ impl Gestures {
 
     fn input(&mut self, id: u64, phase: TouchPhase, at: Vec2, zone: StickZone) {
         let end = matches!(phase, TouchPhase::Ended | TouchPhase::Canceled);
+        // A late thumb-down cancels even a ratio accumulated earlier this frame.
+        // Test both endpoints so crossing back out never applies a stale distance.
+        self.pinch_blocked |= self.stick.is_some()
+            || zone.protects(at)
+            || self.look.iter().any(|f| zone.protects(f.at));
+        if self.pinch_blocked {
+            self.zoom = 1.;
+        }
         if phase == TouchPhase::Started {
             let finger = Finger { id, at };
-            if let Some(origin) = zone.capture(at).filter(|_| self.stick.is_none()) {
-                self.stick = Some(finger);
-                self.origin = origin;
+            if let Some(origin) = zone.capture(at) {
+                if self.stick.is_none() {
+                    self.stick = Some(finger);
+                    self.origin = origin;
+                }
             } else {
                 if self.look.is_empty() {
                     self.tap = Some(Tap { at, time: self.now });
                 } else {
                     self.interrupt_taps();
-                    self.pan = Vec2::ZERO;
+                    if !self.pinch_blocked {
+                        self.pan = Vec2::ZERO;
+                    }
                 }
                 self.look.push(finger);
             }
@@ -244,7 +266,7 @@ impl Gestures {
                 }
                 // Promote any remaining contact at its current position, without a zoom jump.
                 self.look.remove(i);
-            } else if self.look.len() >= 2 {
+            } else if self.look.len() == 2 && !self.pinch_blocked {
                 let old = self.distance();
                 self.look[i].at = at;
                 // Ratios compose even when both fingers move in the same frame.
@@ -253,7 +275,10 @@ impl Gestures {
                 if self.tap.is_some_and(|t| t.at.distance(at) > 10.) {
                     self.interrupt_taps();
                 }
-                self.pan += at - self.look[i].at;
+                // While steering, only the original look finger can pan.
+                if i == 0 && (self.look.len() == 1 || self.stick.is_some()) {
+                    self.pan += at - self.look[i].at;
+                }
                 self.look[i].at = at;
             }
         }
@@ -1092,6 +1117,9 @@ mod tests {
         assert_eq!(pad.axis, Vec2::ZERO);
         assert!(!pad.held());
         pad.input(4, Started, zone.center + Vec2::X * zone.radius * 1.5, zone);
+        assert_eq!(pad.stick.unwrap().id, 4);
+        pad.input(4, Ended, zone.center, zone);
+        pad.input(5, Started, zone.center + Vec2::X * zone.radius * 1.7, zone);
         assert!(pad.stick.is_none());
         assert_eq!(pad.look.len(), 1);
     }
@@ -1108,7 +1136,7 @@ mod tests {
     }
 
     #[test]
-    fn fingers_keep_their_zone_and_pinch_returns_to_drag_without_a_jump() {
+    fn steering_locks_zoom_and_only_the_primary_look_finger_pans() {
         let mut pad = Gestures::default();
         pad.begin_frame(true, true, 0.);
         let point = |x| Vec2::new(x, 150.);
@@ -1124,8 +1152,9 @@ mod tests {
         pad.input(4, Moved, point(750.), zone());
         pad.input(3, Moved, point(550.), zone());
         pad.input(2, Moved, point(350.), zone());
-        assert!((pad.zoom - 0.5).abs() < 1e-5);
-        assert_eq!(pad.pan, Vec2::ZERO);
+        assert_eq!(pad.zoom, 1.);
+        assert_eq!(pad.pan, Vec2::new(-50., 0.));
+        pad.begin_frame(true, true, 0.1);
         pad.input(4, Ended, point(750.), zone());
         pad.input(2, Ended, point(350.), zone());
         pad.input(3, Moved, point(555.), zone());
@@ -1136,6 +1165,25 @@ mod tests {
         pad.begin_frame(true, false, 0.);
         assert!(!pad.held());
         assert_eq!(pad.zoom, 1.);
+    }
+
+    #[test]
+    fn entering_the_guard_or_adding_a_late_thumb_cancels_the_entire_pinch_frame() {
+        let z = zone();
+        for phase in [Started, Moved] {
+            let mut pad = Gestures::default();
+            pad.begin_frame(true, true, 0.);
+            pad.input(1, Started, Vec2::new(300., 90.), z);
+            pad.input(2, Started, Vec2::new(600., 90.), z);
+            pad.input(2, Moved, Vec2::new(450., 90.), z);
+            assert_eq!(pad.zoom, 2.);
+            pad.input(if phase == Started { 3 } else { 1 }, phase, z.center, z);
+            pad.input(2, Moved, Vec2::new(800., 90.), z);
+            assert_eq!(pad.zoom, 1.);
+            pad.begin_frame(true, true, 0.02);
+            pad.input(2, Moved, Vec2::new(500., 90.), z);
+            assert_eq!(pad.zoom, 1.);
+        }
     }
 
     #[test]
@@ -1453,7 +1501,7 @@ mod tests {
     }
 
     #[test]
-    fn cross_screen_pinch_keeps_zoom_after_release_and_leaves_the_stick_alone() {
+    fn cross_screen_pinch_requires_a_free_stick_and_keeps_distance_after_release() {
         use super::super::hero::CamRig;
         for moving in [false, true] {
             let (mut app, w) = input_app();
@@ -1476,10 +1524,16 @@ mod tests {
             app.update();
             let pad = app.world().resource::<Gestures>();
             assert_eq!(pad.axis, if moving { Vec2::X } else { Vec2::ZERO });
-            assert_eq!(pad.pan, Vec2::ZERO);
-            assert!((pad.zoom - 4.).abs() < 1e-5);
+            assert_eq!(pad.pan.x, if moving { 225. } else { 0. });
+            assert_eq!(pad.zoom, if moving { 1. } else { 4. });
             let rig = app.world().resource::<CamRig>();
-            assert!(rig.dist > 18. && rig.dist < 36.);
+            if moving {
+                assert_eq!(rig.dist, 18.);
+                assert!(rig.yaw < 0.);
+            } else {
+                assert!(rig.dist > 18. && rig.dist < 36.);
+            }
+            let yaw = rig.yaw;
             event(&mut app, w, 1, Ended, point(325.));
             event(&mut app, w, 2, Ended, point(475.));
             app.update();
@@ -1490,8 +1544,8 @@ mod tests {
                 app.update();
             }
             let rig = app.world().resource::<CamRig>();
-            assert!((rig.dist - 36.).abs() < 0.001);
-            assert_eq!(rig.yaw, 0.);
+            assert!((rig.dist - if moving { 18. } else { 36. }).abs() < 0.001);
+            assert_eq!(rig.yaw, yaw);
         }
     }
 
