@@ -1,5 +1,5 @@
 //! Touch positions are logical window points. Only UI hit tests use physical pixels.
-//! A contact keeps its owner until release, even if it crosses the centre line.
+//! A contact keeps its owner (widget, stick or camera) until release.
 use super::{
     cards, chest, hud,
     i18n::{HudFont, Locale},
@@ -68,11 +68,22 @@ struct Finger {
     at: Vec2,
 }
 
+#[derive(Clone, Copy)]
+struct Tap {
+    at: Vec2,
+    time: f64,
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Gestures {
     stick: Option<Finger>,
     origin: Vec2,
-    look: [Option<Finger>; 2],
+    look: Vec<Finger>,
+    now: f64,
+    tap: Option<Tap>,
+    previous: Option<Tap>,
+    pub recenter: bool,
+    pub cycle: bool,
     pub enabled: bool,
     pub captured: bool,
     pub axis: Vec2,
@@ -97,13 +108,16 @@ fn axis(offset: Vec2, radius: f32) -> Vec2 {
 
 impl Gestures {
     fn held(&self) -> bool {
-        self.stick.is_some() || self.look[0].is_some()
+        self.stick.is_some() || !self.look.is_empty()
     }
 
-    fn begin_frame(&mut self, enabled: bool, playable: bool) {
+    fn begin_frame(&mut self, enabled: bool, playable: bool, now: f64) {
         if !enabled || !playable {
             *self = default();
         }
+        self.now = now;
+        self.recenter = false;
+        self.cycle = false;
         self.enabled = enabled;
         self.captured = self.held();
         self.pan = Vec2::ZERO;
@@ -111,37 +125,68 @@ impl Gestures {
         self.chest = false;
     }
 
-    fn distance(&self) -> Option<f32> {
-        Some(self.look[0]?.at.distance(self.look[1]?.at).max(12.))
+    fn interrupt_taps(&mut self) {
+        self.tap = None;
+        self.previous = None;
+    }
+
+    fn release_tap(&mut self, at: Vec2) {
+        let Some(tap) = self.tap.take() else { return };
+        if self.now - tap.time > 0.25 || tap.at.distance(at) > 10. {
+            self.previous = None;
+        } else if self
+            .previous
+            .is_some_and(|last| tap.time - last.time <= 0.30 && tap.at.distance(last.at) <= 28.)
+        {
+            self.previous = None;
+            self.recenter = true;
+        } else {
+            self.previous = Some(Tap { at, time: self.now });
+        }
+    }
+
+    fn distance(&self) -> f32 {
+        self.look[0].at.distance(self.look[1].at).max(12.)
     }
 
     fn input(&mut self, id: u64, phase: TouchPhase, at: Vec2, size: Vec2) {
         let end = matches!(phase, TouchPhase::Ended | TouchPhase::Canceled);
         if phase == TouchPhase::Started {
-            let finger = Some(Finger { id, at });
-            if at.x < size.x * 0.5 {
-                if self.stick.is_none() {
-                    self.stick = finger;
-                    self.origin = at;
+            let finger = Finger { id, at };
+            if self.stick.is_none() && at.x <= size.x * 0.36 && at.y >= size.y * 0.45 {
+                self.stick = Some(finger);
+                self.origin = at;
+            } else {
+                if self.look.is_empty() {
+                    self.tap = Some(Tap { at, time: self.now });
+                } else {
+                    self.interrupt_taps();
+                    self.pan = Vec2::ZERO;
                 }
-            } else if let Some(slot) = self.look.iter_mut().find(|f| f.is_none()) {
-                *slot = finger;
+                self.look.push(finger);
             }
         } else if self.stick.is_some_and(|f| f.id == id) {
             self.stick = (!end).then_some(Finger { id, at });
-        } else if let Some(i) = self.look.iter().position(|f| f.is_some_and(|f| f.id == id)) {
+        } else if let Some(i) = self.look.iter().position(|f| f.id == id) {
             if end {
-                self.look[i] = None;
-                if i == 0 {
-                    self.look[0] = self.look[1].take();
+                if phase == TouchPhase::Ended {
+                    self.release_tap(at);
+                } else {
+                    self.interrupt_taps();
                 }
-            } else if let Some(old) = self.distance() {
-                self.look[i] = Some(Finger { id, at });
+                // Promote any remaining contact at its current position, without a zoom jump.
+                self.look.remove(i);
+            } else if self.look.len() >= 2 {
+                let old = self.distance();
+                self.look[i].at = at;
                 // Ratios compose even when both fingers move in the same frame.
-                self.zoom *= old / self.distance().unwrap();
-            } else if let Some(f) = &mut self.look[i] {
-                self.pan += at - f.at;
-                f.at = at;
+                self.zoom *= old / self.distance();
+            } else {
+                if self.tap.is_some_and(|t| t.at.distance(at) > 10.) {
+                    self.interrupt_taps();
+                }
+                self.pan += at - self.look[i].at;
+                self.look[i].at = at;
             }
         }
         self.axis = self
@@ -174,7 +219,7 @@ fn route(
     run: Res<Run>,
     loading: Res<crate::loading_screen::LoadingScreen>,
     shield: Option<Res<privacy::Shield>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    (mouse, time): (Res<ButtonInput<MouseButton>>, Res<Time<Real>>),
     nodes: Query<
         (
             Entity,
@@ -216,7 +261,7 @@ fn route(
         state.mouse = false;
         *pad = default();
     }
-    pad.begin_frame(enabled, playing);
+    pad.begin_frame(enabled, playing, time.elapsed_secs_f64());
     if !visible {
         ui.set_if_neq(TouchUi(enabled));
         input.for_each(drop);
@@ -238,6 +283,7 @@ fn route(
         let (id, at) = (event.id, event.position);
         if event.phase == TouchPhase::Started {
             if let Some(e) = hit(at) {
+                pad.interrupt_taps();
                 if state.widget.is_none() {
                     state.widget = Some((id, e));
                     pressed = Some(e);
@@ -295,7 +341,7 @@ fn route(
         }
     }
 
-    // On a desktop the explicit simulator maps left-drag to either half.
+    // In the desktop simulator a left drag follows the same stick and camera rules.
     // Right drag, wheel and keys retain the existing desktop bindings.
     if !enabled || !playing || real {
         if state.mouse {
@@ -308,6 +354,8 @@ fn route(
             if let Some(p) = at.filter(|&p| hit(p).is_none()) {
                 pad.input(u64::MAX, TouchPhase::Started, p, size);
                 state.mouse = true;
+            } else {
+                pad.interrupt_taps();
             }
         }
         if state.mouse {
@@ -329,14 +377,14 @@ enum Action {
     Map,
     Levels,
     Black,
-    Mode,
-    Quality,
+    View,
 }
 
 fn shortcuts(
     buttons: Query<(Entity, &Action)>,
     clicks: Res<crate::glue::GlueClicks>,
-    mut prefs: ResMut<SurvivorsSettings>,
+    prefs: Res<SurvivorsSettings>,
+    mut pad: ResMut<Gestures>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut keyboard: MessageWriter<KeyboardInput>,
     mut touch: MessageReader<TouchInput>,
@@ -367,18 +415,6 @@ fn shortcuts(
     };
     let Some(action) = action else { return };
     let key = match action {
-        Action::Mode if focus.modal => {
-            prefs.touch_controls = match prefs.touch_controls {
-                TouchMode::Auto => TouchMode::On,
-                TouchMode::On => TouchMode::Off,
-                TouchMode::Off => TouchMode::Auto,
-            };
-            return;
-        }
-        Action::Quality if focus.modal => {
-            prefs.mobile_perf = !prefs.mobile_perf;
-            return;
-        }
         Action::Black => {
             // The privacy plugin owns mute, pause, and swallowing both input edges.
             for state in [ButtonState::Pressed, ButtonState::Released] {
@@ -394,10 +430,13 @@ fn shortcuts(
             return;
         }
         _ if !ui.0 || focus.modal || *phase.get() != Phase::Playing => return,
+        Action::View => {
+            pad.cycle = true;
+            return;
+        }
         Action::Pause => KeyCode::KeyP,
         Action::Map => KeyCode::KeyM,
         Action::Levels => settings::key(prefs.key_banked_levelup),
-        _ => return,
     };
     if !keys.pressed(key) {
         keys.press(key);
@@ -452,8 +491,8 @@ pub(super) fn menu_width(size: Vec2) -> f32 {
 }
 
 fn shortcut_rect(size: Vec2, index: usize) -> Rect {
-    let edge = (size.y * 0.125).clamp(50., 68.);
-    let x = size.x - inset(size) - edge - (3 - index) as f32 * (edge + 6.);
+    let edge = (size.y * 0.125).clamp(48., 68.);
+    let x = size.x - inset(size) - edge - (4 - index) as f32 * (edge + 6.);
     let y = size.y - 26. - edge;
     Rect::new(x, y, x + edge, y + edge)
 }
@@ -466,7 +505,6 @@ struct Layout {
     size: Vec2,
     scale: f32,
     lang: Locale,
-    settings: Option<(TouchMode, bool)>,
     playing: bool,
     levels: u32,
 }
@@ -493,8 +531,6 @@ fn overlay(
         && run.dead_t.is_none()
         && !focus.modal
         && !loading.covering();
-    let settings =
-        (focus.modal && !focus.planning).then_some((prefs.touch_controls, prefs.mobile_perf));
     let size = win.size();
     let s = scale.0;
     let levels = if playing && prefs.bank_level_ups {
@@ -506,7 +542,6 @@ fn overlay(
         size,
         scale: s,
         lang: *lang,
-        settings,
         playing,
         levels,
     };
@@ -517,14 +552,14 @@ fn overlay(
     for e in &old {
         cmd.entity(e).despawn();
     }
-    if !playing && settings.is_none() {
+    if !playing {
         return;
     }
 
     let t = panel::Theme::new(*lang, &font);
     cmd.spawn((
         Strip,
-        GlobalZIndex(if playing { 408 } else { 721 }),
+        GlobalZIndex(408),
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
@@ -534,90 +569,55 @@ fn overlay(
         FocusPolicy::Pass,
     ))
     .with_children(|p| {
-        if let Some((mode, perf)) = settings {
-            // In the free band below the 832 x 574 options dialog.
-            let mode = match mode {
-                TouchMode::Auto => t.t("Auto", "自动"),
-                TouchMode::On => t.t("On", "开"),
-                TouchMode::Off => t.t("Off", "关"),
-            };
-            let quality = if perf {
-                t.t("On", "开")
+        for (i, (action, label)) in [
+            (Action::Pause, t.t("Pause", "暂停")),
+            (Action::Map, t.t("Map", "地图")),
+            (Action::Levels, t.t("Level", "升级")),
+            (Action::View, t.t("View", "视角")),
+            (Action::Black, t.t("Hide", "黑屏")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rect = shortcut_rect(size, i);
+            let can_level = action == Action::Levels && levels > 0;
+            let color = if action == Action::Levels && !can_level {
+                panel::MUTE
             } else {
-                t.t("Off", "关")
+                panel::GOLD
             };
-            for (x, action, title, value, active) in [
-                (
-                    -416.,
-                    Action::Mode,
-                    t.t("Touch controls", "触控操作"),
-                    mode,
-                    ui.0,
-                ),
-                (
-                    6.,
-                    Action::Quality,
-                    t.t("Mobile performance", "移动端省内存"),
-                    quality,
-                    perf,
-                ),
-            ] {
+            let label = if can_level {
+                format!("{label}\n{levels}")
+            } else {
+                label.to_owned()
+            };
+            let node = panel::at(
+                rect.min.x / s,
+                rect.min.y / s,
+                rect.width() / s,
+                rect.height() / s,
+            );
+            let mut button = if action == Action::View {
                 p.spawn((
-                    menu::button_frame(
-                        panel::at(size.x / (2. * s) + x, size.y / (2. * s) + 296., 410., 68.),
-                        active,
-                    ),
+                    Button,
+                    Node {
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border: UiRect::all(px(1. / s)),
+                        border_radius: BorderRadius::MAX,
+                        ..node
+                    },
+                    BackgroundColor(Color::srgba(0.02, 0.017, 0.012, 0.35)),
+                    BorderColor::all(panel::EDGE.with_alpha(0.5)),
                     action,
                 ))
-                .with_child((
-                    hud::centered_bundle(
-                        t.font,
-                        format!("{title}   ·   {value}"),
-                        22.,
-                        panel::GOLD,
-                    ),
-                    FocusPolicy::Pass,
-                ));
-            }
-        } else {
-            for (i, (action, label)) in [
-                (Action::Pause, t.t("Pause", "暂停")),
-                (Action::Map, t.t("Map", "地图")),
-                (Action::Levels, t.t("Level", "升级")),
-                (Action::Black, t.t("Hide", "黑屏")),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let rect = shortcut_rect(size, i);
-                let can_level = action == Action::Levels && levels > 0;
-                let color = if action == Action::Levels && !can_level {
-                    panel::MUTE
-                } else {
-                    panel::GOLD
-                };
-                let label = if can_level {
-                    format!("{label}\n{levels}")
-                } else {
-                    label.to_owned()
-                };
-                p.spawn((
-                    menu::button_frame(
-                        panel::at(
-                            rect.min.x / s,
-                            rect.min.y / s,
-                            rect.width() / s,
-                            rect.height() / s,
-                        ),
-                        can_level,
-                    ),
-                    action,
-                ))
-                .with_child((
-                    hud::centered_bundle(t.font, label, rect.height() * 0.245 / s, color),
-                    FocusPolicy::Pass,
-                ));
-            }
+            } else {
+                p.spawn((menu::button_frame(node, can_level), action))
+            };
+            button.with_child((
+                hud::centered_bundle(t.font, label, rect.height() * 0.255 / s, color),
+                FocusPolicy::Pass,
+            ));
         }
     });
 }
@@ -827,15 +827,15 @@ mod tests {
     #[test]
     fn fingers_keep_their_zone_and_pinch_returns_to_drag_without_a_jump() {
         let mut pad = Gestures::default();
-        pad.begin_frame(true, true);
+        pad.begin_frame(true, true, 0.);
         let point = |x| Vec2::new(x, 150.);
-        pad.input(1, Started, point(120.), SIZE);
-        pad.input(1, Moved, point(500.), SIZE);
+        pad.input(1, Started, Vec2::new(120., 270.), SIZE);
+        pad.input(1, Moved, Vec2::new(500., 270.), SIZE);
         pad.input(2, Started, point(600.), SIZE);
         pad.input(2, Moved, point(400.), SIZE);
         assert_eq!(pad.axis, Vec2::X);
         assert_eq!(pad.pan, Vec2::new(-200., 0.));
-        pad.begin_frame(true, true);
+        pad.begin_frame(true, true, 0.);
         pad.input(3, Started, point(500.), SIZE);
         pad.input(4, Started, point(700.), SIZE);
         pad.input(4, Moved, point(750.), SIZE);
@@ -843,19 +843,20 @@ mod tests {
         pad.input(2, Moved, point(350.), SIZE);
         assert!((pad.zoom - 0.5).abs() < 1e-5);
         assert_eq!(pad.pan, Vec2::ZERO);
+        pad.input(4, Ended, point(750.), SIZE);
         pad.input(2, Ended, point(350.), SIZE);
         pad.input(3, Moved, point(555.), SIZE);
         assert_eq!(pad.pan, Vec2::new(5., 0.));
         pad.input(1, Canceled, point(500.), SIZE);
         assert_eq!(pad.axis, Vec2::ZERO);
         assert!(pad.held());
-        pad.begin_frame(true, false);
+        pad.begin_frame(true, false, 0.);
         assert!(!pad.held());
         assert_eq!(pad.zoom, 1.);
     }
 
     #[test]
-    fn landscape_layout_keeps_four_distinct_targets_inside_safe_margins() {
+    fn landscape_layout_keeps_five_distinct_targets_inside_safe_margins() {
         for size in [
             SIZE,
             Vec2::new(640., 360.),
@@ -863,7 +864,7 @@ mod tests {
             Vec2::new(1280., 720.),
         ] {
             let mut right = 0.;
-            for i in 0..4 {
+            for i in 0..5 {
                 let r = shortcut_rect(size, i);
                 assert!(r.min.x > right && r.min.x > size.x / 2.);
                 assert!(r.width() >= 48. && r.height() >= 48.);
@@ -1034,43 +1035,167 @@ mod tests {
     }
 
     #[test]
+    fn cross_screen_pinch_keeps_zoom_after_release_and_leaves_the_stick_alone() {
+        use super::super::hero::CamRig;
+        for moving in [false, true] {
+            let (mut app, w) = input_app();
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(std::time::Duration::from_millis(50));
+            app.world_mut()
+                .resource_mut::<SurvivorsSettings>()
+                .pinch_sensitivity = 0.5;
+            if moving {
+                let at = Vec2::new(150., 280.);
+                event(&mut app, w, 7, Started, at);
+                event(&mut app, w, 7, Moved, at + Vec2::X * 100.);
+            }
+            let point = |x| Vec2::new(x, 130.);
+            event(&mut app, w, 1, Started, point(100.));
+            event(&mut app, w, 2, Started, point(700.));
+            event(&mut app, w, 1, Moved, point(325.));
+            event(&mut app, w, 2, Moved, point(475.));
+            app.update();
+            let pad = app.world().resource::<Gestures>();
+            assert_eq!(pad.axis, if moving { Vec2::X } else { Vec2::ZERO });
+            assert_eq!(pad.pan, Vec2::ZERO);
+            assert!((pad.zoom - 4.).abs() < 1e-5);
+            let rig = app.world().resource::<CamRig>();
+            assert!(rig.dist > 18. && rig.dist < 36.);
+            event(&mut app, w, 1, Ended, point(325.));
+            event(&mut app, w, 2, Ended, point(475.));
+            app.update();
+            app.world_mut().insert_resource(State::new(Phase::Paused));
+            app.update();
+            app.world_mut().insert_resource(State::new(Phase::Playing));
+            for _ in 0..30 {
+                app.update();
+            }
+            let rig = app.world().resource::<CamRig>();
+            assert!((rig.dist - 36.).abs() < 0.001);
+            assert_eq!(rig.yaw, 0.);
+        }
+    }
+
+    #[test]
+    fn view_button_cycles_once_per_tap_and_double_tap_faces_the_hero() {
+        use super::super::{
+            hero::{CamRig, Hero},
+            settings::CameraMode,
+        };
+        let (mut app, w) = input_app();
+        app.world_mut()
+            .resource_mut::<SurvivorsSettings>()
+            .touch_controls = TouchMode::On;
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(50));
+        app.world_mut().spawn((
+            Hero { vy: 0., air: 0. },
+            Transform::from_rotation(Quat::from_rotation_y(1.2)),
+        ));
+        app.update();
+        let at = locate(&mut app, Action::View, 3);
+        for (dist, mode) in [
+            (11., CameraMode::Follow),
+            (18., CameraMode::Follow),
+            (30., CameraMode::Follow),
+            (30., CameraMode::Fixed),
+            (11., CameraMode::Follow),
+        ] {
+            for phase in [Started, Ended] {
+                event(&mut app, w, 2, phase, at);
+                app.update();
+            }
+            for _ in 0..30 {
+                app.update();
+            }
+            let rig = app.world().resource::<CamRig>();
+            assert!((rig.dist - dist).abs() < 0.001);
+            assert_eq!(rig.mode, mode);
+        }
+        let ground = Vec2::new(200., 130.);
+        app.world_mut().resource_mut::<CamRig>().yaw = -0.4;
+        for id in 1..=2 {
+            for phase in [Started, Ended] {
+                event(&mut app, w, id, phase, ground);
+            }
+            app.update();
+            assert_eq!(app.world().resource::<Gestures>().recenter, id == 2);
+        }
+        let rig = app.world().resource::<CamRig>();
+        assert!((rig.yaw - 1.2).abs() < 1e-5);
+        assert!((rig.dist - 11.).abs() < 0.001);
+        let prefs = app.world().resource::<SurvivorsSettings>();
+        assert_eq!(prefs.default_camera_dist, 18.);
+        assert_eq!(prefs.camera_follow_mode, CameraMode::Follow);
+    }
+
+    #[test]
+    fn long_distant_dragged_or_interrupted_contacts_do_not_recenter() {
+        let at = Vec2::new(320., 110.);
+        let mut pad = Gestures::default();
+        let tap = |pad: &mut Gestures, at, time| {
+            pad.begin_frame(true, true, time);
+            pad.input(1, Started, at, SIZE);
+            pad.input(1, Ended, at, SIZE);
+            assert!(!pad.recenter);
+        };
+        tap(&mut pad, at, 0.);
+        tap(&mut pad, at, 0.5);
+        tap(&mut pad, at + Vec2::X * 50., 0.6);
+        pad.input(2, Started, at, SIZE);
+        pad.input(2, Moved, at + Vec2::X * 40., SIZE);
+        pad.input(2, Ended, at, SIZE);
+        tap(&mut pad, at, 0.7);
+        pad.input(2, Started, at, SIZE);
+        pad.input(2, Canceled, at, SIZE);
+        tap(&mut pad, at, 0.8);
+        pad.input(2, Started, at, SIZE);
+        pad.begin_frame(true, true, 1.2);
+        pad.input(2, Ended, at, SIZE);
+        assert!(!pad.recenter);
+    }
+
+    #[test]
     fn orbit_and_pinch_drive_the_smoothed_camera_with_mobile_limits() {
         use super::super::hero::CamRig;
         let (mut app, w) = input_app();
         app.world_mut()
             .resource_mut::<Time<Real>>()
             .advance_by(std::time::Duration::from_millis(50));
-        app.world_mut()
-            .resource_mut::<SurvivorsSettings>()
-            .max_camera_dist = 100.;
+        let mut prefs = app.world_mut().resource_mut::<SurvivorsSettings>();
+        prefs.max_camera_dist = 10.;
+        prefs.mouse_sensitivity = 0.2;
+        prefs.touch_sensitivity = 2.;
         let original = app.world().resource::<CamRig>().pitch;
         event(&mut app, w, 3, Started, Vec2::new(480., 150.));
         event(&mut app, w, 3, Moved, Vec2::new(500., 180.));
         app.update();
         let rig = app.world().resource::<CamRig>();
-        assert!(rig.yaw < 0. && rig.pitch > original);
+        assert!((rig.yaw + 0.32).abs() < 1e-5 && rig.pitch > original);
         let yaw = rig.yaw;
         event(&mut app, w, 4, Started, Vec2::new(512., 180.));
         event(&mut app, w, 4, Moved, Vec2::new(800., 180.));
         app.update();
         let rig = app.world().resource::<CamRig>();
-        assert!(rig.dist > 3. && rig.dist < 18.);
+        assert!(rig.dist > 4. && rig.dist < 18.);
         assert_eq!(rig.yaw, yaw);
         for _ in 0..30 {
             app.update();
         }
-        assert!((app.world().resource::<CamRig>().dist - 3.).abs() < 0.001);
+        assert!((app.world().resource::<CamRig>().dist - 4.).abs() < 0.001);
         event(&mut app, w, 4, Moved, Vec2::new(500., 180.));
         for _ in 0..30 {
             app.update();
         }
-        assert!((app.world().resource::<CamRig>().dist - 50.).abs() < 0.001);
+        assert!((app.world().resource::<CamRig>().dist - 55.).abs() < 0.001);
     }
 
     #[test]
     fn touch_during_movement_routes_a_quick_tap_once_and_cancels_sliding_out() {
         let (mut app, w) = input_app();
-        let start = Vec2::new(150., 180.);
+        let start = Vec2::new(150., 280.);
         event(&mut app, w, 1, Started, start);
         event(&mut app, w, 1, Moved, start + Vec2::X * 100.);
         app.update();
@@ -1088,7 +1213,7 @@ mod tests {
         assert!(tapped(&app));
         let pad = app.world().resource::<Gestures>();
         assert_eq!(pad.axis, Vec2::X);
-        assert!(pad.look[0].is_none());
+        assert!(pad.look.is_empty());
         event(&mut app, w, 3, Started, button);
         app.update();
         assert!(!tapped(&app));
@@ -1135,7 +1260,7 @@ mod tests {
         prefs.key_privacy = "F8".into();
         prefs.touch_controls = TouchMode::On;
         app.update();
-        let button = locate(&mut app, Action::Black, 3);
+        let button = locate(&mut app, Action::Black, 4);
         for phase in [Started, Ended] {
             event(&mut app, w, 1, phase, button);
             app.update();

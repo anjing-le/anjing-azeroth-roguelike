@@ -3,6 +3,9 @@ use crate::local_state;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+pub(super) const TOUCH_NEAR: f32 = 4.;
+pub(super) const TOUCH_FAR: f32 = 55.;
+
 const FILE: &str = "survivors-settings.json";
 
 /// The active overlay owns Enter/Escape and game keyboard input while typing or rebinding.
@@ -45,6 +48,9 @@ pub(super) struct SurvivorsSettings {
     pub click_to_open_chest: bool,
     pub bank_level_ups: bool,
     pub max_camera_dist: f32,
+    pub default_camera_dist: f32,
+    pub touch_sensitivity: f32,
+    pub pinch_sensitivity: f32,
     pub click_to_move: bool,
     pub camera_follow_mode: CameraMode,
     pub mouse_sensitivity: f32,
@@ -81,6 +87,9 @@ impl Default for SurvivorsSettings {
             click_to_open_chest: false,
             bank_level_ups: false,
             max_camera_dist: 50.0,
+            default_camera_dist: 18.,
+            touch_sensitivity: 1.,
+            pinch_sensitivity: 1.,
             click_to_move: false,
             camera_follow_mode: CameraMode::Follow,
             mouse_sensitivity: 1.0,
@@ -160,6 +169,9 @@ pub(super) fn bindable(c: char) -> bool {
 impl SurvivorsSettings {
     fn normalize(&mut self) {
         self.max_camera_dist = self.max_camera_dist.clamp(10.0, 100.0);
+        self.default_camera_dist = self.default_camera_dist.clamp(TOUCH_NEAR, TOUCH_FAR);
+        self.touch_sensitivity = self.touch_sensitivity.clamp(0.2, 3.);
+        self.pinch_sensitivity = self.pinch_sensitivity.clamp(0.2, 3.);
         self.mouse_sensitivity = self.mouse_sensitivity.clamp(0.2, 3.0);
         self.hud_scale = self.hud_scale.clamp(0.7, 1.4);
         self.render_scale = self.render_scale.clamp(0.5, 1.5);
@@ -240,6 +252,14 @@ mod tests {
         assert_eq!(p.key_banked_levelup, 'L');
         assert_eq!(p.hud_scale, 1.4);
         assert!(p.show_timer);
+        assert_eq!(
+            (
+                p.default_camera_dist,
+                p.touch_sensitivity,
+                p.pinch_sensitivity
+            ),
+            (18., 1., 1.)
+        );
         assert_eq!(
             p,
             serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap()

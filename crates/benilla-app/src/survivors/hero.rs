@@ -38,13 +38,25 @@ const CHASE_PITCH: f32 = std::f32::consts::FRAC_PI_6;
 const ZOOM_MIN: f32 = 3.;
 const DRAG_SLOP: f32 = 4.;
 
-use super::settings::{CameraMode as CamMode, SurvivorsSettings};
+use super::settings::{CameraMode as CamMode, SurvivorsSettings, TOUCH_FAR, TOUCH_NEAR};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum TouchView {
+    Behind,
+    Near,
+    Standard,
+    Far,
+    Top,
+}
 
 #[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct CamRig {
     pub dist: f32,
     target: f32,
     last_free: CamMode,
+    /// A shortcut overrides the configured mode for this run, until that setting changes.
+    #[serde(default)]
+    touch_view: Option<(CamMode, TouchView)>,
     #[serde(skip)]
     recenter: bool,
     #[serde(skip)]
@@ -73,6 +85,7 @@ impl Default for CamRig {
             dist: 18.,
             target: 18.,
             last_free: CamMode::Follow,
+            touch_view: None,
             recenter: false,
             drag: None,
             click: false,
@@ -174,16 +187,48 @@ impl CamRig {
     fn forward(&self) -> Vec3 {
         Quat::from_rotation_y(self.yaw) * Vec3::NEG_Z
     }
-    fn orbit_by(&mut self, delta: Vec2, prefs: &SurvivorsSettings) {
-        let rate = ORBIT_RATE * prefs.mouse_sensitivity;
+    fn orbit_by(&mut self, delta: Vec2, sensitivity: f32, invert: bool) {
+        let rate = ORBIT_RATE * sensitivity;
         self.yaw -= delta.x * rate;
-        self.pitch = (self.pitch + delta.y * rate * if prefs.invert_mouse { -1. } else { 1. })
+        self.pitch = (self.pitch + delta.y * rate * if invert { -1. } else { 1. })
             .clamp(PITCH_MIN, PITCH_MAX);
     }
-    fn zoom(&mut self, notches: f32, dt: f32, cap: f32) {
-        self.target = (self.target * (-notches * 0.13).exp()).clamp(ZOOM_MIN, cap);
+    fn zoom(&mut self, notches: f32, dt: f32, min: f32, cap: f32) {
+        self.target = (self.target * (-notches * 0.13).exp()).clamp(min, cap);
         self.dist =
-            (self.dist + (self.target - self.dist) * (1. - (-12. * dt).exp())).clamp(ZOOM_MIN, cap);
+            (self.dist + (self.target - self.dist) * (1. - (-12. * dt).exp())).clamp(min, cap);
+    }
+    fn touch_mode(&mut self, base: CamMode, touch: &super::touch::Gestures) -> CamMode {
+        use TouchView::*;
+        if !touch.enabled || self.touch_view.is_some_and(|(old, _)| old != base) {
+            self.touch_view = None;
+        }
+        if touch.cycle || touch.recenter {
+            let view = if touch.recenter {
+                Behind
+            } else {
+                match self.touch_view {
+                    Some((_, Near)) => Standard,
+                    Some((_, Standard)) => Far,
+                    Some((_, Far)) => Top,
+                    _ => Near,
+                }
+            };
+            self.touch_view = Some((base, view));
+            self.target = match view {
+                Near => 11.,
+                Standard => 18.,
+                Far | Top => 30.,
+                Behind => self.target,
+            };
+            self.pitch = CHASE_PITCH;
+            self.recenter = false;
+        }
+        match self.touch_view {
+            Some((_, Top)) => CamMode::Fixed,
+            Some(_) if base == CamMode::Fixed => self.last_free,
+            _ => base,
+        }
     }
     fn follow(&mut self, heading: f32, dt: f32) {
         let diff = heading - self.yaw;
@@ -223,6 +268,8 @@ pub(super) fn reset_camera(
     mut h: Query<&mut Transform, With<Hero>>,
 ) {
     *rig = CamRig {
+        dist: prefs.default_camera_dist,
+        target: prefs.default_camera_dist,
         mode: prefs.camera_follow_mode,
         ..default()
     };
@@ -260,47 +307,53 @@ pub(super) fn camera_input(
         return;
     }
     if keys.just_pressed(KeyCode::KeyC) {
-        prefs.camera_follow_mode = if prefs.camera_follow_mode == CamMode::Fixed {
+        rig.touch_view = None;
+        prefs.camera_follow_mode = if rig.mode == CamMode::Fixed {
             rig.last_free
         } else {
-            rig.last_free = prefs.camera_follow_mode;
+            rig.last_free = rig.mode;
             CamMode::Fixed
         };
     }
-    if rig.mode != prefs.camera_follow_mode {
+    let mode = rig.touch_mode(prefs.camera_follow_mode, &touch);
+    let heading = || {
+        hero.single()
+            .map_or(0., |h| yaw_toward(h.rotation * Vec3::NEG_Z))
+    };
+    if rig.mode != mode {
         let was_fixed = rig.mode == CamMode::Fixed;
-        rig.mode = prefs.camera_follow_mode;
+        rig.mode = mode;
         rig.recenter = false;
-        if rig.mode == CamMode::Fixed {
+        if mode == CamMode::Fixed {
             rig.yaw = 0.;
         } else if was_fixed {
-            rig.yaw = hero
-                .single()
-                .map_or(0., |h| yaw_toward(h.rotation * Vec3::NEG_Z));
+            rig.yaw = heading();
         }
     }
-    let cap = if touch.enabled {
-        prefs.max_camera_dist.min(50.)
+    if touch.recenter {
+        rig.yaw = heading();
+    }
+    if touch.enabled {
+        rig.target *= touch.zoom.powf(prefs.pinch_sensitivity);
+        rig.zoom(notches, time.delta_secs().min(0.05), TOUCH_NEAR, TOUCH_FAR);
     } else {
-        prefs.max_camera_dist
-    };
-    rig.target *= touch.zoom;
-    rig.zoom(notches, time.delta_secs(), cap);
+        rig.zoom(notches, time.delta_secs(), ZOOM_MIN, prefs.max_camera_dist);
+    }
     if touch.captured {
         rig.left = false;
         rig.right = false;
         rig.drag = None;
         rig.click = touch.chest;
         rig.recenter = false;
-        if rig.mode != CamMode::Fixed {
-            rig.orbit_by(touch.pan, &prefs);
+        if rig.mode != CamMode::Fixed && !touch.recenter {
+            rig.orbit_by(touch.pan, prefs.touch_sensitivity, false);
         }
         return;
     }
     let over_ui = ui.iter().any(|i| *i != Interaction::None);
     rig.pointer(&mouse, over_ui, motion.delta);
     if rig.mode != CamMode::Fixed && (rig.left || rig.right) {
-        rig.orbit_by(motion.delta, &prefs);
+        rig.orbit_by(motion.delta, prefs.mouse_sensitivity, prefs.invert_mouse);
         if rig.right {
             rig.recenter = false;
         } else if rig.mode == CamMode::Follow && motion.delta != Vec2::ZERO {
@@ -758,7 +811,7 @@ mod tests {
         mouse.clear();
         let delta = Vec2::new(93., 71.);
         rig.pointer(&mouse, false, delta);
-        rig.orbit_by(delta, &prefs);
+        rig.orbit_by(delta, prefs.mouse_sensitivity, prefs.invert_mouse);
         assert!(rig.left && !rig.right);
         let offset = rig.yaw.abs();
         rig.follow(0., 1. / 60.);
@@ -798,15 +851,33 @@ mod tests {
     }
 
     #[test]
+    fn starting_distance_applies_on_new_runs_and_legacy_cameras_keep_their_zoom() {
+        let mut world = World::new();
+        world.init_resource::<CamRig>();
+        world.insert_resource(SurvivorsSettings {
+            default_camera_dist: 25.,
+            ..default()
+        });
+        world.run_system_once(reset_camera).unwrap();
+        let rig = world.resource::<CamRig>();
+        assert_eq!((rig.dist, rig.target), (25., 25.));
+        let mut saved = serde_json::to_value(rig).unwrap();
+        saved.as_object_mut().unwrap().remove("touch_view");
+        saved["target"] = 41.into();
+        let old: CamRig = serde_json::from_value(saved).unwrap();
+        assert_eq!((old.dist, old.target, old.touch_view), (25., 41., None));
+    }
+
+    #[test]
     fn smooth_zoom_limits_and_an_intervening_ridge_are_respected() {
         let mut rig = CamRig::default();
-        rig.zoom(50., 1. / 60., 50.);
+        rig.zoom(50., 1. / 60., ZOOM_MIN, 50.);
         assert_eq!(rig.target, 3.);
         assert!(rig.dist > 3. && rig.dist < 18.);
-        rig.zoom(-80., 0.5, 50.);
+        rig.zoom(-80., 0.5, ZOOM_MIN, 50.);
         assert_eq!(rig.target, 50.);
         assert!(rig.dist > 49. && rig.dist <= 50.);
-        rig.zoom(0., 0., 15.);
+        rig.zoom(0., 0., ZOOM_MIN, 15.);
         assert_eq!(rig.dist, 15.);
         let look = Vec3::new(0., 1.4, 0.);
         let eye = Vec3::new(0., 5., 20.);

@@ -3,7 +3,7 @@
 use super::super::{
     chest,
     profile::{save_code, BACKUPS, EXCHANGE},
-    settings::{self, CameraMode, TextMode},
+    settings::{self, CameraMode, TextMode, TouchMode},
 };
 use super::*;
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,6 +48,7 @@ pub(super) fn plugin(app: &mut App) {
 enum Page {
     #[default]
     Controls,
+    Touch,
     Interface,
     Combat,
     Graphics,
@@ -94,6 +95,7 @@ enum Field {
     Bar(Bar),
     Key(Binding),
     Camera,
+    TouchMode,
     Scroll,
     Background,
 }
@@ -141,8 +143,9 @@ impl Bar {
 }
 
 impl Page {
-    const TABS: [Self; 7] = [
+    const TABS: [Self; 8] = [
         Self::Controls,
+        Self::Touch,
         Self::Interface,
         Self::Combat,
         Self::Graphics,
@@ -153,6 +156,7 @@ impl Page {
     fn title(self, t: Theme) -> &'static str {
         match self {
             Self::Controls => t.t("Controls", "控制"),
+            Self::Touch => t.t("Touch", "触控"),
             Self::Interface => t.t("Interface", "界面"),
             Self::Combat => t.t("Combat", "战斗"),
             Self::Graphics => t.t("Graphics", "图像"),
@@ -184,8 +188,8 @@ impl Page {
                         ),
                         ("Camera mode", "镜头模式", Field::Camera),
                         (
-                            "Maximum camera distance",
-                            "最大镜头距离",
+                            "Mouse zoom limit",
+                            "鼠标最大视距",
                             Field::Bar(Bar::new(|s| &mut s.max_camera_dist, 10., 100., 1., "")),
                         ),
                         (
@@ -197,6 +201,34 @@ impl Page {
                             "Invert vertical mouse",
                             "反转鼠标纵轴",
                             Switch(|s| &mut s.invert_mouse),
+                        ),
+                    ]
+                }
+            }
+            Self::Touch => {
+                const {
+                    &[
+                        ("Touch controls", "触控操作", Field::TouchMode),
+                        (
+                            "Starting distance (yd)",
+                            "默认视距（码）",
+                            Field::Bar(Bar::new(
+                                |s| &mut s.default_camera_dist,
+                                settings::TOUCH_NEAR,
+                                settings::TOUCH_FAR,
+                                1.,
+                                "",
+                            )),
+                        ),
+                        (
+                            "Look sensitivity",
+                            "触控镜头灵敏度",
+                            Field::Bar(Bar::new(|s| &mut s.touch_sensitivity, 0.2, 3., 0.1, "x")),
+                        ),
+                        (
+                            "Pinch sensitivity",
+                            "双指缩放灵敏度",
+                            Field::Bar(Bar::new(|s| &mut s.pinch_sensitivity, 0.2, 3., 0.1, "x")),
                         ),
                     ]
                 }
@@ -259,6 +291,11 @@ impl Page {
                             "Render scale",
                             "渲染比例",
                             Field::Bar(Bar::new(|s| &mut s.render_scale, 0.5, 1.5, 0.05, "%")),
+                        ),
+                        (
+                            "Mobile performance",
+                            "移动端省内存",
+                            Switch(|s| &mut s.mobile_perf),
                         ),
                         ("Vertical sync", "垂直同步", Switch(|s| &mut s.vsync)),
                     ]
@@ -325,6 +362,10 @@ impl Page {
                     )
                 )
             }
+            Self::Touch => t.t(
+                "Pinch to zoom. Double-tap open ground to recenter. Starting distance applies to new runs.",
+                "双指缩放，双击空地回正。默认视距在新开局时生效。",
+            ),
             Self::Interface => t.t(
                 "The final damage summary always appears at the end of a run.",
                 "无论是否置顶，结算时都会显示本局伤害统计。",
@@ -447,6 +488,13 @@ impl Options {
                 *val = !*val;
             }
             Field::Key(k) => self.binding = Some(k),
+            Field::TouchMode => {
+                s.touch_controls = match s.touch_controls {
+                    TouchMode::Auto => TouchMode::On,
+                    TouchMode::On => TouchMode::Off,
+                    TouchMode::Off => TouchMode::Auto,
+                }
+            }
             Field::Camera => {
                 s.camera_follow_mode = match s.camera_follow_mode {
                     CameraMode::Fixed => CameraMode::Follow,
@@ -1061,6 +1109,15 @@ fn preferences(
                     (t.t("Off", "关闭").to_string(), false)
                 }
             }
+            Field::TouchMode => (
+                match s.touch_controls {
+                    TouchMode::Auto => t.t("Auto", "自动"),
+                    TouchMode::On => t.t("On", "开启"),
+                    TouchMode::Off => t.t("Off", "关闭"),
+                }
+                .into(),
+                s.touch_controls != TouchMode::Off,
+            ),
             Field::Camera => (
                 match s.camera_follow_mode {
                     CameraMode::Fixed => t.t("Top down", "垂直俯视"),
@@ -1432,7 +1489,7 @@ fn draw(
                         button(
                             ui,
                             t,
-                            rect(24., 95. + i as f32 * 54., 162., 43.),
+                            rect(24., 90. + i as f32 * 48., 162., 43.),
                             Action::Tab(page),
                             page.title(t),
                             page == state.page,
@@ -1698,7 +1755,7 @@ mod tests {
     #[test]
     fn controls_cover_saved_settings_without_clobbering_other_keys() {
         let mut s = SurvivorsSettings::default();
-        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 29);
+        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 34);
         assert_eq!(s.key_privacy, "F9");
         assert!(Binding::Privacy.set(&mut s, 'Z'));
         for key in ['W', 'G', 'C', 'R', '1', 'P', 'M', 'Z'] {
@@ -1716,7 +1773,9 @@ mod tests {
                 if let Field::Bar(b) = control {
                     assert_eq!(b.at(-3.), b.min);
                     assert!((b.at(2.) - b.max).abs() < 0.00001);
-                    assert!((b.fraction(b.at(0.5)) - 0.5).abs() < 0.001);
+                    // Integer yard ranges can have a half-yard midpoint.
+                    let half_step = 0.5 * b.step / (b.max - b.min);
+                    assert!((b.fraction(b.at(0.5)) - 0.5).abs() <= half_step + 1e-5);
                 }
             }
         }
