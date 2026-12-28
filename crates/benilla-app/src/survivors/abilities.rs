@@ -629,8 +629,13 @@ pub(super) fn cast_abilities(
                         }
                     }
                     fx.cast(me, def.spell, &entities(&chain), None);
+                    let decay = if run.bonuses.talents.has_node("sha_ele_20") {
+                        1.0f32
+                    } else {
+                        0.85f32
+                    };
                     for (k, f) in chain.iter().enumerate() {
-                        let (dmg, crit) = roll(&mut rng, &stats, p.dmg * 0.85f32.powi(k as i32));
+                        let (dmg, crit) = roll(&mut rng, &stats, p.dmg * decay.powi(k as i32));
                         schedule(
                             &mut pending,
                             &mut hits,
@@ -795,12 +800,26 @@ pub(super) fn cast_abilities(
                 }
             }
         };
-        // A free second cast gets its own target selection and effects, without resetting
-        // the original timer or recursively rolling more free casts.
+        // A free second cast gets its own target selection and effects.
+        // Mage Arcane 30pt (Arcane Power) allows echoes to chain up to 3 extra consecutive times!
         if !repeat {
             run.abilities[i].cd = if fired { p.cooldown } else { 0.2 };
+            run.bonuses.talents.echo_chain.remove(&spell);
             if fired && stats.combat.repeat > 0. && rng.f32() < stats.combat.repeat {
                 run.bonuses.echoes.insert(spell, now + 0.12);
+                run.bonuses.talents.echo_chain.insert(spell, 1);
+            }
+        } else if fired
+            && run.bonuses.talents.has_node("mag_arc_30")
+            && stats.combat.repeat > 0.
+            && rng.f32() < stats.combat.repeat
+        {
+            let depth = run.bonuses.talents.echo_chain.get(&spell).copied().unwrap_or(1);
+            if depth < 3 {
+                run.bonuses.echoes.insert(spell, now + 0.12);
+                run.bonuses.talents.echo_chain.insert(spell, depth + 1);
+            } else {
+                run.bonuses.talents.echo_chain.remove(&spell);
             }
         }
         if fired {
@@ -1111,6 +1130,7 @@ pub(super) fn apply_hits(
     // simulation, with a sample of combat text and debuff visuals per beat.
     feedback.begin(now);
     let player = hero_pos.single().map_or(Vec3::ZERO, |t| t.translation);
+    let mut faerie_jumps: Vec<Vec3> = Vec::new();
     for mut h in all {
         let Ok((e, guid, tf, mut en, mut store, mut marks)) = enemies.get_mut(h.target) else {
             continue;
@@ -1150,6 +1170,7 @@ pub(super) fn apply_hits(
                 &mut run,
                 &mut h,
                 &mut en,
+                tf.translation,
                 hero::reach(player, tf.translation),
                 &mut rng,
             );
@@ -1234,9 +1255,13 @@ pub(super) fn apply_hits(
         }
         if en.hp <= 0.0 {
             let had_dot = !en.dots.is_empty();
+            let was_marked = en.hunters_mark;
+            if en.faerie_fire {
+                faerie_jumps.push(tf.translation);
+            }
             let max_hp = en.max_hp;
             kill(&mut commands, &mut run, e, tf.translation, &mut en);
-            super::talents::on_kill(&mut run, tf.translation, max_hp, had_dot);
+            super::talents::on_kill(&mut run, tf.translation, max_hp, had_dot, was_marked, &mut rng);
             units::kill_unit(&mut store);
             marks.clear();
         }
@@ -1302,8 +1327,12 @@ pub(super) fn apply_hits(
             }
             if en.hp <= 0.0 {
                 let max_hp = en.max_hp;
+                let was_marked = en.hunters_mark;
+                if en.faerie_fire {
+                    faerie_jumps.push(tf.translation);
+                }
                 kill(&mut commands, &mut run, e, tf.translation, &mut en);
-                super::talents::on_kill(&mut run, tf.translation, max_hp, true);
+                super::talents::on_kill(&mut run, tf.translation, max_hp, true, was_marked, &mut rng);
                 units::kill_unit(&mut store);
                 marks.clear();
                 marks.flush(e, guid.0, &mut store, &mut fields);
@@ -1313,18 +1342,33 @@ pub(super) fn apply_hits(
     // Resolve after *all* direct and periodic deaths in this frame. A single
     // recipient conserves the pool, avoids recursive proc chains and prevents
     // an about-to-die neighbour from swallowing the transfer.
+    let contagion = run.bonuses.talents.has_node("wlk_aff_20");
+    let spread_r = if contagion { 14.0 } else { 7.5 };
     for (pos, dots) in infections {
         let recipient = enemies
             .iter()
             .filter(|(_, _, _, en, ..)| !en.dead && !en.orb() && en.hp > 0.)
             .map(|(id, _, tf, ..)| (id, flat(tf.translation - pos).length_squared()))
-            .filter(|(_, sq)| *sq <= 7.5 * 7.5)
+            .filter(|(_, sq)| *sq <= spread_r * spread_r)
             .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         if let Some((id, _)) = recipient {
             let (_, _, _, mut en, ..) = enemies.get_mut(id).unwrap();
             for mut d in dots {
-                d.left = 5.;
+                d.left = if contagion { d.left.max(6.) } else { 5. };
                 en.add_dot(d);
+            }
+        }
+    }
+    for pos in faerie_jumps {
+        let recipient = enemies
+            .iter()
+            .filter(|(_, _, _, en, ..)| !en.dead && !en.orb() && en.hp > 0. && !en.faerie_fire)
+            .map(|(id, _, tf, ..)| (id, flat(tf.translation - pos).length_squared()))
+            .filter(|(_, sq)| *sq <= 16. * 16.)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((id, _)) = recipient {
+            if let Ok((_, _, _, mut en, ..)) = enemies.get_mut(id) {
+                en.faerie_fire = true;
             }
         }
     }

@@ -36,6 +36,12 @@ pub(super) struct Enemy {
     pub weaken_t: f32,
     pub dots: Vec<Dot>,
     pub exposed_until: f32,
+    #[serde(default)]
+    pub sheep_until: f32,
+    #[serde(default)]
+    pub hunters_mark: bool,
+    #[serde(default)]
+    pub faerie_fire: bool,
     pub vulnerability: super::math::Vulnerability,
     pub bolstered: u8,
     pub dead: bool,
@@ -244,6 +250,9 @@ pub(super) fn spawn_enemy(
             weaken_t: 0.,
             dots: Vec::new(),
             exposed_until: 0.,
+            sheep_until: 0.,
+            hunters_mark: false,
+            faerie_fire: false,
             vulnerability: default(),
             dead: false,
             bolstered: 0,

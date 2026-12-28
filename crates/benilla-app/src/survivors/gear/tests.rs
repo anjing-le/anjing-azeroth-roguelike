@@ -507,6 +507,9 @@ fn dummy() -> Enemy {
         weaken_t: 0.,
         dots: vec![],
         exposed_until: 0.,
+        sheep_until: 0.,
+        hunters_mark: false,
+        faerie_fire: false,
         vulnerability: default(),
         bolstered: 0,
         dead: false,
@@ -912,7 +915,7 @@ fn dusk_also_scales_first_tick_and_duration_of_talent_and_necklace_dots() {
         let spell = data::ability(key).spell;
         let mut en = dummy();
         let mut h = Hit::direct(spell, Entity::PLACEHOLDER, 10., true);
-        talents::impact(&mut r, &mut h, &mut en, 2., &mut Rng(9));
+        talents::impact(&mut r, &mut h, &mut en, Vec3::X * 2., 2., &mut Rng(9));
         assert_eq!(en.dots.len(), 1);
         close(en.dots[0].left, seconds * 1.2);
         close(en.dots[0].tick, r.stats().combat.period() / frequency);

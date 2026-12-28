@@ -615,7 +615,15 @@ pub(super) fn hero_vitals(
         *left -= dt;
         *left > 0.
     });
-    run.hp = (run.hp + heal).min(stats.max_hp);
+    let before_hp = run.hp;
+    let next_hp = before_hp + heal;
+    if next_hp > stats.max_hp && run.bonuses.talents.has_node("dru_res_30") {
+        let excess = next_hp - stats.max_hp;
+        let cap = stats.max_hp * 0.20;
+        run.shield = (run.shield + excess).min(cap);
+        run.shield_t = run.shield_t.max(8.);
+    }
+    run.hp = next_hp.min(stats.max_hp);
 
     // The buffs show as their own state kits: the shield bubble, the immunity glow, the orbs.
     let mut shown: Vec<u32> = Vec::new();

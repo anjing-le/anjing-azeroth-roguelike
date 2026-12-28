@@ -233,6 +233,9 @@ fn dummy() -> Enemy {
             tick: 1.,
         }],
         exposed_until: 0.,
+        sheep_until: 0.,
+        hunters_mark: false,
+        faerie_fire: false,
         vulnerability: default(),
         bolstered: 0,
         dead: false,
@@ -294,7 +297,7 @@ fn milestone_combat_procs_and_summons_fire_cleanly() {
     let mut en = dummy();
     for _ in 0..4 {
         let mut h = Hit::direct(133, Entity::PLACEHOLDER, 20., true);
-        impact(&mut r, &mut h, &mut en, 5., &mut rng);
+        impact(&mut r, &mut h, &mut en, Vec3::X * 5., 5., &mut rng);
     }
     assert!(en.dots.iter().any(|d| d.spell == styles::IGNITE));
     let (_, hits, _, _) = pulse_once(r);
@@ -335,4 +338,94 @@ fn milestone_combat_procs_and_summons_fire_cleanly() {
     };
     modify_cast(&b, data::ability("arcane_missiles"), &mut p);
     assert_eq!(p.count, 5);
+}
+
+#[test]
+fn all_nine_classes_signature_builds_and_spell_procs_fire_cleanly() {
+    use crate::survivors::Owned;
+    let mut rng = Rng(1337);
+
+    // 1. Mage Polymorph: hitting a sheeped enemy detonates for 15% max HP Arcane AoE (118)
+    let mut r = Run { elapsed: 5., ..default() };
+    let mut en = dummy();
+    en.sheep_until = 15.;
+    let mut h = Hit::direct(133, Entity::PLACEHOLDER, 20., false);
+    impact(&mut r, &mut h, &mut en, Vec3::X * 2., 2., &mut rng);
+    assert_eq!(en.sheep_until, 0.);
+    let (_, hits, _, _) = pulse_once(r);
+    assert!(hits.iter().any(|h| h.spell == 118));
+
+    // 2. Rogue Seal Fate: 3 crits (= 6 CP >= 5) trigger free Eviscerate (2098) + Ghostly Strike shield
+    let mut r = Run { elapsed: 5., ..default() };
+    r.abilities.push(Owned {
+        affixes: default(),
+        def: data::ability("seal_fate"),
+        level: 1,
+        cd: 0.,
+    });
+    let mut en = dummy();
+    for _ in 0..3 {
+        let mut h = Hit::direct(14278, Entity::PLACEHOLDER, 20., true);
+        impact(&mut r, &mut h, &mut en, Vec3::X * 2., 2., &mut rng);
+    }
+    assert!(r.shield > 0.);
+    let (_, hits, _, _) = pulse_once(r);
+    assert!(hits.iter().any(|h| h.spell == 2098));
+
+    // 3. Hunter's Mark (+20% dmg + death blast 1130) & Warlock Soul Fire (5 shards -> 6353)
+    let mut r = Run { elapsed: 5., ..default() };
+    r.abilities.push(Owned {
+        affixes: default(),
+        def: data::ability("soul_fire"),
+        level: 1,
+        cd: 0.,
+    });
+    let mut en = dummy();
+    let mut mark_hit = Hit::direct(1130, Entity::PLACEHOLDER, 10., false);
+    impact(&mut r, &mut mark_hit, &mut en, Vec3::X * 2., 2., &mut rng);
+    assert!(en.hunters_mark);
+    let mut next_hit = Hit::direct(20736, Entity::PLACEHOLDER, 100., false);
+    impact(&mut r, &mut next_hit, &mut en, Vec3::X * 2., 2., &mut rng);
+    assert!((next_hit.damage - 120.).abs() < 0.01);
+    for step in 0..5 {
+        r.elapsed = 10. + step as f32 * 1.5;
+        on_kill(&mut r, Vec3::X * 2., 200., false, step == 0, &mut rng);
+    }
+    let (_, hits, _, _) = pulse_once(r);
+    assert!(hits.iter().any(|h| h.spell == 1130));
+    assert!(hits.iter().any(|h| h.spell == 6353));
+
+    // 4. Shaman Elemental Fury (+3 Chain Lightning targets) & Enhancement Sweeping Storms (+3 Stormstrike)
+    let mut b = RunBonuses::default();
+    b.talents.lead = 30;
+    b.talents.nodes.insert("sha_ele_20".into(), 1);
+    b.talents.nodes.insert("sha_enh_13".into(), 3);
+    let mut p_cl = Params { dmg: 10., dot: 0., count: 3, radius: 10., duration: 0., cooldown: 3. };
+    modify_cast(&b, data::ability("chain_lightning"), &mut p_cl);
+    assert_eq!(p_cl.count, 6);
+    let mut p_ss = Params { dmg: 10., dot: 0., count: 1, radius: 0., duration: 0., cooldown: 6. };
+    modify_cast(&b, data::ability("stormstrike"), &mut p_ss);
+    assert_eq!(p_ss.count, 4);
+
+    // 5. Warlock Destruction Conflagrate detonates Immolated target (348)
+    let mut r = Run { elapsed: 5., ..default() };
+    r.bonuses.talents.lead = 20;
+    r.bonuses.talents.nodes.insert("wlk_dst_20".into(), 1);
+    let mut en = dummy();
+    en.dots.push(Dot { spell: 348, dps: 10., unit: 10., left: 4., tick: 1. });
+    let mut h = Hit::direct(686, Entity::PLACEHOLDER, 100., false);
+    impact(&mut r, &mut h, &mut en, Vec3::X * 2., 2., &mut rng);
+    let (_, hits, _, _) = pulse_once(r);
+    assert!(hits.iter().any(|h| h.spell == 348));
+
+    // 6. Druid Faerie Fire marks enemy and arcs 80% damage to nearby foes (770)
+    let mut r = Run { elapsed: 5., ..default() };
+    let mut en = dummy();
+    let mut ff = Hit::direct(770, Entity::PLACEHOLDER, 10., false);
+    impact(&mut r, &mut ff, &mut en, Vec3::X * 2., 2., &mut rng);
+    assert!(en.faerie_fire);
+    let mut wrath = Hit::direct(5176, Entity::PLACEHOLDER, 50., false);
+    impact(&mut r, &mut wrath, &mut en, Vec3::X * 2., 2., &mut rng);
+    let (_, hits, _, _) = pulse_once(r);
+    assert!(hits.iter().any(|h| h.spell == 770));
 }

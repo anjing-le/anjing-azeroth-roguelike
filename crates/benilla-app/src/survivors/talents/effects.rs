@@ -52,11 +52,21 @@ pub(in crate::survivors) struct Build {
     pub(super) hp_dmg_pct: f32,
     school: [f32; 27],
     /// Timers for periodic milestones and rate-limited procs.
-    next: [f32; 16],
+    next: [f32; 22],
     casts: u32,
     kills_acc: u32,
     fire_crits: u8,
     shots: u8,
+    #[serde(skip)]
+    rage: u8,
+    #[serde(skip)]
+    combo_points: u8,
+    #[serde(skip)]
+    soul_shards: u8,
+    #[serde(skip)]
+    stormstrikes: u8,
+    #[serde(skip)]
+    pub(in crate::survivors) echo_chain: HashMap<u32, u8>,
     /// Queued free proc casts to fire on next `pulse`.
     #[serde(skip)]
     queued_procs: Vec<QueuedProc>,
@@ -87,6 +97,12 @@ enum QueuedProc {
     ShieldBurst(f32),
     HealNova(f32),
     KillBlast(Vec3, f32, f32, u32),
+    FireNova(f32),
+    FrostShock(f32),
+    FreeEviscerate(f32),
+    FreeSoulFire(f32),
+    FreeBloodrage(f32),
+    FaerieArc(Vec3, f32),
 }
 
 fn belongs(spec: Spec, key: &str) -> bool {
@@ -260,6 +276,9 @@ pub(super) fn passives(b: &mut RunBonuses) {
     if t.has_node("wlk_dem_10b") {
         b.combat.reduction += 0.05;
     }
+    if t.has_node("sha_enh_30") {
+        b.combat.leech += 0.01;
+    }
 }
 
 pub(in crate::survivors) fn modify_cast(b: &RunBonuses, d: &AbilityDef, p: &mut Params) {
@@ -295,6 +314,23 @@ pub(in crate::survivors) fn modify_cast(b: &RunBonuses, d: &AbilityDef, p: &mut 
     if d.key == "holy_shock" && t.has_node("pal_hol_10") {
         p.count += 2;
     }
+    // Rogue Combat 30pt (Killing Spree): Sinister Strike hits +1 extra foe
+    if d.key == "sinister_strike" && t.has_node("rog_cmb_30") {
+        p.count += 1;
+    }
+    // Priest Holy 30pt (Chastise): Smite hits +1 extra foe
+    if d.key == "smite" && t.has_node("pri_hol_30") {
+        p.count += 1;
+    }
+    // Shaman Elemental 20pt (Elemental Fury): Chain Lightning jumps +3 extra foes with zero decay
+    if d.key == "chain_lightning" && t.has_node("sha_ele_20") {
+        p.count += 3;
+    }
+    // Shaman Enhancement (Sweeping Storms): Stormstrike hits +1/rank extra foes
+    let sweep = usize::from(t.node("sha_enh_13"));
+    if d.key == "stormstrike" && sweep > 0 {
+        p.count += sweep;
+    }
     // Shaman Resto 10pt: totems drop twins (doubles effective output)
     if d.kind == Kind::Totem && t.has_node("sha_res_10") {
         p.dmg *= 1.65;
@@ -327,11 +363,26 @@ pub(in crate::survivors) fn after_cast(r: &mut Run, d: &AbilityDef) {
         }
     }
     // Hunter MM 20pt (Rapid Fire): every 6 shots triggers free Aimed Shot (max 2/s)
-    if t.has_node("hun_mm_20") && matches!(d.key, "auto_shot" | "arcane_shot" | "multi_shot") {
+    if t.has_node("hun_mm_20")
+        && matches!(
+            d.key,
+            "auto_shot" | "arcane_shot" | "multi_shot" | "concussive_shot"
+        )
+    {
         t.shots += 1;
         if t.shots >= 6 && t.due_slot(2, now, 0.5) {
             t.shots = 0;
             t.queued_procs.push(QueuedProc::AimedShot);
+        }
+    }
+    // Shaman Enhancement (Ancestral Fortitude): every 8 Stormstrikes casts free Healing Wave
+    let anc = t.node("sha_enh_11");
+    if anc > 0 && d.key == "stormstrike" {
+        t.stormstrikes += 1;
+        if t.stormstrikes >= 8 {
+            t.stormstrikes = 0;
+            let heal_amt = max_hp * (0.18 * f32::from(anc));
+            r.hp = (r.hp + heal_amt).min(max_hp);
         }
     }
     // Shaman Elemental 10pt (Lightning Overload): 40% free recast on Lightning Bolt / Chain Lightning
@@ -457,11 +508,40 @@ pub(in crate::survivors) fn on_dot_tick(r: &mut Run, spell: u32, rng: &mut Rng) 
     }
 }
 
-/// Called when an enemy dies so kill-triggered milestones fire cleanly.
-pub(in crate::survivors) fn on_kill(r: &mut Run, pos: Vec3, victim_max_hp: f32, had_dot: bool) {
+/// Called when an enemy dies so kill-triggered milestones & signature spells fire cleanly.
+pub(in crate::survivors) fn on_kill(
+    r: &mut Run,
+    pos: Vec3,
+    victim_max_hp: f32,
+    had_dot: bool,
+    was_marked: bool,
+    rng: &mut Rng,
+) {
     let now = r.elapsed;
+    let has_redemption = r.abilities.iter().any(|o| o.def.key == "redemption");
+    let has_soul_fire = r.abilities.iter().any(|o| o.def.key == "soul_fire");
+    let skill_dmg = r.stats().skill_damage(1.0);
     let t = &mut r.bonuses.talents;
     t.kills_acc = t.kills_acc.wrapping_add(1);
+
+    // Hunter's Mark death explosion (8 yd Arcane blast, 2s CD)
+    if was_marked && t.due_slot(16, now, 2.0) {
+        t.queued_procs
+            .push(QueuedProc::KillBlast(pos, 8., skill_dmg * 110., 1130));
+    }
+    // Paladin Redemption: 10% on kill to erupt Holy light within 8 yd (max 2/s)
+    if has_redemption && rng.f32() < 0.10 && t.due_slot(17, now, 0.5) {
+        t.queued_procs
+            .push(QueuedProc::KillBlast(pos, 8., skill_dmg * 48., 7328));
+    }
+    // Warlock Soul Fire: collect 1 Soul Shard per kill (1.2s CD); at 5 shards blast strongest foe!
+    if has_soul_fire && t.due_slot(18, now, 1.2) {
+        t.soul_shards = t.soul_shards.saturating_add(1);
+        if t.soul_shards >= 5 {
+            t.soul_shards = 0;
+            t.queued_procs.push(QueuedProc::FreeSoulFire(skill_dmg * 220.));
+        }
+    }
 
     // Warrior Fury 10pt (Enrage): every 7 kills free Whirlwind
     if t.has_node("war_fur_10") && t.kills_acc.is_multiple_of(7) && t.due_slot(8, now, 0.4) {
@@ -494,11 +574,15 @@ pub(in crate::survivors) fn impact(
     r: &mut Run,
     h: &mut Hit,
     e: &mut Enemy,
+    pos: Vec3,
     _distance: f32,
     rng: &mut Rng,
 ) {
     let now = r.elapsed;
-    if e.exposed_until > now {
+    if e.hunters_mark {
+        h.damage *= 1.20;
+        h.dot *= 1.20;
+    } else if e.exposed_until > now {
         h.damage *= 1.15;
         h.dot *= 1.15;
     }
@@ -507,7 +591,85 @@ pub(in crate::survivors) fn impact(
         .find(|d| d.spell == h.spell)
         .map_or("", |d| d.key);
     let max_hp = r.stats().max_hp;
+    let skill_unit = r.stats().skill_damage(1.0);
+    let has_poly = r.abilities.iter().any(|o| o.def.key == "polymorph");
+    let has_bloodrage = r.abilities.iter().any(|o| o.def.key == "bloodrage");
+    let has_seal_fate = r.abilities.iter().any(|o| o.def.key == "seal_fate");
     let has_shield = r.shield > 0. && r.shield_t > 0.;
+
+    // Signature spell hooks (work even with 0 talent points!)
+    // 1. Mage Polymorph: hitting a sheeped enemy detonates for 15% max HP Arcane AoE (7 yd);
+    //    otherwise any non-secondary spell has 12% chance (3s CD) to sheep non-boss foes.
+    if h.damage > 0. && !h.secondary {
+        if e.sheep_until > now && h.spell != 118 {
+            e.sheep_until = 0.;
+            e.root_t = 0.;
+            let blast = (e.max_hp * 0.15).min(max_hp * 3.0);
+            r.bonuses
+                .talents
+                .queued_procs
+                .push(QueuedProc::KillBlast(pos, 7., blast, 118));
+        } else if has_poly
+            && !e.boss
+            && !e.elite
+            && rng.f32() < 0.12
+            && r.bonuses.talents.due_slot(19, now, 3.0)
+        {
+            e.sheep_until = now + 10.;
+            e.root_t = e.root_t.max(10.);
+            h.mark = 118;
+            h.mark_dur = 10.;
+        }
+    }
+    // 2. Druid Faerie Fire: mark target; hitting marked target arcs 80% dmg to 2 nearby foes (4/s)
+    if key == "faerie_fire" {
+        e.faerie_fire = true;
+    } else if h.damage > 0.
+        && !h.secondary
+        && e.faerie_fire
+        && r.bonuses.talents.due_slot(20, now, 0.25)
+    {
+        let arc = (h.damage * 0.80).min(max_hp * 2.0);
+        r.bonuses
+            .talents
+            .queued_procs
+            .push(QueuedProc::FaerieArc(pos, arc));
+    }
+    // 3. Warrior Bloodrage: hits build 2 rage (cap 10/s); at 100 rage erupts 9 yd burst!
+    if has_bloodrage && h.damage > 0. && !h.secondary && r.bonuses.talents.due_slot(21, now, 0.2) {
+        r.bonuses.talents.rage = r.bonuses.talents.rage.saturating_add(2);
+        if r.bonuses.talents.rage >= 100 {
+            r.bonuses.talents.rage = 0;
+            r.bonuses
+                .talents
+                .queued_procs
+                .push(QueuedProc::FreeBloodrage(skill_unit * 80.));
+        }
+    }
+    // 4. Rogue Seal Fate: hits build 1 CP (crits 2 CP, cap 2/s); at 5 CP fires free Eviscerate!
+    if has_seal_fate && h.damage > 0. && !h.secondary {
+        let gain = if h.crit { 2 } else { 1 };
+        r.bonuses.talents.combo_points = r.bonuses.talents.combo_points.saturating_add(gain);
+        if r.bonuses.talents.combo_points >= 5 {
+            r.bonuses.talents.combo_points = 0;
+            r.bonuses
+                .talents
+                .queued_procs
+                .push(QueuedProc::FreeEviscerate(skill_unit * 95.));
+        }
+    }
+    // 5. Rogue Ghostly Strike: every hit grants stacking absorb shield up to 40% max HP
+    if key == "ghostly_strike" && h.damage > 0. {
+        let cap = max_hp * 0.40;
+        r.shield = (r.shield + max_hp * 0.08).min(cap);
+        r.shield_t = r.shield_t.max(8.);
+    }
+    // 6. Hunter's Mark sets persistent mark on target
+    if key == "hunters_mark" {
+        e.hunters_mark = true;
+        e.exposed_until = e.exposed_until.max(now + 12.);
+    }
+
     let t = &mut r.bonuses.talents;
     if t.lead == 0 && t.nodes.is_empty() {
         return;
@@ -637,6 +799,41 @@ pub(in crate::survivors) fn impact(
         if h.crit && t.has_node("pri_hol_30") && key == "smite" && t.due_slot(14, now, 0.5) {
             t.queued_procs.push(QueuedProc::HolyNova);
         }
+        // Shaman Enhancement proc engine (Windfury, Flametongue, Frostbrand, Storm Echo)
+        let storm_echo = t.has_node("sha_enh_30");
+        let wf = t.node("sha_enh_06");
+        if wf > 0
+            && matches!(key, "rockbiter_weapon" | "stormstrike")
+            && rng.f32() < 0.10 * f32::from(wf)
+        {
+            h.damage *= 2.20;
+            if storm_echo && rng.f32() < 0.05 {
+                h.damage *= 1.50;
+            }
+        }
+        let ft = t.node("sha_enh_07");
+        if ft > 0 && key == "rockbiter_weapon" && rng.f32() < 0.05 * f32::from(ft) {
+            let bonus = 1. + 0.10 * f32::from(ft);
+            t.queued_procs.push(QueuedProc::FireNova(bonus));
+            if storm_echo && rng.f32() < 0.05 {
+                t.queued_procs.push(QueuedProc::FireNova(bonus));
+            }
+        }
+        let fb = t.node("sha_enh_08");
+        if fb > 0 && key == "stormstrike" && rng.f32() < 0.10 * f32::from(fb) {
+            t.queued_procs.push(QueuedProc::FrostShock(1.0));
+            if storm_echo && rng.f32() < 0.05 {
+                t.queued_procs.push(QueuedProc::FrostShock(1.0));
+            }
+        }
+        // Warlock Destruction 20pt (Conflagrate): Shadow Bolt / Searing Pain detonate Immolated foes (6 yd, 15%)
+        if t.has_node("wlk_dst_20")
+            && matches!(key, "shadow_bolt" | "searing_pain")
+            && e.dots.iter().any(|d| d.spell == 348)
+        {
+            t.queued_procs
+                .push(QueuedProc::KillBlast(pos, 6., h.damage * 0.15, 348));
+        }
         // Warrior Arms 30pt (Mortal Wounds): MS/Execute crit resets CD (1s CD)
         let reset_war = h.crit
             && t.has_node("war_arm_30")
@@ -761,7 +958,9 @@ pub(in crate::survivors) fn pulse(
     mut hits: MessageWriter<Hit>,
     mut pending: ResMut<PendingHits>,
 ) {
-    if (r.bonuses.talents.lead == 0 && r.bonuses.talents.nodes.is_empty())
+    if (r.bonuses.talents.lead == 0
+        && r.bonuses.talents.nodes.is_empty()
+        && r.bonuses.talents.queued_procs.is_empty())
         || r.dead_t.is_some()
         || r.hp <= 0.
     {
@@ -961,6 +1160,60 @@ pub(in crate::survivors) fn pulse(
                             fx.impact(f.0, spell);
                             fire(spell, f.0, dmg.min(cap * 8.), Effect::None, 0., 0.);
                         }
+                    }
+                }
+                QueuedProc::FireNova(mult) => {
+                    fx.cast(me, 1535, &[], None);
+                    for f in foes.iter().take_while(|f| f.3 <= 12. * stats.area) {
+                        fire(1535, f.0, stats.skill_damage(29.) * mult, Effect::None, 0., 0.);
+                    }
+                }
+                QueuedProc::FrostShock(mult) => {
+                    for f in foes.iter().take(3) {
+                        fx.impact(f.0, 8056);
+                        fire(
+                            8056,
+                            f.0,
+                            stats.skill_damage(42.) * mult,
+                            Effect::Slow(0.5, 4.),
+                            0.,
+                            0.,
+                        );
+                    }
+                }
+                QueuedProc::FreeEviscerate(dmg) => {
+                    if let Some(target) = foes
+                        .iter()
+                        .filter(|f| f.3 <= 9.)
+                        .max_by(|a, b| a.2.hp.total_cmp(&b.2.hp))
+                    {
+                        let mult = if target.2.hp < target.2.max_hp * 0.30 {
+                            2.0
+                        } else {
+                            1.0
+                        };
+                        fx.impact(target.0, 2098);
+                        fire(2098, target.0, dmg * mult, Effect::None, 0., 0.);
+                    }
+                }
+                QueuedProc::FreeSoulFire(dmg) => {
+                    fx.cast(me, 6353, &[strongest.0], None);
+                    fire(6353, strongest.0, dmg, Effect::None, 3., 0.25);
+                }
+                QueuedProc::FreeBloodrage(dmg) => {
+                    fx.cast(me, 8599, &[], None);
+                    for f in foes.iter().take_while(|f| f.3 <= 9. * stats.area) {
+                        fire(8599, f.0, dmg, Effect::None, 0., 0.);
+                    }
+                }
+                QueuedProc::FaerieArc(at, dmg) => {
+                    for f in foes
+                        .iter()
+                        .filter(|f| flat(f.1 - at).length() <= 8. && flat(f.1 - at).length() > 0.2)
+                        .take(2)
+                    {
+                        fx.impact(f.0, 770);
+                        fire(770, f.0, dmg, Effect::None, 0., 0.05);
                     }
                 }
             }
