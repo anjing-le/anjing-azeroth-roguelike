@@ -2,16 +2,32 @@
 //! persisted settings resource, and escape is consumed by the innermost active editor.
 use super::super::{
     chest,
-    profile::{BACKUPS, EXCHANGE},
+    profile::{save_code, BACKUPS, EXCHANGE},
     settings::{self, CameraMode, TextMode},
 };
 use super::*;
-use bevy::ui::RelativeCursorPosition;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::textinput::{wayland_display, HostClipboard};
+use bevy::{
+    input::keyboard::KeyboardInput,
+    ui::RelativeCursorPosition,
+    window::{Ime, RawHandleWrapper},
+};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Options>()
         .add_systems(Update, pause_entry)
-        .add_systems(Update, handle.after(hud::keys).before(armory_ui::edit_name))
+        .add_systems(
+            Update,
+            (
+                save_actions.run_if(super::super::privacy::visible),
+                handle,
+                save_ime,
+            )
+                .chain()
+                .after(hud::keys)
+                .before(armory_ui::edit_name),
+        )
         .add_systems(
             Update,
             (draw, sliders)
@@ -330,8 +346,8 @@ impl Page {
                 "点击后按字母键，老板键也支持 F1–F12。W A S D C G M P 为保留键。",
             ),
             Self::Account => t.t(
-                "Export and import use the same local JSON file.",
-                "导出和导入使用同一个本地 JSON 文件。",
+                "Paste a save code or old JSON. Review the account before replacing it.",
+                "支持存档码和旧版 JSON。核对并确认后才会覆盖当前账号。",
             ),
         }
         .to_string()
@@ -340,6 +356,7 @@ impl Page {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
+    Code,
     Import,
     Backup(usize),
 }
@@ -349,6 +366,12 @@ enum Action {
     Close,
     Tab(Page),
     Change(usize),
+    CopyCode,
+    EditCode,
+    ClearCode,
+    CheckCode,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    TogglePath,
     Export,
     Load(Source),
     Confirm,
@@ -369,7 +392,11 @@ struct Badge;
 pub(in crate::survivors) struct Options {
     page: Page,
     binding: Option<Binding>,
-    confirm: Option<Source>,
+    confirm: Option<(Source, AccountSave)>,
+    draft: Option<String>,
+    #[cfg(target_arch = "wasm32")]
+    pending: Option<crossbeam_channel::Receiver<browser::Outcome>>,
+    default_path: bool,
     feedback: Option<(&'static str, &'static str, bool)>,
 }
 impl Options {
@@ -378,12 +405,36 @@ impl Options {
     }
     pub(super) fn open(&mut self, focus: &mut UiFocus) {
         self.reset();
+        self.default_path = false;
         focus.modal = true;
     }
     fn reset(&mut self) {
         self.feedback = None;
         self.binding = None;
         self.confirm = None;
+        self.draft = None;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.pending = None;
+        }
+    }
+    // Keep the exact validated snapshot until confirmation, even if the
+    // clipboard, the selected file or a backup changes in the meantime.
+    fn preview(&mut self, source: Source, result: std::io::Result<AccountSave>) {
+        self.confirm = None;
+        match result {
+            Ok(save) => {
+                self.reset();
+                self.confirm = Some((source, save));
+            }
+            Err(_) => {
+                self.feedback = Some((
+                    "Invalid save or checksum. Check the complete code or JSON file.",
+                    "存档无效或校验失败，请检查存档码是否完整或 JSON 文件是否正确。",
+                    false,
+                ));
+            }
+        }
     }
     fn change(&mut self, i: usize, s: &mut SurvivorsSettings) {
         let Some(&(_, _, field)) = self.page.rows().get(i) else {
@@ -450,16 +501,331 @@ fn pause_entry(
     }
 }
 
+const COPIED: (&str, &str, bool) = (
+    "Save code copied. Paste it on your phone or computer.",
+    "已复制存档码，可直接粘贴发给手机或电脑。",
+    true,
+);
+const PASTE_MANUALLY: (&str, &str, bool) = (
+    "Clipboard unavailable or empty. Paste or type in the field below.",
+    "剪贴板为空或不可用，请在输入框中粘贴或输入存档码。",
+    false,
+);
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn json_dialog(window: Option<Entity>, lang: Locale, export: bool) -> Option<std::path::PathBuf> {
+    use bevy::winit::WINIT_WINDOWS;
+    let dialog = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+    // Do not borrow winit across a native modal event loop.
+    let dialog =
+        WINIT_WINDOWS.with_borrow(
+            |windows| match window.and_then(|id| windows.get_window(id)) {
+                Some(parent) => dialog.set_parent(&**parent),
+                None => dialog,
+            },
+        );
+    if export {
+        dialog
+            .set_title(lang.text("Export save", "导出存档"))
+            .set_file_name(EXCHANGE)
+            .save_file()
+    } else {
+        dialog
+            .set_title(lang.text("Import save", "导入存档"))
+            .pick_file()
+    }
+}
+
+fn exchange_json(
+    state: &mut Options,
+    account: &AccountSave,
+    export: bool,
+    _window: Option<Entity>,
+    _lang: Locale,
+) {
+    state.reset();
+    // Cancellation is never permission to overwrite the default export.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    if !state.default_path {
+        let Some(path) = json_dialog(_window, _lang, export) else {
+            return;
+        };
+        if export {
+            state.exported(account.export_to(&path));
+        } else {
+            state.preview(Source::Import, AccountSave::import_from(&path));
+        }
+        return;
+    }
+    if export {
+        state.exported(account.export());
+    } else {
+        state.preview(Source::Import, AccountSave::import_file());
+    }
+}
+
+impl Options {
+    fn exported(&mut self, result: std::io::Result<()>) {
+        self.feedback = Some(match result {
+            Ok(()) => ("JSON save exported.", "已导出 JSON 存档。", true),
+            Err(_) => (
+                "Could not write the JSON file.",
+                "无法写入 JSON 文件。",
+                false,
+            ),
+        });
+    }
+
+    fn check_draft(&mut self) {
+        let result = AccountSave::import(self.draft.as_deref().unwrap_or_default());
+        self.preview(Source::Code, result);
+    }
+
+    fn pasted(&mut self, text: Option<String>, manual: bool) {
+        if let Some(s) = text.filter(|s| !s.trim().is_empty()) {
+            if manual {
+                self.draft.get_or_insert_default().push_str(&s);
+                self.feedback = None;
+            } else {
+                self.preview(Source::Code, AccountSave::import(&s));
+            }
+        } else {
+            self.draft.get_or_insert_default();
+            self.feedback = Some(PASTE_MANUALLY);
+        }
+    }
+}
+
+// Browsers gate the clipboard behind asynchronous permission checks. Dropping
+// the receiver on cancel/page change prevents a late paste from opening a dialog.
+#[cfg(target_arch = "wasm32")]
+mod browser {
+    use super::*;
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen_futures::{spawn_local, JsFuture};
+
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(catch, js_namespace = ["navigator", "clipboard"], js_name = readText)]
+        fn read() -> Result<js_sys::Promise, JsValue>;
+        #[wasm_bindgen(catch, js_namespace = ["navigator", "clipboard"], js_name = writeText)]
+        fn write(code: &str) -> Result<js_sys::Promise, JsValue>;
+    }
+
+    pub(super) enum Outcome {
+        Copied,
+        CopyManually(String),
+        Paste(Option<String>, bool),
+    }
+
+    pub(super) fn request(state: &mut Options, code: Option<String>, manual: bool) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        state.pending = Some(rx);
+        let promise = code.as_deref().map_or_else(read, write);
+        spawn_local(async move {
+            let value = match promise {
+                Ok(p) => JsFuture::from(p).await.ok(),
+                Err(_) => None,
+            };
+            let _ = tx.try_send(match code {
+                Some(_) if value.is_some() => Outcome::Copied,
+                Some(c) => Outcome::CopyManually(c),
+                None => Outcome::Paste(value.and_then(|v| v.as_string()), manual),
+            });
+        });
+    }
+
+    pub(super) fn prompt(l: Locale) -> Option<String> {
+        web_sys::window()?
+            .prompt_with_message(l.text("Paste save code or JSON", "粘贴存档码或 JSON"))
+            .ok()?
+    }
+
+    pub(super) fn finish(state: &mut Options, outcome: Outcome, lang: Locale) {
+        state.pending = None;
+        match outcome {
+            Outcome::Copied => state.feedback = Some(COPIED),
+            Outcome::CopyManually(code) => {
+                if let Some(window) = web_sys::window() {
+                    let _ = window.prompt_with_message_and_default(
+                        lang.text("Copy this save code", "请手动复制存档码"),
+                        &code,
+                    );
+                }
+            }
+            Outcome::Paste(text, manual) => state.pasted(text.or_else(|| prompt(lang)), manual),
+        }
+    }
+}
+
+fn save_ime(
+    state: Res<Options>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut editing: Local<bool>,
+) {
+    if *editing != state.draft.is_some() {
+        *editing = state.draft.is_some();
+        if let Ok(mut window) = windows.single_mut() {
+            window.ime_enabled = *editing;
+            if *editing {
+                window.ime_position = Vec2::new(window.width() * 0.5, window.height() * 0.37);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn save_actions(
+    mut state: ResMut<Options>,
+    focus: Res<UiFocus>,
+    actions: Query<(Entity, &Action)>,
+    clicks: Res<GlueClicks>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut keyboard: MessageReader<KeyboardInput>,
+    mut ime: MessageReader<Ime>,
+    account: Res<AccountSave>,
+    lang: Res<Locale>,
+    // Same main-thread handle as character creation. Mobile pasteboards plug
+    // into HostClipboard::read/write without a dependency on the desktop picker.
+    #[cfg(not(target_arch = "wasm32"))] mut clipboard: NonSendMut<HostClipboard>,
+    windows: Query<(Entity, Option<&RawHandleWrapper>), With<PrimaryWindow>>,
+) {
+    if !focus.modal
+        || focus.planning
+        || focus.typing
+        || state.page != Page::Account
+        || state.confirm.is_some()
+        || keys.just_pressed(KeyCode::Escape)
+    {
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(rx) = &state.pending {
+        if let Ok(outcome) = rx.try_recv() {
+            browser::finish(&mut state, outcome, *lang);
+        }
+        return;
+    }
+    let window = windows.single().ok();
+    #[cfg(not(target_arch = "wasm32"))]
+    let display = wayland_display(window.and_then(|(_, raw)| raw));
+    let action = actions
+        .iter()
+        .find_map(|(e, a)| clicks.hit(e).then_some(*a));
+    let command = keys.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+    ]);
+    let editing = state.draft.is_some();
+    match action {
+        Some(Action::CopyCode) => {
+            state.reset();
+            let Ok(code) = save_code::encode_account(&account) else {
+                state.feedback = Some(("Could not encode save.", "无法生成存档码。", false));
+                return;
+            };
+            #[cfg(target_arch = "wasm32")]
+            browser::request(&mut state, Some(code), false);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                clipboard.write(display, &code);
+                // HostClipboard::write only logs failures. Verify before claiming success.
+                if clipboard.read(display).as_deref() == Some(&code) {
+                    state.feedback = Some(COPIED);
+                } else {
+                    state.feedback = Some((
+                        "Copy failed. Use JSON export.",
+                        "复制失败，请使用 JSON 导出。",
+                        false,
+                    ));
+                }
+            }
+        }
+        Some(Action::EditCode) => {
+            state.feedback = None;
+            state.draft.get_or_insert_default();
+            #[cfg(target_arch = "wasm32")]
+            if let Some(text) = browser::prompt(*lang) {
+                state.pasted(Some(text), true);
+            }
+            keyboard.clear();
+            ime.clear();
+        }
+        Some(Action::ClearCode) => {
+            state.reset();
+            state.draft = Some(String::new());
+        }
+        Some(Action::CheckCode) => state.check_draft(),
+        Some(Action::Load(Source::Code)) => {
+            #[cfg(target_arch = "wasm32")]
+            browser::request(&mut state, None, false);
+            #[cfg(not(target_arch = "wasm32"))]
+            state.pasted(clipboard.read(display), false);
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+        Some(Action::TogglePath) => {
+            state.reset();
+            state.default_path = !state.default_path;
+        }
+        Some(Action::Export | Action::Load(Source::Import)) => exchange_json(
+            &mut state,
+            &account,
+            action == Some(Action::Export),
+            window.map(|(id, _)| id),
+            *lang,
+        ),
+        Some(Action::Load(src @ Source::Backup(i))) => state.preview(src, AccountSave::restore(i)),
+        None if editing => {
+            let mut committed = false;
+            for event in ime.read() {
+                if let Ime::Commit { value, .. } = event {
+                    state.draft.get_or_insert_default().push_str(value);
+                    state.feedback = None;
+                    committed = true;
+                }
+            }
+            if committed {
+                keyboard.clear();
+                return;
+            }
+            if command && keys.just_pressed(KeyCode::KeyV) {
+                #[cfg(target_arch = "wasm32")]
+                browser::request(&mut state, None, true);
+                #[cfg(not(target_arch = "wasm32"))]
+                state.pasted(clipboard.read(display), true);
+                keyboard.clear();
+                return;
+            }
+            for event in keyboard.read().filter(|e| e.state.is_pressed() && !command) {
+                match event.key_code {
+                    KeyCode::Enter | KeyCode::NumpadEnter => {
+                        state.check_draft();
+                        break;
+                    }
+                    KeyCode::Backspace => {
+                        state.draft.get_or_insert_default().pop();
+                    }
+                    _ => {
+                        if let Some(text) = &event.text {
+                            state.draft.get_or_insert_default().push_str(text);
+                        }
+                    }
+                }
+                state.feedback = None;
+            }
+        }
+        _ => {}
+    }
+}
+
 fn load_account(
-    source: Source,
+    mut restored: AccountSave,
     catalog: &crate::entities::CharCreate,
-    zones: &LobbyCatalog,
 ) -> std::io::Result<(AccountSave, usize)> {
-    let mut restored = match source {
-        Source::Import => AccountSave::import_file()?,
-        Source::Backup(i) => AccountSave::restore(i)?,
-    };
     restored.validate_looks(&catalog.0);
+    let zones = super::super::zones::catalog(&restored, restored.active_map);
     let (map, page) = zones.resolve_map(restored.active_map);
     restored.active_map = map;
     restored.save()?;
@@ -481,7 +847,6 @@ fn handle(
     catalog: Option<Res<crate::entities::CharCreate>>,
     mut next: ResMut<NextState<Phase>>,
     saves: Option<ResMut<super::super::resume::Store>>,
-    zones: Res<LobbyCatalog>,
 ) {
     if !matches!(phase.get(), Phase::Menu | Phase::Paused) {
         if focus.modal {
@@ -514,7 +879,7 @@ fn handle(
         return;
     }
     if escape {
-        if state.confirm.is_none() && state.binding.is_none() {
+        if state.confirm.is_none() && state.binding.is_none() && state.draft.is_none() {
             focus.modal = false;
         }
         state.reset();
@@ -556,35 +921,21 @@ fn handle(
             state.page = page;
         }
         Some(Action::Change(i)) => state.change(i, &mut settings),
-        Some(Action::Export) => {
-            state.reset();
-            state.feedback = Some(match account.export() {
-                Ok(()) => (
-                    "Exported to survivors-export.json.",
-                    "已导出至 survivors-export.json。",
-                    true,
-                ),
-                Err(e) => {
-                    warn!("survivors: export failed: {e}");
-                    (
-                        "Could not write the export file.",
-                        "无法写入导出文件。",
-                        false,
-                    )
-                }
-            });
-        }
-        Some(Action::Load(src)) => {
-            state.reset();
-            state.confirm = Some(src);
-        }
         Some(Action::Cancel) => state.reset(),
         Some(Action::Confirm) => {
-            let (Some(src), Some(cat)) = (state.confirm, catalog) else {
+            let Some(cat) = catalog else {
+                state.feedback = Some((
+                    "Character data not ready.",
+                    "角色数据尚未就绪，请稍后重试。",
+                    false,
+                ));
+                return;
+            };
+            let Some((_, save)) = state.confirm.take() else {
                 return;
             };
             state.reset();
-            match load_account(src, &cat, &zones) {
+            match load_account(save, &cat) {
                 Ok((restored, page)) => {
                     if let Some(mut saves) = saves {
                         saves.clear();
@@ -603,8 +954,8 @@ fn handle(
                 Err(e) => {
                     warn!("survivors: load failed: {e}");
                     state.feedback = Some((
-                        "Cannot load save. Check the file. Current account kept.",
-                        "载入失败，请检查存档文件。当前账号已保留。",
+                        "Unable to write the save. Current account kept.",
+                        "无法写入存档，当前账号已保留。",
                         false,
                     ));
                 }
@@ -764,13 +1115,69 @@ fn preferences(
     }
 }
 
+fn account_caption(t: Theme, a: &AccountSave) -> String {
+    let h = a.hero();
+    let who = if h.name.is_empty() || (!t.fonts.has_zh && !h.name.is_ascii()) {
+        t.lang.race(h.race)
+    } else {
+        &h.name
+    };
+    format!(
+        "{who}   ·   {}   ·   {} {}",
+        t.lang.class(&data::CLASSES[a.active_class]),
+        a.gold,
+        t.t("gold", "金币")
+    )
+}
+
+// Bound the rendered text even when the pasted save is many kilobytes long.
+fn draft_caption(t: Theme, draft: Option<&str>) -> String {
+    match draft {
+        None => t
+            .t("Click to paste a code or JSON", "点此手动粘贴存档码或 JSON")
+            .into(),
+        Some("") => t
+            .t(
+                "Paste (Ctrl / Cmd + V) or type here |",
+                "按 Ctrl / Cmd + V 粘贴，或直接输入 |",
+            )
+            .into(),
+        Some(text) => {
+            let tail = text
+                .chars()
+                .rev()
+                .filter(|c| !c.is_control())
+                .take(16)
+                .collect::<Vec<_>>();
+            let suffix: String = tail.into_iter().rev().collect();
+            let count = text.chars().count();
+            format!(
+                "{}{}|   ({})",
+                if count > 16 { "…" } else { "" },
+                suffix,
+                count
+            )
+        }
+    }
+}
+
 fn saves(ui: &mut ChildSpawnerCommands, t: Theme, state: &Options, paused: bool) {
-    let path = crate::local_state::home()
-        .map(|dir| dir.join(EXCHANGE).display().to_string())
-        .unwrap_or_else(|| EXCHANGE.into());
-    label(ui, t, rect(224., 85., 559., 55.), path, 13., MUTE);
-    if let Some(src) = state.confirm {
+    if let Some((src, save)) = &state.confirm {
+        label(
+            ui,
+            t,
+            center(rect(226., 128., 558., 45.)),
+            account_caption(t, save),
+            17.,
+            PALE,
+        );
         let msg = match src {
+            Source::Code => t
+                .t(
+                    "Replace this account with the pasted save?",
+                    "用粘贴的存档覆盖当前账号？",
+                )
+                .to_owned(),
             Source::Import => t
                 .t(
                     "Replace this account with the exported save?",
@@ -785,19 +1192,25 @@ fn saves(ui: &mut ChildSpawnerCommands, t: Theme, state: &Options, paused: bool)
             ),
         };
         label(ui, t, center(rect(226., 185., 558., 54.)), msg, 19., GOLD);
-        if paused {
-            label(
-                ui,
-                t,
-                center(rect(226., 245., 558., 31.)),
-                t.t(
-                    "Loading ends the current run and returns to the lobby.",
-                    "载入后将结束当前对局并返回大厅。",
-                ),
-                15.,
-                RED,
-            );
-        }
+        let warning = if paused {
+            t.t(
+                "Loading ends the current run and returns to the lobby.",
+                "载入后将结束当前对局并返回大厅。",
+            )
+        } else {
+            t.t(
+                "Loading clears any suspended run.",
+                "载入后将清除本机的暂离进度。",
+            )
+        };
+        label(
+            ui,
+            t,
+            center(rect(226., 245., 558., 31.)),
+            warning,
+            15.,
+            RED,
+        );
         button(
             ui,
             t,
@@ -821,25 +1234,86 @@ fn saves(ui: &mut ChildSpawnerCommands, t: Theme, state: &Options, paused: bool)
     button(
         ui,
         t,
-        rect(225., 146., 270., 39.),
-        Action::Export,
-        t.t("Export JSON", "导出 JSON 存档"),
+        rect(225., 88., 270., 38.),
+        Action::CopyCode,
+        t.t("Copy save code", "复制存档码"),
         false,
         16.,
     );
     button(
         ui,
         t,
-        rect(511., 146., 272., 39.),
-        Action::Load(Source::Import),
-        t.t("Import JSON", "导入 JSON 存档"),
+        rect(511., 88., 272., 38.),
+        Action::Load(Source::Code),
+        t.t("Paste and import code", "粘贴存档码导入"),
         false,
         16.,
     );
+    button(
+        ui,
+        t,
+        rect(225., 135., 350., 35.),
+        Action::EditCode,
+        draft_caption(t, state.draft.as_deref()),
+        state.draft.is_some(),
+        14.,
+    );
+    button(
+        ui,
+        t,
+        rect(583., 135., 77., 35.),
+        Action::ClearCode,
+        t.t("Clear", "清空"),
+        false,
+        14.,
+    );
+    button(
+        ui,
+        t,
+        rect(669., 135., 114., 35.),
+        Action::CheckCode,
+        t.t("Review", "校验导入"),
+        false,
+        15.,
+    );
+    button(
+        ui,
+        t,
+        rect(225., 181., 188., 35.),
+        Action::Export,
+        t.t("Export JSON", "导出 JSON 存档"),
+        false,
+        15.,
+    );
+    button(
+        ui,
+        t,
+        rect(422., 181., 188., 35.),
+        Action::Load(Source::Import),
+        t.t("Import JSON", "导入 JSON 存档"),
+        false,
+        15.,
+    );
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    button(
+        ui,
+        t,
+        rect(619., 181., 164., 35.),
+        Action::TogglePath,
+        if state.default_path {
+            t.t("Use file picker", "改用文件对话框")
+        } else {
+            t.t("Use default file", "改用默认文件")
+        },
+        state.default_path,
+        14.,
+    );
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+    label(ui, t, rect(619., 181., 164., 35.), EXCHANGE, 13., MUTE);
     label(
         ui,
         t,
-        rect(225., 199., 558., 28.),
+        rect(225., 226., 558., 28.),
         t.t(
             "Automatic backups   ·   newest first",
             "自动备份    ·    从新到旧",
@@ -847,9 +1321,9 @@ fn saves(ui: &mut ChildSpawnerCommands, t: Theme, state: &Options, paused: bool)
         16.,
         GOLD,
     );
-    line(ui, 225., 231., 558.);
+    line(ui, 225., 256., 558.);
     for i in 0..BACKUPS {
-        let y = 239. + 44. * i as f32;
+        let y = 264. + 42. * i as f32;
         label(
             ui,
             t,
@@ -860,19 +1334,14 @@ fn saves(ui: &mut ChildSpawnerCommands, t: Theme, state: &Options, paused: bool)
         );
         match AccountSave::restore(i) {
             Ok(a) => {
-                let h = a.hero();
-                let who = if h.name.is_empty() || (!t.fonts.has_zh && !h.name.is_ascii()) {
-                    t.lang.race(h.race)
-                } else {
-                    &h.name
-                };
-                let caption = format!(
-                    "{who}   ·   {}   ·   {} {}",
-                    t.lang.class(&data::CLASSES[a.active_class]),
-                    a.gold,
-                    t.t("gold", "金币")
+                label(
+                    ui,
+                    t,
+                    rect(360., y, 300., 35.),
+                    account_caption(t, &a),
+                    14.,
+                    MUTE,
                 );
-                label(ui, t, rect(360., y, 300., 35.), caption, 14., MUTE);
                 button(
                     ui,
                     t,
@@ -978,6 +1447,14 @@ fn draw(
                     line(ui, 25., 483., 780.);
                     let (msg, col) = if let Some((en, zh, ok)) = state.feedback {
                         (t.t(en, zh).to_owned(), if ok { GREEN } else { RED })
+                    } else if state.page == Page::Account
+                        && state.default_path
+                        && state.confirm.is_none()
+                    {
+                        let path = crate::local_state::home()
+                            .map(|dir| dir.join(EXCHANGE).display().to_string())
+                            .unwrap_or_else(|| EXCHANGE.into());
+                        (path, MUTE)
                     } else {
                         (state.page.hint(t, &s), MUTE)
                     };
@@ -1098,6 +1575,86 @@ fn bank_badge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn manual_code_preview_and_cancel_leave_the_account_and_paused_run_intact() {
+        let mut app = App::new();
+        app.insert_resource(State::new(Phase::Paused))
+            .init_resource::<NextState<Phase>>()
+            .init_resource::<Selection>()
+            .init_resource::<AccountSave>()
+            .init_resource::<SurvivorsSettings>()
+            .init_resource::<Lobby>()
+            .init_resource::<GlueClicks>()
+            .init_resource::<Locale>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_non_send_resource::<HostClipboard>()
+            .add_message::<Ime>()
+            .add_message::<KeyboardInput>()
+            .insert_resource(UiFocus {
+                modal: true,
+                ..default()
+            })
+            .insert_resource(Options {
+                page: Page::Account,
+                ..default()
+            })
+            .add_systems(
+                Update,
+                (crate::glue::glue_clicks, save_actions, handle, save_ime).chain(),
+            );
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let click = |app: &mut App, action| {
+            let id = app.world_mut().spawn((action, Interaction::Pressed)).id();
+            app.update();
+            app.world_mut().entity_mut(id).insert(Interaction::Hovered);
+            app.update();
+            app.world_mut().despawn(id);
+        };
+        click(&mut app, Action::EditCode);
+        assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+        let incoming = AccountSave {
+            gold: 932,
+            ..default()
+        };
+        app.world_mut().write_message(Ime::Commit {
+            window,
+            value: save_code::encode_account(&incoming).unwrap(),
+        });
+        app.update();
+        click(&mut app, Action::CheckCode);
+        let preview = app.world().resource::<Options>().confirm.as_ref().unwrap();
+        assert_eq!(preview, &(Source::Code, incoming));
+        assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
+        click(&mut app, Action::Cancel);
+        assert!(app.world().resource::<Options>().confirm.is_none());
+        assert_eq!(
+            *app.world().resource::<AccountSave>(),
+            AccountSave::default()
+        );
+        assert!(app.world().resource::<UiFocus>().modal);
+        assert!(matches!(
+            *app.world().resource::<NextState<Phase>>(),
+            NextState::Unchanged
+        ));
+    }
+
+    #[test]
+    fn empty_or_damaged_paste_never_enables_confirmation() {
+        let mut options = Options::default();
+        options.pasted(None, false);
+        assert_eq!(options.draft.as_deref(), Some(""));
+        assert!(options.confirm.is_none());
+        options.pasted(Some("AZS1:00000000:e30".into()), false);
+        assert!(options.confirm.is_none());
+        assert!(!options.feedback.unwrap().2);
+        options.pasted(Some(r#"{"heroes":[{}],"gold":17}"#.into()), false);
+        assert_eq!(options.confirm.unwrap().1.gold, 17);
+    }
 
     #[test]
     fn escape_is_owned_by_the_innermost_dialog() {

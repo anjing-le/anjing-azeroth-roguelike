@@ -1,4 +1,7 @@
 //! One account shared by all classes. Data is replaced only after validation and an atomic write.
+#[path = "save_code.rs"]
+pub(super) mod save_code;
+
 use super::data;
 use crate::local_state;
 use bevy::prelude::*;
@@ -359,7 +362,34 @@ impl AccountSave {
     pub fn export(&self) -> io::Result<()> {
         local_state::write_atomic(&home()?.join(EXCHANGE), &self.to_json()?)
     }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    pub fn export_to(&self, path: &Path) -> io::Result<()> {
+        // A user-selected directory is not our state folder. Never overwrite a
+        // sibling .tmp file there with local_state::write_atomic.
+        let json = self.to_json()?;
+        if path.extension().is_none() {
+            // Some Linux pickers don't append the filter's extension or check
+            // for an existing file at this new path.
+            use io::Write;
+            return std::fs::File::create_new(path.with_extension("json"))?
+                .write_all(json.as_bytes());
+        }
+        if !path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a .json file",
+            ));
+        }
+        std::fs::write(path, json)
+    }
     pub fn import(text: &str) -> io::Result<Self> {
+        save_code::decode_account(text)
+    }
+    fn import_json(text: &str) -> io::Result<Self> {
         let value: serde_json::Value = serde_json::from_str(text)?;
         if !value
             .get("heroes")
@@ -371,7 +401,10 @@ impl AccountSave {
         Self::from_json(text)
     }
     pub fn import_file() -> io::Result<Self> {
-        Self::import(&local_state::read_to_string(&home()?.join(EXCHANGE))?)
+        Self::import_from(&home()?.join(EXCHANGE))
+    }
+    pub fn import_from(path: &Path) -> io::Result<Self> {
+        Self::import(&local_state::read_to_string(path)?)
     }
     pub fn restore(index: usize) -> io::Result<Self> {
         if index >= BACKUPS {
@@ -527,6 +560,33 @@ mod tests {
                 assert!(items.get(display).is_some());
             }
         }
+    }
+
+    #[test]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    fn chosen_json_round_trip_never_touches_a_sibling_file() {
+        let dir = std::env::temp_dir().join(format!("survivors-json-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("存档 1.json");
+        let sibling = path.with_extension("tmp");
+        let account = AccountSave {
+            gold: 711,
+            ..default()
+        };
+        std::fs::write(&sibling, "keep").unwrap();
+        account.export_to(&path).unwrap();
+        assert_eq!(AccountSave::import_from(&path).unwrap(), account);
+        assert_eq!(std::fs::read_to_string(&sibling).unwrap(), "keep");
+        assert!(account.export_to(&path.with_extension("")).is_err());
+        assert!(account.export_to(&sibling).is_err());
+        account.export_to(&dir.join("second")).unwrap();
+        assert_eq!(
+            AccountSave::import_from(&dir.join("second.json")).unwrap(),
+            account
+        );
+        std::fs::write(&path, "{}").unwrap();
+        assert!(AccountSave::import_from(&path).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

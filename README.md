@@ -59,23 +59,27 @@
 
 ## 🚀 30 秒开玩
 
-> 本项目为纯开源引擎，**不包含任何暴雪 MPQ 素材**；运行前只需在电脑上自备一份经典的 **WoW 1.12.1 (build 5875)** `Data` 文件夹即可。
+> **准备 `Data` 数据目录**<br/>
+> 请自备 WoW 1.12.1（build 5875）的完整 `Data/` 文件夹，内含 14 个 `.MPQ`。macOS、Windows、iOS 和安卓共用同一份数据。**发布包不含游戏素材**。
 
 ### 方式一：下载独立应用（推荐，无需安装 Rust）
-1. 前往 [Releases](https://github.com/anjing-le/anjing-azeroth-roguelike/releases) 下载对应芯片的 macOS 包并打开 `Azeroth Survivors.app`。
-2. 首次启动在图形化引导页点击 **「选择本机 WoW 1.12.1 客户端 / Data 目录」**（或直接把 `Data` 文件夹拖进窗口），校验通过后即刻开玩。
+1. 从 [Releases](https://github.com/anjing-le/anjing-azeroth-roguelike/releases) 下载适合自己电脑的安装包并解压。
+2. 把 `Data/` 或 `wow-data/Data/` 放在 macOS 的 `Azeroth Survivors.app` 或 Windows 的 `.exe` 旁边，再启动游戏。校验通过后直接进入，数据放在别处时可在引导页选择或拖入目录。
 
 ### 方式二：源码编译运行
 ```bash
 git clone https://github.com/anjing-le/anjing-azeroth-roguelike.git
 cd anjing-azeroth-roguelike
 
-# 直接启动（未设 WOW_DATA 时自动弹出引导页选目录）
+# 直接启动（未找到可用数据时弹出引导页）
 WOW_DATA="/path/to/WoW/Data" cargo run --release -p warcraft-survivors
 
 # 打包独立无素材 macOS .app（含本机签名）
 make macos-app && open "Azeroth Survivors.app"
 ```
+
+**跨平台存档码同步**<br/>
+在「选项 → 存档」点「复制存档码」，将完整存档码发到另一台设备，复制后在同一页点「粘贴存档码导入」，核对账号再确认覆盖。
 
 ---
 

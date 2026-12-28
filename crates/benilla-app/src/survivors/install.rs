@@ -18,11 +18,11 @@ const FILE: &str = "wow-data-path.txt";
 fn beside(exe: &Path) -> Option<&Path> {
     let dir = exe.parent()?;
     if dir.ends_with("Contents/MacOS") {
-        if let Some(bundle) = dir
-            .parent()
-            .and_then(Path::parent)
-            .filter(|p| p.extension().is_some_and(|s| s == "app"))
-        {
+        if let Some(bundle) = dir.parent().and_then(Path::parent).filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("app"))
+        }) {
             return bundle.parent();
         }
     }
@@ -73,27 +73,41 @@ fn candidates(
     overrides: [Option<PathBuf>; 2],
     saved: Option<PathBuf>,
 ) -> Vec<PathBuf> {
-    // An explicit directory can be an empty install. Never silently open a
-    // different checkout's data. A choice confirmed in the picker is explicit too.
-    let explicit = overrides.iter().any(Option::is_some);
-    let mut choices: Vec<_> = overrides
-        .into_iter()
-        .flatten()
-        .filter(|p| !p.as_os_str().is_empty())
-        .chain(saved)
-        .collect();
-    if explicit {
-        return choices;
+    // An explicit override (even an empty one) opts out of auto-discovery.
+    if overrides.iter().any(Option::is_some) {
+        return overrides
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.as_os_str().is_empty())
+            .chain(saved)
+            .collect();
     }
-    for base in benilla_formats::project_folder().into_iter().chain(beside) {
-        for sub in ["wow-data/Data", "Data", "WoW/Data"] {
-            choices.push(base.join(sub));
-        }
+    // A portable copy can move between disks or share settings with a second
+    // installation. Try the copy's own archives before a remembered path.
+    let mut choices = Vec::new();
+    if let Some(base) = beside {
+        choices.extend(["Data", "wow-data/Data", "WoW/Data"].map(|p| base.join(p)));
+    }
+    choices.extend(saved);
+    if let Some(base) = benilla_formats::project_folder() {
+        choices.extend(["wow-data/Data", "Data", "WoW/Data"].map(|p| base.join(p)));
     }
     choices.extend(benilla_formats::candidates());
     let mut seen = std::collections::HashSet::new();
     choices.retain(|p| seen.insert(p.clone()));
     choices
+}
+
+fn first_verified(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    for path in paths {
+        if path.is_dir() {
+            match verify(&path) {
+                Ok(data) => return Some(data),
+                Err(why) => eprintln!("survivors: {} ({})", path.display(), why.text(Locale::En)),
+            }
+        }
+    }
+    None
 }
 
 /// Only the picker runs in the helper process. Winit permits one event loop
@@ -109,17 +123,18 @@ pub(crate) fn prepare() -> Option<AppExit> {
         return Some(wizard::open());
     }
     let overrides = ["WOW_DATA", "WOW_DATA_DIR"].map(|name| env::var_os(name).map(PathBuf::from));
-    for path in candidates(base, overrides, remembered()) {
-        if path.is_dir() {
-            match verify(&path) {
-                Ok(data) => {
-                    env::set_var("WOW_DATA", data);
-                    return None;
-                }
-                Err(why) => eprintln!("survivors: {} ({})", path.display(), why.text(Locale::En)),
-            }
-        }
+    if let Some(data) = first_verified(candidates(base, overrides, remembered())) {
+        env::set_var("WOW_DATA", data);
+        return None;
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return Some(wizard::open());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    run_picker(exe)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn run_picker(exe: Option<PathBuf>) -> Option<AppExit> {
     let picker = exe
         .ok_or_else(|| std::io::Error::other("missing program path"))
         .and_then(|exe| std::process::Command::new(exe).env(GUIDE, "1").status());
@@ -135,6 +150,7 @@ pub(crate) fn prepare() -> Option<AppExit> {
     None
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn fallback() -> Option<AppExit> {
     loop {
         let Some(dir) = rfd::FileDialog::new()
@@ -358,8 +374,62 @@ mod tests {
             [empty, chosen.clone()]
         );
         let normal = candidates(base, [None, None], Some(chosen.clone()));
-        assert_eq!(normal.first(), Some(&chosen));
-        assert!(normal.contains(&PathBuf::from("portable/wow-data/Data")));
+        assert_eq!(
+            &normal[..4],
+            [
+                PathBuf::from("portable/Data"),
+                PathBuf::from("portable/wow-data/Data"),
+                PathBuf::from("portable/WoW/Data"),
+                chosen,
+            ]
+        );
+    }
+
+    #[test]
+    fn portable_layouts_take_precedence_and_deduplicate_a_saved_path() {
+        let root = Path::new("完整包");
+        for exe in [
+            "Azeroth Survivors.app/Contents/MacOS/warcraft-survivors",
+            "Azeroth-Survivors.exe",
+        ] {
+            let path = root.join(exe);
+            let data = root.join("Data");
+            let paths = candidates(beside(&path), [None, None], Some(data.clone()));
+            assert_eq!(paths[0], data);
+            assert_eq!(paths[1], root.join("wow-data/Data"));
+            assert_eq!(paths.iter().filter(|p| **p == data).count(), 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verified_portable_data_skips_the_picker_even_after_a_move() {
+        let data = benilla_formats::wow_data_or_skip!().canonicalize().unwrap();
+        let root = env::temp_dir().join(format!("portable-{}", rand::random::<u64>()));
+        fs::create_dir_all(root.join("wow-data")).unwrap();
+        for (exe, sub) in [
+            (
+                "Azeroth Survivors.app/Contents/MacOS/warcraft-survivors",
+                "Data",
+            ),
+            ("Azeroth-Survivors.exe", "wow-data/Data"),
+        ] {
+            let link = root.join(sub);
+            std::os::unix::fs::symlink(&data, &link).unwrap();
+            let path = root.join(exe);
+            let paths = candidates(beside(&path), [None, None], Some(root.join("old/Data")));
+            // Only allow the two portable locations, never a developer fallback.
+            assert_eq!(
+                first_verified(paths.into_iter().take(2)).as_ref(),
+                Some(&data)
+            );
+            fs::remove_file(&link).unwrap();
+            if sub == "Data" {
+                // An incomplete first candidate must not mask wow-data/Data.
+                fs::create_dir(link).unwrap();
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
