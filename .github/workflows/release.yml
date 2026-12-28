@@ -69,7 +69,7 @@ jobs:
           from pathlib import Path
 
           app = "Azeroth Survivors.app/Contents/"
-          mac = {app + "Info.plist", app + "MacOS/warcraft-survivors", app + "_CodeSignature/CodeResources"}
+          mac = {app + "Info.plist", app + "MacOS/warcraft-survivors", app + "Resources/AppIcon.icns", app + "_CodeSignature/CodeResources"}
           packages = {
               "macOS-arm64": mac,
               "macOS-x86_64": mac,

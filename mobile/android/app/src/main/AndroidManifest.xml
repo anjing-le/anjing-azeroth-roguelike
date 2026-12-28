@@ -3,6 +3,8 @@
     <uses-feature android:name="android.hardware.vulkan.level" android:version="0" android:required="true" />
     <application
         android:label="Azeroth Survivors"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:theme="@style/Theme.AppCompat.NoActionBar">
         <activity

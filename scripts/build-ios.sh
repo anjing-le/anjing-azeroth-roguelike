@@ -56,7 +56,7 @@ PYTHON
 # an old provisioning profile into an unsigned app.
 stage=$(mktemp -d "$work/stage.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-cp mobile/ios/{main.m,Info.plist,project.yml} "$stage/"
+cp -R mobile/ios/{main.m,Info.plist,project.yml,Assets.xcassets} "$stage/"
 (cd "$stage" && xcodegen generate)
 signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
 if [[ -n "${IOS_TEAM_ID:-}" ]]; then

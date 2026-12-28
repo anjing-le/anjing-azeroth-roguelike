@@ -19,8 +19,9 @@ cargo build --locked --release --no-default-features -p "$BIN" --target-dir "$RO
 stage=$(mktemp -d "$ROOT/target/survivors-bundle.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 bundle="$stage/$APP_NAME"
-mkdir -p "$bundle/Contents/MacOS"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 install -m 755 "$ROOT/target/release/$BIN" "$bundle/Contents/MacOS/$BIN"
+install -m 644 "$ROOT/assets/icon/AppIcon.icns" "$bundle/Contents/Resources/AppIcon.icns"
 
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -32,6 +33,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>$VERSION</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleExecutable</key><string>$BIN</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -43,7 +45,7 @@ codesign --verify --strict "$bundle"
 # Reject extra files or symbolic links. Build a ZIP only from the fresh stage.
 while IFS= read -r -d '' entry; do
     case "$entry" in
-        "$bundle/Contents/Info.plist"|"$bundle/Contents/MacOS/$BIN"|"$bundle/Contents/_CodeSignature/CodeResources")
+        "$bundle/Contents/Info.plist"|"$bundle/Contents/MacOS/$BIN"|"$bundle/Contents/Resources/AppIcon.icns"|"$bundle/Contents/_CodeSignature/CodeResources")
             [[ -f "$entry" && ! -L "$entry" ]] || exit 1 ;;
         *) echo "Unexpected file in app: $entry" >&2; exit 1 ;;
     esac
