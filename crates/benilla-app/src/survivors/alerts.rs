@@ -1,7 +1,14 @@
 //! Raid warnings share the existing localized notice queue. Their timer runs
 //! on active game time, so reading a draft cannot eat the whole warning.
-use super::{hud, i18n::Locale, panel::at, profile::AccountSave, settings::SurvivorsSettings, Notice, Phase, Run};
-use bevy::{prelude::*,ui::FocusPolicy};
+use super::{
+    hud, i18n::Locale, panel::at, privacy, profile::AccountSave, settings::SurvivorsSettings,
+    touch::TouchUi, Notice, Phase, Run,
+};
+use bevy::{
+    prelude::*,
+    ui::FocusPolicy,
+    window::{AppLifecycle, WindowFocused},
+};
 
 const DURATION:f32=2.5;
 const BANDS:usize=8;
@@ -136,6 +143,45 @@ pub(super) fn vignette(
     }
 }
 
+fn should_auto_pause(
+    playing: bool,
+    visible: bool,
+    mobile: bool,
+    pref: bool,
+    unfocused: bool,
+    suspended: bool,
+) -> bool {
+    playing && visible && (unfocused || suspended) && (mobile || pref)
+}
+
+/// Mobile apps always pause when backgrounded or interrupted; desktop honors `auto_pause_unfocus`.
+pub(super) fn auto_pause(
+    phase: Res<State<Phase>>,
+    mut next: ResMut<NextState<Phase>>,
+    prefs: Res<SurvivorsSettings>,
+    touch: Option<Res<TouchUi>>,
+    shield: Option<Res<privacy::Shield>>,
+    mut focus: MessageReader<WindowFocused>,
+    mut lifecycle: MessageReader<AppLifecycle>,
+) {
+    let unfocused = focus.read().any(|e| !e.focused);
+    let suspended = lifecycle
+        .read()
+        .any(|e| matches!(e, AppLifecycle::WillSuspend | AppLifecycle::Suspended));
+    let mobile = cfg!(any(target_os = "ios", target_os = "android"))
+        || touch.is_some_and(|t| t.mobile_layout());
+    if should_auto_pause(
+        *phase.get() == Phase::Playing,
+        privacy::visible(shield),
+        mobile,
+        prefs.auto_pause_unfocus,
+        unfocused,
+        suspended,
+    ) {
+        next.set(Phase::Paused);
+    }
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -182,5 +228,67 @@ mod tests{
         app.insert_resource(State::new(Phase::Playing));
         for _ in 0..5 {app.update();}
         assert_eq!(app.world().resource::<Run>().banners.len(),4);
+    }
+    #[test]
+    fn backgrounding_and_unfocus_pause_playing_runs_without_touching_other_phases() {
+        assert!(should_auto_pause(true, true, true, false, false, true));
+        assert!(should_auto_pause(true, true, true, false, true, false));
+        assert!(should_auto_pause(true, true, false, true, true, false));
+        assert!(!should_auto_pause(true, true, false, false, true, false));
+        assert!(!should_auto_pause(true, false, true, true, true, true));
+        assert!(!should_auto_pause(false, true, true, true, true, true));
+
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(Phase::Playing)
+            .init_resource::<SurvivorsSettings>()
+            .init_resource::<TouchUi>()
+            .init_resource::<Messages<WindowFocused>>()
+            .init_resource::<Messages<AppLifecycle>>()
+            .add_systems(Update, auto_pause);
+        // Desktop preference disabled: unfocus leaves Playing intact.
+        app.world_mut()
+            .resource_mut::<SurvivorsSettings>()
+            .auto_pause_unfocus = false;
+        app.world_mut().write_message(WindowFocused {
+            window: Entity::PLACEHOLDER,
+            focused: false,
+        });
+        app.update();
+        assert_eq!(*app.world().resource::<State<Phase>>().get(), Phase::Playing);
+
+        // Desktop preference enabled: unfocus transitions cleanly to Paused.
+        app.world_mut()
+            .resource_mut::<SurvivorsSettings>()
+            .auto_pause_unfocus = true;
+        app.world_mut().write_message(WindowFocused {
+            window: Entity::PLACEHOLDER,
+            focused: false,
+        });
+        app.update();
+        app.update();
+        assert_eq!(*app.world().resource::<State<Phase>>().get(), Phase::Paused);
+
+        // Regaining focus never auto-unpauses a paused run.
+        app.world_mut().write_message(WindowFocused {
+            window: Entity::PLACEHOLDER,
+            focused: true,
+        });
+        app.update();
+        assert_eq!(*app.world().resource::<State<Phase>>().get(), Phase::Paused);
+
+        // Mobile forces pause on AppLifecycle::Suspended even when desktop pref is off.
+        app.world_mut()
+            .resource_mut::<NextState<Phase>>()
+            .set(Phase::Playing);
+        app.update();
+        app.world_mut()
+            .resource_mut::<SurvivorsSettings>()
+            .auto_pause_unfocus = false;
+        app.world_mut().resource_mut::<TouchUi>().0 = true;
+        app.world_mut().write_message(AppLifecycle::Suspended);
+        app.update();
+        app.update();
+        assert_eq!(*app.world().resource::<State<Phase>>().get(), Phase::Paused);
     }
 }

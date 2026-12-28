@@ -642,6 +642,12 @@ pub(super) fn shortcut_rect(size: Vec2, index: usize) -> Rect {
     Rect::new(x, y, x + edge, y + edge)
 }
 
+#[cfg(test)]
+pub(super) fn stick_rect(size: Vec2, layout: TouchLayout) -> Rect {
+    let zone = StickZone::new(size, layout);
+    Rect::from_center_half_size(zone.center, Vec2::splat(zone.radius))
+}
+
 #[derive(Component)]
 struct Strip;
 

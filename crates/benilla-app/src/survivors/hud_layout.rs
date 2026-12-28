@@ -193,25 +193,85 @@ fn arrange(
 }
 
 #[test]
-fn bottom_corners_remain_clear_with_all_seven_rows_visible() {
+fn six_zones_never_overlap_across_window_phone_and_meter_states() {
+    let disjoint = |a: Rect, b: Rect| {
+        a.max.x <= b.min.x + 0.01
+            || b.max.x <= a.min.x + 0.01
+            || a.max.y <= b.min.y + 0.01
+            || b.max.y <= a.min.y + 0.01
+    };
     for (w, h) in [(640., 400.), (932., 430.), (1280., 720.)] {
         let size = Vec2::new(w, h);
         for phone in [false, true] {
-            for pref in [0.7, 1., 1.4] {
-                let scale = if phone {
-                    touch::hud_scale(size, pref)
-                } else {
-                    (h / 768. * pref).min(w / 800.)
-                };
-                let p = Plan::new(size, scale, phone, 7);
-                assert!(p.campaign.rect.max.x < p.bar.min.x);
-                assert!(p.meter.rect.min.x > p.bar.max.x);
-                if phone {
-                    assert!(p.mobility.rect.min.x > p.bar.max.x);
-                    assert!(p.mobility.rect.max.y < p.meter.rect.min.y);
-                    assert!(p.mobility.rect.min.y > p.map.rect.max.y);
-                } else {
-                    assert!(p.bar.contains(p.mobility.rect.center()));
+            for rows in [0, 7] {
+                for pref in [0.7, 1., 1.4] {
+                    let scale = if phone {
+                        touch::hud_scale(size, pref)
+                    } else {
+                        (h / 768. * pref).min(w / 800.)
+                    };
+                    let available = if phone {
+                        touch::safe_area(size).size()
+                    } else {
+                        size
+                    };
+                    let canvas = available / scale;
+                    let p = Plan::new(size, scale, phone, rows);
+
+                    // Core six zones: top-left player, top-center encounter, top-right map,
+                    // bottom-left campaign, bottom-center action bar, bottom-right DPS meter.
+                    let mut zones = vec![
+                        ("player", p.player.rect),
+                        ("encounter", p.encounter.rect),
+                        ("map", p.map.rect),
+                        ("campaign", p.campaign.rect),
+                        ("bar", p.bar),
+                        ("meter", p.meter.rect),
+                    ];
+                    if phone {
+                        zones.push(("mobility", p.mobility.rect));
+                        let safe = touch::safe_area(size);
+                        let stick = touch::stick_rect(size, default());
+                        let stick_in_canvas = Rect {
+                            min: (stick.min - safe.min) / scale,
+                            max: (stick.max - safe.min) / scale,
+                        };
+                        zones.push(("stick", stick_in_canvas));
+                        for idx in 0..3 {
+                            let sr = touch::shortcut_rect(size, idx);
+                            zones.push((
+                                "shortcut",
+                                Rect {
+                                    min: (sr.min - safe.min) / scale,
+                                    max: (sr.max - safe.min) / scale,
+                                },
+                            ));
+                        }
+                    } else {
+                        assert!(p.bar.contains(p.mobility.rect.center()));
+                    }
+
+                    // Every zone stays inside the usable canvas.
+                    for &(name, r) in &zones {
+                        assert!(
+                            r.min.x >= -0.5
+                                && r.min.y >= -0.5
+                                && r.max.x <= canvas.x + 0.5
+                                && r.max.y <= canvas.y + 0.5,
+                            "{name} out of canvas {canvas:?} at ({w}x{h}, phone={phone}, rows={rows}, pref={pref}): {r:?}"
+                        );
+                    }
+                    // Every pair of distinct zones is strictly disjoint.
+                    for i in 0..zones.len() {
+                        for j in (i + 1)..zones.len() {
+                            let (na, a) = zones[i];
+                            let (nb, b) = zones[j];
+                            assert!(
+                                disjoint(a, b),
+                                "{na} {a:?} overlaps {nb} {b:?} at ({w}x{h}, phone={phone}, rows={rows}, pref={pref})"
+                            );
+                        }
+                    }
                 }
             }
         }

@@ -313,6 +313,11 @@ impl Page {
                             Switch(|s| &mut s.show_hero_foot_bar),
                         ),
                         (
+                            "Pause on unfocus",
+                            "切后台自动暂停",
+                            Switch(|s| &mut s.auto_pause_unfocus),
+                        ),
+                        (
                             "Detailed tooltips",
                             "详细提示",
                             Switch(|s| &mut s.detailed_tooltips),
@@ -2207,7 +2212,7 @@ mod tests {
     #[test]
     fn controls_cover_saved_settings_without_clobbering_other_keys() {
         let mut s = SurvivorsSettings::default();
-        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 41);
+        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 42);
         let mut options = Options {
             page: Page::Interface,
             ..default()
@@ -2220,6 +2225,14 @@ mod tests {
             .unwrap();
         options.change(foot, &mut s);
         assert!(!s.show_hero_foot_bar && s.pin_dps_meter);
+        let unfocus = options
+            .page
+            .rows()
+            .iter()
+            .position(|r| r.0 == "Pause on unfocus")
+            .unwrap();
+        options.change(unfocus, &mut s);
+        assert!(!s.auto_pause_unfocus);
         options.page = Page::Controls;
         let smart = Page::Controls
             .rows()

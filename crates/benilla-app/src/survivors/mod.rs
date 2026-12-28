@@ -109,7 +109,12 @@ impl Plugin for SurvivorsPlugin {
                     .after(hud::refresh_hud),
             )
             .add_systems(PostUpdate, (cues::level_pillar,cues::drain).chain())
-            .add_systems(Update,(alerts::show,alerts::vignette).after(hero::hero_vitals).after(hud::refresh_hud))
+            .add_systems(
+                Update,
+                (alerts::auto_pause, alerts::show, alerts::vignette)
+                    .after(hero::hero_vitals)
+                    .after(hud::refresh_hud),
+            )
             .add_systems(
                 Update,
                 events::buffs

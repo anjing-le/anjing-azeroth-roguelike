@@ -168,6 +168,7 @@ pub(super) struct SurvivorsSettings {
     pub invert_mouse: bool,
     pub pin_dps_meter: bool,
     pub show_hero_foot_bar: bool,
+    pub auto_pause_unfocus: bool,
     #[serde(default = "super::touch::mobile_default")]
     pub dps_collapsed: bool,
     pub hud_scale: f32,
@@ -213,6 +214,7 @@ impl Default for SurvivorsSettings {
             invert_mouse: false,
             pin_dps_meter: true,
             show_hero_foot_bar: true,
+            auto_pause_unfocus: true,
             dps_collapsed: super::touch::mobile_default(),
             hud_scale: 1.0,
             show_timer: true,
@@ -485,6 +487,7 @@ mod tests {
         assert_eq!(p.key_banked_levelup, 'L');
         assert_eq!(p.hud_scale, 1.4);
         assert!(p.show_timer);
+        assert!(p.auto_pause_unfocus);
         assert_eq!(
             (
                 p.default_camera_dist,
