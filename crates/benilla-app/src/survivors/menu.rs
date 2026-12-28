@@ -643,7 +643,12 @@ fn build_menu(
     roots: Query<(Entity, Has<MenuBuilt>), With<MenuRoot>>,
     win: Query<&Window, With<PrimaryWindow>>,
     phase: Res<State<Phase>>,
-    (lang, fonts, art): (Res<Locale>, Res<HudFont>, Res<GlueArt>),
+    (lang, fonts, art, touch): (
+        Res<Locale>,
+        Res<HudFont>,
+        Res<GlueArt>,
+        Res<super::touch::TouchUi>,
+    ),
     selection: Res<Selection>,
     account: Res<AccountSave>,
     lobby: Res<Lobby>,
@@ -654,7 +659,7 @@ fn build_menu(
     spells: Option<Res<crate::ui_action::Spells>>,
     tabs: Query<(&ArmoryTabBody, &Children)>,
     fallbacks: Query<(), With<EmptyTab>>,
-    mut old: Local<Option<(u32, u32, Option<ArmoryTab>)>>,
+    mut old: Local<Option<(u32, u32, Option<ArmoryTab>, bool)>>,
 ) {
     if *phase.get() != Phase::Menu {
         return;
@@ -664,7 +669,12 @@ fn build_menu(
     else {
         return;
     };
-    let layout = (window.physical_width(), window.physical_height(), lobby.tab);
+    let layout = (
+        window.physical_width(),
+        window.physical_height(),
+        lobby.tab,
+        touch.0,
+    );
     if built
         && *old == Some(layout)
         && !phase.is_changed()
@@ -689,7 +699,11 @@ fn build_menu(
         }
     }
     *old = Some(layout);
-    let w = (window.width() / window.height().max(1.) * 768.).clamp(1100., 1500.);
+    let w = if touch.0 {
+        super::touch::menu_width(window.size())
+    } else {
+        (window.width() / window.height().max(1.) * 768.).clamp(1100., 1500.)
+    };
     let t = Theme {
         lang: *lang,
         fonts: &fonts,
@@ -718,7 +732,7 @@ fn build_menu(
                         ..default()
                     })
                     .with_children(|ui| {
-                        navigation(ui, t, w, &lobby);
+                        navigation(ui, t, w, &lobby, touch.0);
                         match lobby.tab {
                             None => {
                                 ui.spawn(frame(rect(18., 87., SIDE, PANEL_H)))
@@ -773,7 +787,7 @@ fn build_menu(
                                     });
                             }
                         }
-                        footer(ui, t, w, &selection, &lobby, &zones, &difficulty);
+                        footer(ui, t, w, &selection, &lobby, &zones, &difficulty, touch.0);
                         if lobby.daily_open && lobby.tab.is_none() {
                             daily_panel(ui, t, w, &lobby.today, &account);
                         }
@@ -782,7 +796,8 @@ fn build_menu(
         });
 }
 
-fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby) {
+fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby, touch: bool) {
+    let (y, h) = if touch { (3., 54.) } else { (12., 36.) };
     ui.spawn(frame(rect(18., 12., w - 36., 62.)))
         .with_children(|top| {
             trim(top, t);
@@ -812,7 +827,7 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby) {
                 button(
                     top,
                     t,
-                    rect(x, 12., step - 5., 36.),
+                    rect(x, y, step - 5., h),
                     MenuAction::Tab(tab),
                     tab.label(t.lang),
                     selected,
@@ -837,7 +852,7 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby) {
             button(
                 top,
                 lang,
-                rect(w - 245., 12., 117., 36.),
+                rect(w - 245., y, 117., h),
                 MenuAction::Language,
                 t.fonts.toggle_text(),
                 false,
@@ -846,7 +861,7 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby) {
             button(
                 top,
                 t,
-                rect(w - 120., 12., 70., 36.),
+                rect(w - 120., y, 70., h),
                 MenuAction::Options,
                 t.t("Options", "选项"),
                 false,
@@ -1303,6 +1318,7 @@ fn footer(
     lobby: &Lobby,
     catalog: &LobbyCatalog,
     difficulty: &DifficultyPick,
+    touch: bool,
 ) {
     let sub = lobby.tab.is_some();
     ui.spawn(frame(rect(18., 686., w - 36., 68.)))
@@ -1394,7 +1410,13 @@ fn footer(
                         rect(w - 197., 8., 140., 48.)
                     }
                 },
-                if sub {
+                if touch {
+                    if sub {
+                        t.t("Tap to inspect", "点按查看详情")
+                    } else {
+                        t.t("Touch", "触控模式")
+                    }
+                } else if sub {
                     t.t(
                         "ESC   Return    ·    ENTER   Play",
                         "ESC 返回     ·     ENTER 进入",

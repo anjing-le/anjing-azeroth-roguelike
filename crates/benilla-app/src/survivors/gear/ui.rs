@@ -189,6 +189,7 @@ fn click(
     mut a: ResMut<AccountSave>,
     buttons: Query<(Entity, &Action, &Interaction)>,
     mouse: Res<ButtonInput<MouseButton>>,
+    touch: Res<crate::survivors::touch::TouchUi>,
     time: Res<Time<Real>>,
     mut room: ResMut<crate::survivors::menu::Room>,
     mut last: Local<Option<(usize, f32)>>,
@@ -196,7 +197,7 @@ fn click(
     if focus.modal || focus.typing {
         return;
     }
-    if mouse.just_pressed(MouseButton::Right) {
+    if !touch.0 && mouse.just_pressed(MouseButton::Right) {
         for (_, action, interaction) in &buttons {
             if *interaction == Interaction::None {
                 continue;
@@ -265,6 +266,7 @@ impl Icons<'_> {
 
 #[allow(clippy::too_many_arguments)]
 fn draw(
+    touch: Res<crate::survivors::touch::TouchUi>,
     mut cmd: Commands,
     tab: Query<(Entity, &ArmoryTabBody, &Node)>,
     pages: Query<Entity, With<Page>>,
@@ -313,7 +315,7 @@ fn draw(
     let child = cmd
         .spawn((Page, at(0., 0., w, H)))
         .with_children(|p| match tab.0 {
-            ArmoryTab::Collection => collection(p, t, &a, &v, w, &mut icons, &room, &font),
+            ArmoryTab::Collection => collection(p, t, &a, &v, w, &mut icons, &room, &font, touch.0),
             ArmoryTab::Drops => drops(p, t, &a, &v, w, &mut icons, &difficulty.0),
             ArmoryTab::Codex => codex_page(p, t, &a, &v, w, &mut icons, spells.as_deref()),
             _ => {}
@@ -332,6 +334,7 @@ fn collection(
     icons: &mut Icons,
     room: &crate::survivors::menu::Room,
     fonts: &HudFont,
+    touch: bool,
 ) {
     let class = a.active_class;
     let h = a.hero();
@@ -366,7 +369,7 @@ fn collection(
             t.center(l,at(8.,533.,left-16.,42.),t.t("Drag the character to rotate.","拖动角色旋转模型"),14.,MUTE);
             return;
         }
-        t.center(l,at(169.,6.,left-416.,34.),t.t("Left: inspect    Right: equip","左键看详情    右键直接穿戴"),14.,MUTE);
+        t.center(l,at(169.,6.,left-416.,34.),if touch {t.t("Tap an item, then equip or change its look","点按装备查看详情，再选穿戴或幻化")} else {t.t("Left: inspect    Right: equip","左键看详情    右键直接穿戴")},14.,MUTE);
         t.button(l,at(left-248.,6.,122.,34.),Action::Track,format!("{} {unowned}",t.t("Missing","追踪缺件")),false);
         for (i,label) in SLOT_NAMES.into_iter().enumerate(){
             t.center(l,at(90.+i as f32*46.,44.,46.,24.),text(t.lang,label),12.,GOLD);
@@ -536,7 +539,39 @@ fn collection(
             let key = selected.key();
             let worn = h.equipped_gear[v.slot].as_ref() == Some(&key);
             let pinned = h.transmog_gear[v.slot].as_ref() == Some(&key);
-            if owned {
+            if owned && touch {
+                for (x, action, active, label) in [
+                    (
+                        10.,
+                        Action::Wear,
+                        worn,
+                        if worn {
+                            t.t("Unequip", "卸下")
+                        } else {
+                            t.t("Equip", "穿戴")
+                        },
+                    ),
+                    (
+                        149.,
+                        Action::Look,
+                        pinned,
+                        if pinned {
+                            t.t("Unpin", "取消幻化")
+                        } else {
+                            t.t("Transmog", "幻化")
+                        },
+                    ),
+                ] {
+                    crate::survivors::touch::large_button(
+                        r,
+                        t,
+                        at(x, 395., 133., 94.),
+                        action,
+                        label,
+                        active,
+                    );
+                }
+            } else if owned {
                 t.button(
                     r,
                     at(10., 402., 133., 37.),
@@ -568,17 +603,18 @@ fn collection(
                     GOLD,
                 );
             }
+            let y = if touch { 496. } else { 448. };
             if v.tier < TIERS {
                 t.button(
                     r,
-                    at(10., 448., 133., 36.),
+                    at(10., y, 133., 36.),
                     Action::Outfit(false),
                     t.t("Equip set", "穿整套"),
                     false,
                 );
                 t.button(
                     r,
-                    at(149., 448., 133., 36.),
+                    at(149., y, 133., 36.),
                     Action::Outfit(true),
                     t.t("Set look", "整套幻化"),
                     false,
@@ -586,11 +622,14 @@ fn collection(
             }
             t.button(
                 r,
-                at(10., 494., side - 22., 34.),
+                at(10., y + 46., side - 22., 34.),
                 Action::Clear,
                 t.t("Clear all looks", "清除全部幻化"),
                 false,
             );
+            if touch {
+                return;
+            }
             t.center(
                 r,
                 at(10., 532., side - 22., 42.),
@@ -923,6 +962,7 @@ mod tests {
             .init_resource::<GlueClicks>()
             .init_resource::<UiFocus>()
             .init_resource::<View>()
+            .init_resource::<crate::survivors::touch::TouchUi>()
             .init_resource::<Room>()
             .init_resource::<Time<Real>>()
             .init_resource::<ButtonInput<MouseButton>>()
@@ -952,6 +992,23 @@ mod tests {
                 Some(key(2, 1))
             );
         }
+        app.world_mut()
+            .resource_mut::<crate::survivors::touch::TouchUi>()
+            .0 = true;
+        hit(&mut app, Action::Piece(1, 1));
+        let hero = |a: &App| a.world().resource::<AccountSave>().hero().equipped_gear[1].clone();
+        assert_eq!(hero(&app), Some(key(2, 1)));
+        hit(&mut app, Action::Look);
+        assert_eq!(hero(&app), Some(key(2, 1)));
+        hit(&mut app, Action::Wear);
+        assert_eq!(hero(&app), Some(key(1, 1)));
+        hit(&mut app, Action::Wear);
+        assert_eq!(hero(&app), None);
+        hit(&mut app, Action::Look);
+        assert_eq!(
+            app.world().resource::<AccountSave>().hero().transmog_gear[1],
+            None
+        );
         hit(&mut app, Action::Batch(0, 0));
         hit(&mut app, Action::Batch(1, 1));
         let mixed = app

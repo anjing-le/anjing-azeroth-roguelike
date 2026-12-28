@@ -1,4 +1,4 @@
-//! Three real seven-row grids. Only compute the right-hand description on hover.
+//! The three seven-row grids share the same rank rules for mouse and touch.
 use super::*;
 use crate::{
     glue::GlueClicks,
@@ -8,6 +8,7 @@ use crate::{
         menu::{ArmoryTab, ArmoryTabBody},
         panel::*,
         settings::UiFocus,
+        touch::{self, TouchUi},
     },
 };
 use bevy::ui::FocusPolicy;
@@ -17,6 +18,7 @@ struct Page;
 #[derive(Component, Copy, Clone, PartialEq, Eq, Debug)]
 enum Action {
     Node(u32, u32),
+    Adjust(bool),
     Mile(u32, usize),
     Plan(usize),
     Utility(usize, bool),
@@ -49,6 +51,7 @@ pub(super) fn plugin(app: &mut App) {
         );
 }
 fn interact(
+    touch: Res<TouchUi>,
     mut account: ResMut<AccountSave>,
     talents: Option<Res<Talents>>,
     focus: Res<UiFocus>,
@@ -65,26 +68,39 @@ fn interact(
     for (e, i, a) in &buttons {
         let hover = *i != Interaction::None;
         let click = clicks.hit(e);
-        let undo = hover && mouse.just_pressed(MouseButton::Right);
-        if hover
+        let undo = !touch.0 && hover && mouse.just_pressed(MouseButton::Right);
+        let inspect = if touch.0 { click } else { hover };
+        if inspect
             && matches!(
                 a,
                 Action::Mile(..) | Action::Node(..) | Action::Utility(..) | Action::Aim(..)
             )
-            && view.selected != Some(*a)
+            && (view.selected != Some(*a) || touch.is_changed())
         {
             view.selected = Some(*a);
+            view.redraw |= touch.0;
             view.error = None;
         }
         if !click && !undo {
             continue;
         }
+        // Selecting a talent never spends a point on a touch screen.
+        let (action, undo) = match *a {
+            Action::Node(..) | Action::Mile(..) if touch.0 => break,
+            Action::Adjust(add) if touch.0 && click => {
+                let Some(node @ Action::Node(..)) = view.selected else {
+                    break;
+                };
+                (node, !add)
+            }
+            _ => (*a, undo),
+        };
         view.error = None;
         let budget = account.shared_talent_points;
         let class = data::CLASSES[account.active_class].id;
         let h = account.hero_mut();
         let book = &mut h.talent_loadouts[h.active_loadout];
-        match *a {
+        match action {
             Action::Plan(n) if click => {
                 h.active_loadout = n;
                 view.selected = None;
@@ -174,6 +190,7 @@ fn branch_points(tree: &[Talent], book: &Ranks) -> u32 {
 
 #[allow(clippy::too_many_arguments)]
 fn draw(
+    touch: Res<TouchUi>,
     mut cmds: Commands,
     tabs: Query<(Entity, &ArmoryTabBody, &Node)>,
     pages: Query<Entity, With<Page>>,
@@ -205,7 +222,7 @@ fn draw(
     for page in &pages {
         cmds.entity(page).despawn();
     }
-    if pages.is_empty() {
+    if pages.is_empty() && !view.redraw {
         *view = Focus::default();
     }
     let hero = account.hero();
@@ -216,7 +233,7 @@ fn draw(
     if view.redraw {
         view.redraw = false;
     }
-    let side = 205.;
+    let side = if touch.0 { 248. } else { 205. };
     let common = 198.;
     let cw = (w - common - side - 32.) / 3.;
     let choices = hero.choices[hero.active_loadout];
@@ -300,6 +317,9 @@ fn draw(
                     if suggested>r {
                         line(b,at(cx(n.col)-23.,cy(n.row)-24.,47.,47.),if unlocked{hud::rgb(0x5cc8ef)}else{hud::rgb(0x32637e)});
                     }
+                    if touch.0 && view.selected==Some(Action::Node(tab.id,n.id)) {
+                        line(b,at(cx(n.col)-24.,cy(n.row)-25.,49.,49.),GOLD);
+                    }
                     b.spawn((Button,Action::Node(tab.id,n.id),frame(at(cx(n.col)-21.,cy(n.row)-22.,43.,43.),col,DARK)))
                     .with_children(|cell|{
                         cell.spawn((at(1.,1.,39.,39.),ImageNode::default(),SpellIcon(n.ranks[usize::from(r.saturating_sub(1))]),FocusPolicy::Pass));
@@ -345,6 +365,16 @@ fn draw(
                 });
             }
             line(b,at(13.,480.,side-26.,1.),EDGE);
+            if touch.0 {
+                if matches!(view.selected, Some(Action::Node(..))) {
+                    for (x, add, label) in [(6., true, t.t("+1 pt", "+1 点")), (126., false, t.t("-1 pt", "-1 点"))] {
+                        touch::large_button(b,t,at(x,486.,114.,92.),Action::Adjust(add),label,add);
+                    }
+                } else {
+                    t.label(b,at(13.,486.,side-26.,90.),t.t("Tap a talent, then use +1 or -1. Five points unlock a row.","点选天赋后，点下方按钮加点或退点。每 5 点解锁一层。"),16.,GOLD);
+                }
+                return;
+            }
             t.label(b,at(13.,486.,side-26.,90.),t.t("Click a tree header for its blue route. Left: learn. Right: refund. Five points per row.","点树名切换推荐流派。蓝框标出路线。左键加点，右键退点，每 5 点解锁一层。"),14.,hud::rgb(0x89cbe8));
         });
     }).id();
@@ -352,6 +382,7 @@ fn draw(
 }
 
 fn describe(
+    touch: Res<TouchUi>,
     view: Res<Focus>,
     mut labels: Query<(&Detail, &mut Text)>,
     account: Res<AccountSave>,
@@ -373,6 +404,9 @@ fn describe(
     let book = &hero.talent_loadouts[hero.active_loadout];
     let mut title = lang.text("Account progression", "全账号继承").to_string();
     let mut body=lang.text("Earn points by killing enemies and bosses. All nine classes share your budget. Each preset spends it independently. Hover over a talent or milestone.","击杀小怪、首领和通关都能获得天赋经验。九个职业共享点数，每套方案可独立分配。悬停查看天赋或里程碑详情。").to_string();
+    if touch.0 {
+        body = lang.text("Tap a talent or milestone to see its effects. The account budget is shared. Each preset spends it independently.", "点按天赋或里程碑查看效果。九个职业共享点数，每套方案可独立分配。").to_owned();
+    }
     let node_name = |n: &Talent| -> String {
         if lang.zh() {
             nodes::node(n.id).map_or("天赋", |e| e.0).to_owned()
@@ -486,6 +520,7 @@ mod tests {
             .init_resource::<GlueClicks>()
             .init_resource::<UiFocus>()
             .init_resource::<Focus>()
+            .init_resource::<TouchUi>()
             .init_resource::<ButtonInput<MouseButton>>()
             .add_systems(Update, (crate::glue::glue_clicks, interact).chain());
         let e = app
@@ -519,6 +554,14 @@ mod tests {
             .resource_mut::<ButtonInput<MouseButton>>()
             .reset_all();
         assert_eq!(plans(&app), [1, 0, 0]);
+        app.world_mut().resource_mut::<TouchUi>().0 = true;
+        click(&mut app, Action::Node(41, 26));
+        assert_eq!(plans(&app), [1, 0, 0]);
+        click(&mut app, Action::Adjust(true));
+        assert_eq!(plans(&app), [2, 0, 0]);
+        click(&mut app, Action::Adjust(false));
+        assert_eq!(plans(&app), [1, 0, 0]);
+        app.world_mut().resource_mut::<TouchUi>().0 = false;
         click(&mut app, Action::Plan(2));
         click(&mut app, Action::Node(61, 37));
         assert_eq!(plans(&app), [1, 0, 1]);

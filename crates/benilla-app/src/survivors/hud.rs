@@ -1216,6 +1216,7 @@ impl Offer {
 }
 
 pub(super) fn offer_title(
+    touch: Res<super::touch::TouchUi>,
     spells: Option<Res<crate::ui_action::Spells>>,
     lang: Res<Locale>,
     offer: Res<Offer>,
@@ -1224,12 +1225,14 @@ pub(super) fn offer_title(
     mut title: Query<&mut Text, With<OfferTitle>>,
     mut sub: Query<&mut Text, (With<LevelUpSub>, Without<OfferTitle>)>,
 ) {
-    if !offer.is_changed() && !lang.is_changed() {
+    if !offer.is_changed() && !lang.is_changed() && !touch.is_changed() {
         return;
     }
     if let Ok(mut text) = hint.single_mut() {
         let max = offer.len().max(1);
-        let s = if lang.zh() {
+        let s = if touch.0 {
+            lang.text("Tap a card", "点按卡牌选择").to_owned()
+        } else if lang.zh() {
             format!("点击卡牌或按 1–{max} 选择")
         } else {
             format!("Click a card or press 1–{max}")
@@ -1255,8 +1258,12 @@ pub(super) fn offer_title(
             )
         };
         text.0 = if offer.kind == OfferKind::SilverRare {
-            lang.text("Click the card or press 1", "点击卡牌或按 1 领取")
-                .to_owned()
+            if touch.0 {
+                lang.text("Tap to claim", "点按卡牌领取")
+            } else {
+                lang.text("Click the card or press 1", "点击卡牌或按 1 领取")
+            }
+            .to_owned()
         } else {
             format!("{s}    {details}")
         };
@@ -1973,6 +1980,7 @@ pub(super) fn fill_art(
 
 /// The reference lays its UI out on a screen 768 units tall at any resolution (`useUiScale` off).
 pub(super) fn apply_ui_scale(
+    touch: Res<super::touch::TouchUi>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut scale: ResMut<UiScale>,
     settings: Res<SurvivorsSettings>,
@@ -1982,6 +1990,7 @@ pub(super) fn apply_ui_scale(
     let base = window.height() / 768.;
     let want = match *phase.get() {
         Phase::Playing => (base * settings.hud_scale).min(window.width() / 800.),
+        Phase::Menu if touch.0 => super::touch::menu_scale(window.size()),
         Phase::Menu => base.min(window.width() / 1100.),
         _ => base.min(window.width() / 1040.),
     };
