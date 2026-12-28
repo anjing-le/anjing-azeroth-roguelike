@@ -245,9 +245,15 @@ pub(super) fn present_rewards(
     if run.dead_t.is_some() || run.hp <= 0.0 || run.finale.is_some() || run.won {
         return;
     }
-    run.hold_levels = !run.training
-        && settings.bank_level_ups
-        && !keys.just_pressed(settings::key(settings.key_banked_levelup));
+    let manual = keys.just_pressed(settings::key(settings.key_banked_levelup));
+    if manual || run.training {
+        run.auto_level_at = 0.;
+    }
+    run.hold_levels =
+        !run.training && !manual && (settings.bank_level_ups || run.elapsed < run.auto_level_at);
+    if !run.training && !manual && !run.hold_levels && run.pending_levels > 0 && run.picks < 19 {
+        run.auto_level_at = run.elapsed + 15.;
+    }
     if run.hunt.pending > 0
         || run.pending_chests > 0
         || (run.pending_levels > 0 && !run.hold_levels)
@@ -365,6 +371,56 @@ mod tests {
             cd: 0.,
         });
         run
+    }
+
+    #[test]
+    fn automatic_early_drafts_are_spaced_but_manual_and_chest_rewards_are_immediate() {
+        let mut run = build();
+        for _ in 0..4 {
+            run.level_up();
+        }
+        let mut app = App::new();
+        app.insert_resource(run)
+            .init_resource::<SurvivorsSettings>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<NextState<Phase>>()
+            .add_systems(Update, present_rewards);
+        app.update();
+        let mut rng = Rng(21);
+        let mut offer = Offer::default();
+        {
+            let mut r = app.world_mut().resource_mut::<Run>();
+            offer.roll(&mut r, &mut rng);
+            let mut next = NextState::default();
+            hud::pick(0, &mut r, &mut offer, &mut rng, &mut next);
+            assert!(matches!(next, NextState::Pending(Phase::Playing)));
+            assert_eq!((offer.len(), r.pending_levels), (0, 3));
+            r.pending_chests = 1;
+            r.elapsed = 14.99;
+        }
+        app.update();
+        {
+            let mut r = app.world_mut().resource_mut::<Run>();
+            offer.roll(&mut r, &mut rng);
+            assert_eq!(offer.kind, OfferKind::BossChest);
+            r.pending_chests = 0;
+            r.elapsed = 15.;
+        }
+        app.update();
+        let mut r = app.world_mut().resource_mut::<Run>();
+        offer.roll(&mut r, &mut rng);
+        assert_eq!(offer.kind, OfferKind::LevelUp);
+        hud::pick(0, &mut r, &mut offer, &mut rng, &mut NextState::default());
+        assert!(r.hold_levels);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyL);
+        app.update();
+        let mut r = app.world_mut().resource_mut::<Run>();
+        assert!(!r.hold_levels);
+        offer.roll(&mut r, &mut rng);
+        hud::pick(0, &mut r, &mut offer, &mut rng, &mut NextState::default());
+        assert_eq!((r.pending_levels, offer.len()), (1, 3));
     }
 
     #[test]

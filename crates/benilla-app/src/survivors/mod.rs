@@ -556,6 +556,9 @@ pub(super) struct Run {
     pub pending_levels: u32,
     pub pending_chests: u32,
     pub hold_levels: bool,
+    /// Early automatic drafts are spaced out. Manual banking can always override.
+    #[serde(default)]
+    pub auto_level_at: f32,
     pub boss_kills: u32,
     pub blessing_damage: f32,
     pub blessing_health: f32,
@@ -630,6 +633,7 @@ impl Default for Run {
             pending_levels: 0,
             pending_chests: 0,
             hold_levels: false,
+            auto_level_at: 0.,
             boss_kills: 0,
             blessing_damage: 0.0,
             blessing_health: 0.0,

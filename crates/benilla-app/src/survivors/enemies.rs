@@ -1,6 +1,6 @@
 //! The horde, contact damage, kill experience and physical loot.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::survivors::zones::ground::Ground;
 use benilla_world::rig_anim::GlobalSeqDrive;
@@ -176,6 +176,16 @@ pub(super) fn spawn_enemy(
     let boss = matches!(rank, Rank::Lord | Rank::Boss | Rank::Practice(true));
     let elite = rank == Rank::Elite;
     let orb = rank == Rank::Orb;
+    let growth = if matches!(rank, Rank::Normal | Rank::Elite) {
+        growth(run)
+    } else {
+        Growth {
+            hp: data::hp_scale(elapsed),
+            damage: data::damage_scale(elapsed),
+            speed: 1.,
+            elite: 0.,
+        }
+    };
     let scale = def.scale * if elite { 1.28 } else { 1. };
     let e = units::spawn_unit(
         commands,
@@ -196,14 +206,10 @@ pub(super) fn spawn_enemy(
     let hp = if orb {
         def.hp * (1. + region * 0.04)
     } else {
-        def.hp
-            * data::hp_scale(elapsed)
-            * rules.hp
-            * (1. + region * 0.055)
-            * if elite { 2.25 } else { 1. }
+        def.hp * growth.hp * rules.hp * (1. + region * 0.055) * if elite { 2.25 } else { 1. }
     };
     let damage = def.damage
-        * data::damage_scale(elapsed)
+        * growth.damage
         * rules.damage
         * (1. + region * 0.028)
         * if elite { 1.22 } else { 1. };
@@ -212,7 +218,7 @@ pub(super) fn spawn_enemy(
             def,
             hp,
             max_hp: hp,
-            speed: def.speed * rules.speed,
+            speed: def.speed * rules.speed * growth.speed,
             damage,
             radius: if boss {
                 if rank == Rank::Lord {
@@ -303,6 +309,52 @@ pub(super) fn around(world: &Ground, arena: &data::MapDef, h: Vec3, angle: f32, 
 }
 
 pub(super) const SLAUGHTER: f32 = 28.;
+
+/// One sample per killing frame on the simulation clock. Pausing and restoring
+/// cannot age the window. Slaughter spends a separate meter on elite waves.
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct KillWindow {
+    samples: VecDeque<(f32, u32)>,
+    total: u32,
+}
+
+impl KillWindow {
+    fn advance(&mut self, now: f32, kills: u32) {
+        while self.samples.front().is_some_and(|(at, _)| now - at >= 20.) {
+            self.total = self
+                .total
+                .saturating_sub(self.samples.pop_front().unwrap().1);
+        }
+        if kills > 0 {
+            self.total = self.total.saturating_add(kills);
+            self.samples.push_back((now, kills));
+        }
+    }
+}
+
+struct Growth {
+    hp: f32,
+    damage: f32,
+    speed: f32,
+    elite: f32,
+}
+
+// Apply once, on spawn. Diminishing returns keep exceptional builds from
+// permanently outrunning the player or triggering a runaway elite feedback loop.
+fn growth(r: &Run) -> Growth {
+    let t = data::progress(r.clock());
+    let levels = r.level.saturating_sub(1) as f32;
+    let level = levels / (levels + 30.);
+    let kps = r.journey.pace.total as f32 / 20.;
+    let pace = kps / (kps + 5.);
+    Growth {
+        hp: (1. + 1.2 * t + 0.9 * t * t) * (1. + 0.72 * level + 0.68 * pace),
+        damage: (1. + 1.05 * t) * (1. + 0.35 * level + 0.32 * pace),
+        speed: 1. + 0.08 * t + 0.095 * level + 0.10 * pace,
+        elite: (elite_rate(r.journey.floor) + 0.032 * t + 0.045 * level + 0.075 * pace).min(0.46),
+    }
+}
+
 fn target(run: &Run) -> usize {
     let f = run.journey.floor;
     data::target_alive(run.clock()) + (f.min(12) * 10) as usize
@@ -332,6 +384,8 @@ pub(super) fn spawn_enemies(
     let h = h.translation;
     let elapsed = run.clock();
     let floor = run.journey.floor;
+    let now = run.elapsed;
+    run.journey.pace.advance(now, 0);
     let roster = data::roster(selection.map);
     let pool = data::wave_pool(elapsed, roster.enemies.len());
     let arena = selection.map_def();
@@ -432,10 +486,11 @@ pub(super) fn spawn_enemies(
     let capacity = (target(&run) as f32 * (arena.leash / 39.).clamp(0.72, 1.)).ceil() as usize;
     let deficit = capacity.saturating_sub(alive);
     let n = deficit.min(8);
+    let elite = growth(&run).elite;
     for _ in 0..n {
         let def = &roster.enemies[pool[rng.index(pool.len())]];
         let p = at(rng.range(0., std::f32::consts::TAU), rng.range(25., 34.));
-        let rank = if rng.f32() < elite_rate(floor) {
+        let rank = if rng.f32() < elite {
             Rank::Elite
         } else {
             Rank::Normal
@@ -535,6 +590,7 @@ pub(super) fn move_enemies(
         push.insert(ent, acc);
     }
 
+    let fade = std::mem::take(&mut run.mobile.push_back);
     for (ent, mut tf, mut e, mut mv) in &mut enemies {
         let e = &mut *e;
         if e.dead || e.orb() {
@@ -570,6 +626,19 @@ pub(super) fn move_enemies(
             mv.speed = 0.;
             continue;
         }
+        if fade && !e.boss {
+            let away = flat(tf.translation - hpos);
+            if away.length_squared() <= 6. * 6. {
+                tf.translation = confine(
+                    selection.map_def(),
+                    tf.translation + away.normalize_or(Vec3::X) * 3.2,
+                );
+                if e.slow >= 0.78 {
+                    e.slow = 0.78;
+                    e.slow_t = e.slow_t.max(1.5);
+                }
+            }
+        }
         let pos = tf.translation;
         let to_hero = flat(hpos - pos);
         let dist = to_hero.length();
@@ -581,9 +650,7 @@ pub(super) fn move_enemies(
             continue;
         }
 
-        // Under Fade the horde has lost the hero: it mills where it stands.
-        let lost = run.mobile.vanish_t > 0.0 && !e.boss;
-        let held = e.stun_t > 0.0 || e.root_t > 0.0 || lost;
+        let held = e.stun_t > 0.0 || e.root_t > 0.0;
         let contact = dist <= HERO_RADIUS + e.radius + 0.35;
         let mut step = Vec3::ZERO;
         let mut speed = 0.0;
@@ -626,7 +693,6 @@ pub(super) fn move_enemies(
 
         if contact
             && e.def.name != super::events::THIEF.name
-            && !lost
             && e.stun_t <= 0.0
             && e.fear_t <= 0.0
             && e.attack_cd <= 0.0
@@ -737,6 +803,7 @@ pub(super) fn drop_loot(
     mut account: ResMut<super::profile::AccountSave>,
 ) {
     let mut xp = 0u32;
+    let mut kills = 0;
     let mut piles = Vec::<(Vec3, u32)>::new();
     // rounds() consumes the same stream for the persistent floor counter.
     let mut remaining = run.journey.remaining;
@@ -754,6 +821,7 @@ pub(super) fn drop_loot(
             }
         }
         if !d.boss {
+            kills += 1;
             run.journey.slaughter =
                 (run.journey.slaughter + if d.elite { 2. } else { 1. }).min(SLAUGHTER * 2.);
         }
@@ -790,6 +858,8 @@ pub(super) fn drop_loot(
     }
     // Credit even a final lord and the first of a simultaneous pair. While the
     // cache is open the progress bar banks XP until combat is resumed.
+    let now = run.elapsed;
+    run.journey.pace.advance(now, kills);
     run.credit_xp(xp);
     if run.finale.is_none() {
         while run.xp >= data::xp_to_next(run.level) {
@@ -973,7 +1043,9 @@ mod tests {
     #[test]
     fn fast_start_and_dense_late_waves_both_leave_time_to_play() {
         let cost = data::xp_to_next;
-        assert_eq!((cost(1), cost(10), cost(25)), (5., 95., 260.));
+        assert_eq!((cost(1), cost(10), cost(25)), (36., 296., 1198.));
+        // An initial burst of ten common kills used to open two consecutive drafts.
+        assert!(10. * 1.5 * data::XP_RATE < cost(1));
         assert!((1..500).all(|n| cost(n) < cost(n + 1)));
         let mut earned = 33_620.;
         let mut level = 1;
@@ -981,11 +1053,114 @@ mod tests {
             earned -= cost(level);
             level += 1;
         }
-        assert!((50..=55).contains(&level));
-        // Even 100 final-wave XP pickups with 40% growth cannot trigger two
+        assert!((36..=40).contains(&level));
+        // Even 100 final-wave kills with 40% growth cannot trigger two
         // healthstone prompts back to back.
         assert!(cost(80) > 100. * 24. * data::XP_RATE * 1.4 * 3.);
     }
+    #[test]
+    fn fade_protects_the_hero_but_both_near_and_far_mobs_keep_chasing() {
+        use crate::survivors::{
+            abilities::tests::{battle, enemy},
+            mobility, Phase,
+        };
+        let r = Run {
+            class: data::CLASSES.iter().find(|c| c.id == 5).unwrap(),
+            level: mobility::LEARN_LEVEL,
+            ..default()
+        };
+        let center = hero::arena(&data::MAPS[r.arena_index()]);
+        let mut app = battle(r);
+        let near = enemy(&mut app, center + Vec3::X * 2., Rank::Normal);
+        let far = enemy(&mut app, center - Vec3::X * 12., Rank::Elite);
+        let w = app.world_mut();
+        w.query_filtered::<&mut Transform, With<Hero>>()
+            .single_mut(w)
+            .unwrap()
+            .translation = center;
+        app.insert_resource(State::new(Phase::Playing))
+            .add_systems(Update, (mobility::cast_mobility, move_enemies).chain());
+        app.update();
+        let distance = |app: &App, id| {
+            hero::reach(
+                app.world().get::<Transform>(id).unwrap().translation,
+                center,
+            )
+        };
+        let pushed = distance(&app, near);
+        assert!(pushed > 4. && distance(&app, far) < 12.);
+        let close = app.world().get::<Enemy>(near).unwrap();
+        assert!((0.7..1.).contains(&close.slow) && close.stun_t == 0.);
+        let mut r = app.world_mut().resource_mut::<Run>();
+        assert_eq!(r.haste_mult(), 1.4);
+        let hit = hero::hurt_hero(&mut r, near, 10.);
+        assert!((hit - 3.).abs() < 1e-5);
+        for _ in 0..8 {
+            let before = [distance(&app, near), distance(&app, far)];
+            app.update();
+            assert!(distance(&app, near) < before[0] && distance(&app, far) < before[1]);
+        }
+        let mut r = app.world_mut().resource_mut::<Run>();
+        r.mobile.vanish_t = 0.;
+        r.mobile.haste_t = 0.;
+        assert_eq!(hero::hurt_hero(&mut r, near, 10.), 10.);
+        // The rogue's Shadow Dance calls this same path without overriding Sprint.
+        r.vanish(3.);
+        assert_eq!(r.haste_mult(), 1.4);
+        r.mobile.haste_t = 1.;
+        r.mobile.haste = 1.8;
+        assert_eq!(r.haste_mult(), 1.8);
+    }
+
+    #[test]
+    fn time_level_and_a_sliding_twenty_second_window_each_increase_all_four_axes() {
+        let mut run = Run::default();
+        let stronger = |a: &Growth, b: &Growth| {
+            assert!(b.hp > a.hp && b.damage > a.damage && b.speed > a.speed && b.elite > a.elite);
+        };
+        let base = growth(&run);
+        run.elapsed = 600.;
+        let late = growth(&run);
+        stronger(&base, &late);
+        assert!(late.hp > 3.);
+        run.level = 30;
+        let leveled = growth(&run);
+        stronger(&late, &leveled);
+        run.journey.pace.advance(580.01, 80);
+        run.journey.pace.advance(598., 10);
+        run.journey.pace.advance(600., 0);
+        assert_eq!(run.journey.pace.total, 90);
+        let fast = growth(&run);
+        stronger(&leveled, &fast);
+        let mut restored: Run =
+            serde_json::from_str(&serde_json::to_string(&run).unwrap()).unwrap();
+        restored.journey.pace.advance(600.02, 0);
+        assert_eq!(restored.journey.pace.total, 10);
+        restored.journey.pace.advance(618., 0);
+        assert_eq!(growth(&restored).hp, leveled.hp);
+        let mut world = World::new();
+        for rank in [Rank::Normal, Rank::Elite] {
+            let spawn = |w: &mut World, r: &mut Run| {
+                let e = spawn_enemy(
+                    &mut w.commands(),
+                    r,
+                    &data::ENEMIES[0],
+                    Vec3::X,
+                    Vec3::ZERO,
+                    rank,
+                );
+                w.flush();
+                w.get::<Enemy>(e).unwrap().clone()
+            };
+            let old = spawn(&mut world, &mut restored);
+            let new = spawn(&mut world, &mut run);
+            assert!(new.hp > old.hp && new.speed > old.speed && new.damage > old.damage);
+        }
+        run.journey.pace.advance(600., 1_000_000);
+        let capped = growth(&run);
+        assert!(capped.speed < 1.3 && capped.elite < 0.5 && capped.hp < 7.5);
+    }
+
     #[test]
     fn melee_contact_consumes_the_scaled_thorns_damage_exactly_once() {
         use crate::survivors::{

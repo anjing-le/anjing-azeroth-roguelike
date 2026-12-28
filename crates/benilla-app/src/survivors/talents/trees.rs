@@ -117,7 +117,7 @@ pub(super) const TREES: &[Branch; 27] = &[
     Branch { spec: Spec::Subtlety, tab: 183, zh: "敏锐", spells: &["gouge","kidney_shot","ambush","hemorrhage"], milestones: [
         Milestone { name: ("Cheat Death", "欺诈死亡"), effect: ("Once per run survive a fatal hit at 20% health with 3s immunity.", "致命伤害改为保留20%生命并免疫3秒，每局一次。") },
         Milestone { name: ("Preparation", "伺机待发"), effect: ("Every 12s reset your automatic defense and cut cooldowns by 2s.", "每12秒刷新自动防御技能，并使所有技能冷却缩短2秒。") },
-        Milestone { name: ("Shadow Dance", "暗影之舞"), effect: ("Every 12s vanish for 3s and gain 50% damage for 5s.", "每12秒潜入暗影3秒，强化5秒，期间伤害提高50%。") },
+        Milestone { name: ("Shadow Dance", "暗影之舞"), effect: ("Every 12s push back and slow nearby foes, take 70% less damage and run 40% faster for 3s. +50% damage for 5s.", "每12秒消失，击退减速近敌，减伤70%、加速40%持续3秒，伤害提高50%持续5秒。") },
     ]},
     Branch { spec: Spec::Discipline, tab: 201, zh: "戒律", spells: &["power_word_shield","psychic_scream","flash_heal"], milestones: [
         Milestone { name: ("Divine Aegis", "神圣庇护"), effect: ("Crits shield for 20% of damage, stacking to 30% of max health.", "暴击时获得相当于伤害20%的护盾，最多叠加至生命的30%。") },

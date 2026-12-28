@@ -64,13 +64,13 @@ impl Difficulty {
             )
         } else if rules.advanced {
             l.text(
-                "Second mechanic and enrage at 50% HP",
-                "解锁第二机制，首领半血狂暴",
+                "Two signature attacks per boss. Final boss enrages at 50% HP.",
+                "各首领交替使用两项机制，关底首领半血狂暴",
             )
         } else {
             l.text(
-                "One signature attack   ·   Defeat the final boss and open its chest",
-                "一项招牌机制   ·   击败关底首领并开启宝箱通关",
+                "All bosses enrage at 35% HP, the final boss at 40% with two attacks.",
+                "过程首领 35% 血狂暴，关底双技能首领 40% 血狂暴",
             )
         }
     }
@@ -139,7 +139,13 @@ impl Difficulty {
             damage: [1., 1.65, 1.76, 1.89, 2.02, 2.16][rank] * (1. + 0.22 * floor_f),
             speed: 1. + (floor_f * 0.04).min(0.60),
             advanced: rank > 0 || floor > 0,
-            frenzy: if floor >= 5 { 0.70 } else { 0.50 },
+            frenzy: if floor > 0 {
+                0.70
+            } else if rank > 0 {
+                0.50
+            } else {
+                0.40
+            },
             cd: if floor >= 5 {
                 0.56
             } else if quick {

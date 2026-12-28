@@ -15,7 +15,7 @@ pub(super) enum Move {
     Freeze(f32),
     /// Run faster by this factor for `secs`.
     Haste(f32),
-    /// Haste, and enemies lose the hero (they stop chasing) for `secs`.
+    /// Break contact once and reduce incoming damage for `secs`.
     Vanish(f32),
     /// Haste, and every enemy within this many yards flees in fear.
     Scatter(f32),
@@ -88,7 +88,7 @@ static MOBILITY: &[(u8, Mobility)] = &[
             kind: Move::Vanish(1.4),
             cooldown: 18.0,
             secs: 4.0,
-            desc: "Fade from the horde's sight: enemies lose you and you run 40% faster for 4 sec.",
+            desc: "Push back and slow nearby enemies. Take 70% less damage and run 40% faster for 4 sec.",
         },
     ),
     (
@@ -144,9 +144,16 @@ pub(super) struct MobilityState {
     pub haste: f32,
     pub haste_t: f32,
     pub vanish_t: f32,
+    #[serde(default)]
+    pub push_back: bool,
 }
 
 impl Run {
+    pub(super) fn vanish(&mut self, secs: f32) {
+        self.mobile.vanish_t = self.mobile.vanish_t.max(secs);
+        self.mobile.push_back = true;
+    }
+
     /// The class's mobility once the hero is level enough.
     pub(super) fn mobility(&self) -> Option<&'static Mobility> {
         (self.level >= LEARN_LEVEL)
@@ -156,10 +163,15 @@ impl Run {
 
     /// The run speed's multiplier from a haste still running.
     pub(super) fn haste_mult(&self) -> f32 {
-        if self.mobile.haste_t > 0.0 {
+        let haste = if self.mobile.haste_t > 0.0 {
             self.mobile.haste
         } else {
             1.0
+        };
+        if self.mobile.vanish_t > 0. {
+            haste.max(1.4)
+        } else {
+            haste
         }
     }
 }
@@ -241,7 +253,7 @@ pub(super) fn cast_mobility(
             fx.cast(me, def.spell, &[me], None);
             run.mobile.haste = x;
             run.mobile.haste_t = def.secs;
-            run.mobile.vanish_t = def.secs;
+            run.vanish(def.secs);
         }
         Move::Scatter(r) => {
             fx.cast(me, def.spell, &[me], None);

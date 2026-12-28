@@ -1,4 +1,4 @@
-//! Two stable slots, ordered with the final boss first. No entity churn while HP changes.
+//! Two slots prioritize active warnings, then the final boss. No entity churn as HP changes.
 use super::{
     combat::{Boss, Explosive},
     Skill,
@@ -86,7 +86,7 @@ pub(in crate::survivors) fn spawn(root: &mut ChildSpawnerCommands, f: &Handle<Fo
                     height: percent(100),
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.52, 0.056, 0.035)),
+                BackgroundColor(Color::srgb(0.75, 0.43, 0.08)),
                 FocusPolicy::Pass,
             ));
             label(
@@ -193,7 +193,8 @@ pub(in crate::survivors) fn refresh(
         return;
     }
     let mut live: Vec<_> = bosses.iter().filter(|(_, e, _)| !e.dead).collect();
-    live.sort_unstable_by_key(|(id, _, b)| (!b.lord, *id));
+    // With overlapping arrivals, show the next imminent casts first.
+    live.sort_unstable_by_key(|(id, _, b)| (b.casting.is_none(), !b.lord, !b.frenzy, *id));
     let progress = (r.journey.slaughter / SLAUGHTER).clamp(0., 1.);
     for (m, mut n, bg) in &mut meters {
         match *m {
@@ -226,9 +227,9 @@ pub(in crate::survivors) fn refresh(
                     }
                     if let Some(mut bg) = bg {
                         let color = if b.frenzy {
-                            Color::srgb(0.83, 0.12, 0.01)
+                            Color::srgb(1., 0.055, 0.035)
                         } else {
-                            Color::srgb(0.52, 0.056, 0.035)
+                            Color::srgb(0.75, 0.43, 0.08)
                         };
                         if bg.0 != color {
                             bg.0 = color;

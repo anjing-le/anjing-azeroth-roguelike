@@ -69,7 +69,11 @@ impl Boss {
         }
     }
     fn select(&mut self, r: &Run) -> Skill {
-        let count = if r.rules().advanced { 2 } else { 1 };
+        let count = if self.lord || r.rules().advanced {
+            2
+        } else {
+            1
+        };
         let i = (self.turns + usize::from(self.secondary)) % count;
         self.turns += 1;
         match r.journey.hall {
@@ -180,7 +184,7 @@ fn ring(commands: &mut Commands, r: &mut Run, p: Vec3, radius: f32, shadow: bool
     e
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(in crate::survivors) fn wind_up(
     mut commands: Commands,
     mut r: ResMut<Run>,
@@ -188,7 +192,15 @@ pub(in crate::survivors) fn wind_up(
     mut fx: Fx,
     world: Ground,
     hero: Query<&Transform, (With<Hero>, Without<Enemy>)>,
-    mut bosses: Query<(Entity, &mut Transform, &mut Enemy, &mut Boss), Without<Dash>>,
+    mut bosses: Query<(
+        Entity,
+        &mut Transform,
+        &mut Enemy,
+        &mut Boss,
+        &mut crate::net::NetEntity,
+        &mut crate::net::ObjectStore,
+        Has<Dash>,
+    )>,
 ) {
     let Ok(player) = hero.single() else { return };
     if r.dead_t.is_some() {
@@ -196,14 +208,15 @@ pub(in crate::survivors) fn wind_up(
     }
     let now = r.elapsed;
     let rules = r.rules();
-    for (id, mut tf, mut en, mut boss) in &mut bosses {
-        if en.dead || !boss.lord {
+    for (id, mut tf, mut en, mut boss, mut net, mut store, dashing) in &mut bosses {
+        if en.dead {
             continue;
         }
-        if rules.advanced && !boss.frenzy && en.hp <= en.max_hp * rules.frenzy {
+        let threshold = if boss.lord { rules.frenzy } else { 0.35 };
+        if !boss.frenzy && en.hp <= en.max_hp * threshold {
             boss.frenzy = true;
-            tf.scale = Vec3::splat(en.def.scale * 1.25);
             en.speed *= 1.30;
+            en.damage *= 1.35;
             en.radius *= 1.14;
             boss.next = boss.next.min(2.1);
             r.banners.push_front((Notice::Frenzy, 1.8));
@@ -213,6 +226,23 @@ pub(in crate::survivors) fn wind_up(
                 en.def.name,
                 100. * en.hp / en.max_hp
             );
+        }
+        // Attach and resume can rebuild the model from OBJECT_FIELD_SCALE_X.
+        if boss.frenzy {
+            let scale = en.def.scale * 1.25;
+            if net.scale != scale {
+                tf.scale = Vec3::splat(scale);
+                net.scale = scale;
+                store
+                    .0
+                    .merge(benilla_protocol::messages::ObjectFields::from_pairs(&[(
+                        4,
+                        scale.to_bits(),
+                    )]));
+            }
+        }
+        if dashing {
+            continue;
         }
         if boss.casting.is_some_and(|(_, t)| now >= t) {
             boss.casting = None;
@@ -224,7 +254,10 @@ pub(in crate::survivors) fn wind_up(
         let kind = boss.select(&r);
         let lead = kind.warning() * if rules.pressure { 0.88 } else { 1. };
         let arena = &data::MAPS[r.arena_index()];
-        let radius = kind.radius() * rules.area * (arena.leash / 40.).clamp(0.68, 1.);
+        let radius = kind.radius()
+            * rules.area
+            * (arena.leash / 40.).clamp(0.68, 1.)
+            * if boss.lord { 1. } else { 0.82 };
         // A charge is a capsule. Both endpoints must leave room for its rim.
         let inside = |p: Vec3| enemies::inside(arena, p, radius);
         let center = inside(player.translation);
@@ -234,15 +267,15 @@ pub(in crate::survivors) fn wind_up(
         let from = tf.translation;
         let fire_at = now + lead;
         let delay = if boss.frenzy { 5.1 } else { 7.4 };
-        boss.next = delay * rules.cd;
+        boss.next = delay * rules.cd * if boss.lord { 1. } else { 1.25 };
         boss.casting = Some((kind, fire_at));
         en.root_t = en.root_t.max(lead);
         en.attack_cd = en.attack_cd.max(lead);
         tf.rotation = Quat::from_rotation_y(units::yaw_toward(center - from));
-        let waves = if rules.pressure && matches!(kind, Skill::Rain | Skill::Rift) {
-            3
-        } else {
-            1
+        let waves = match kind {
+            Skill::Rain | Skill::Rift if rules.pressure => 3,
+            Skill::Rain | Skill::Rift if boss.lord && boss.frenzy => 2,
+            _ => 1,
         };
         for wave in 0..waves {
             let off = match wave {
@@ -296,7 +329,7 @@ pub(in crate::survivors) fn resolve(
     world: Ground,
     sel: Res<Selection>,
     hero: Query<(Entity, &Transform), (With<Hero>, Without<Enemy>)>,
-    mut bosses: Query<(&mut Transform, &mut Enemy, Option<&mut Dash>), With<Boss>>,
+    mut bosses: Query<(&mut Transform, &mut Enemy, Option<&mut Dash>, &Boss)>,
     markers: Query<(Entity, &Warning)>,
     lingering: Query<(Entity, &Lingering)>,
     dashes: Query<Entity, (With<Dash>, With<Boss>)>,
@@ -314,7 +347,7 @@ pub(in crate::survivors) fn resolve(
         return;
     }
     for (e, m) in &markers {
-        let Ok((tf, mut en, _)) = bosses.get_mut(m.owner) else {
+        let Ok((tf, mut en, _, boss)) = bosses.get_mut(m.owner) else {
             commands.entity(e).try_despawn();
             continue;
         };
@@ -365,7 +398,12 @@ pub(in crate::survivors) fn resolve(
         if m.kind == Skill::Guard || (rules.pressure && m.wave == 0) {
             let count = if rules.pressure { 5 } else { 3 };
             let pool = &data::roster(sel.map).enemies;
-            let def = &pool[pool.len() - 1];
+            let tier = if boss.lord {
+                pool.len() - 1
+            } else {
+                data::wave_pool(r.clock(), pool.len())[2]
+            };
+            let def = &pool[tier];
             for i in 0..count {
                 let p = enemies::around(
                     &world,
@@ -394,7 +432,7 @@ pub(in crate::survivors) fn resolve(
         }
     }
     for e in &dashes {
-        let Ok((mut tf, en, Some(mut dash))) = bosses.get_mut(e) else {
+        let Ok((mut tf, en, Some(mut dash), _)) = bosses.get_mut(e) else {
             continue;
         };
         if en.dead {
@@ -631,6 +669,86 @@ mod tests {
     }
 
     #[test]
+    fn every_campaign_boss_warns_and_enrages_once_at_the_exact_threshold() {
+        for z in 0..13 {
+            let mut r = Run {
+                elapsed: 601.,
+                ..default()
+            };
+            r.journey.zone = z;
+            let map = r.arena_index();
+            let center = hero::arena(&data::MAPS[map]);
+            let mut app = edge_battle(r);
+            let mut ids = Vec::new();
+            for (i, def) in data::roster(map).bosses.iter().enumerate() {
+                let w = app.world_mut();
+                let id = w.resource_scope(|w, mut r: Mut<Run>| {
+                    enemies::spawn_enemy(
+                        &mut w.commands(),
+                        &mut r,
+                        def,
+                        center,
+                        center + Vec3::X,
+                        if i == 4 { Rank::Lord } else { Rank::Boss },
+                    )
+                });
+                w.flush();
+                w.get_mut::<Boss>(id).unwrap().next = 0.;
+                let mut e = w.get_mut::<Enemy>(id).unwrap();
+                let threshold = e.max_hp * if i == 4 { 0.40 } else { 0.35 };
+                e.hp = threshold + 1.;
+                ids.push((id, threshold, e.speed, e.damage, def.scale));
+            }
+            app.add_systems(Update, wind_up);
+            app.update();
+            let w = app.world_mut();
+            assert_eq!(w.query::<&Warning>().iter(w).count(), 5);
+            for &(id, hp, _, _, _) in &ids {
+                let b = w.get::<Boss>(id).unwrap();
+                assert!(!b.frenzy && b.casting.unwrap().0 == skills(z)[0]);
+                assert_eq!(b.next, if b.lord { 7.4 } else { 7.4 * 1.25 });
+                w.get_mut::<Enemy>(id).unwrap().hp = hp;
+            }
+            app.update();
+            app.update();
+            let w = app.world_mut();
+            assert_eq!(
+                w.resource::<Run>()
+                    .banners
+                    .iter()
+                    .filter(|(n, _)| *n == Notice::Frenzy)
+                    .count(),
+                5
+            );
+            for &(id, _, speed, damage, scale) in &ids {
+                let b = w.get::<Boss>(id).unwrap();
+                assert!(b.frenzy && b.next <= 2.1);
+                let e = w.get::<Enemy>(id).unwrap();
+                assert_eq!((e.speed, e.damage), (speed * 1.30, damage * 1.35));
+                assert_eq!(
+                    w.get::<Transform>(id).unwrap().scale,
+                    Vec3::splat(scale * 1.25)
+                );
+                assert_eq!(
+                    w.get::<crate::net::ObjectStore>(id)
+                        .unwrap()
+                        .0
+                        .object_scale_x(),
+                    Some(scale * 1.25)
+                );
+                w.get_mut::<Boss>(id).unwrap().next = 0.;
+            }
+            w.resource_mut::<Run>().elapsed += 3.;
+            app.update();
+            for &(id, ..) in &ids {
+                let b = app.world().get::<Boss>(id).unwrap();
+                assert_eq!(b.next, if b.lord { 5.1 } else { 5.1 * 1.25 });
+                assert_eq!(b.casting.unwrap().0, skills(z)[usize::from(b.lord)]);
+            }
+        }
+    }
+
+    #[test]
     fn waves_dispatch_once_at_each_deadline_and_floor_three_adds_the_second_lord() {
         for z in [3, 6, 10] {
             let map = &data::MAPS[zones::map(z)];
@@ -720,7 +838,7 @@ mod tests {
             let w = app.world_mut();
             let boss = w.get::<Boss>(id).unwrap();
             let monster = w.get::<Enemy>(id).unwrap();
-            let enrage = rank > 0 || floor >= 5;
+            let enrage = rank > 0 || floor > 0;
             let quick = rank >= 3 || floor > 0;
             assert_eq!(boss.frenzy, enrage);
             assert_eq!(monster.speed, speed * if enrage { 1.30 } else { 1. });
@@ -745,14 +863,16 @@ mod tests {
     }
 
     #[test]
-    fn normal_repeats_one_skill_and_heroic_alternates_with_phase_offset() {
+    fn normal_lords_and_heroics_alternate_skills_with_phase_offset() {
         let mut r = Run::default();
         for z in 0..13 {
             r.journey.zone = z;
             let [first, second] = skills(z);
             r.difficulty = default();
-            let mut b = Boss::new(true, 0, false);
+            let mut b = Boss::new(false, 0, false);
             assert_eq!([b.select(&r), b.select(&r)], [first, first]);
+            let mut lord = Boss::new(true, 0, false);
+            assert_eq!([lord.select(&r), lord.select(&r)], [first, second]);
             r.difficulty = Difficulty::from_key("heroic_1");
             assert_eq!([b.select(&r), b.select(&r)], [first, second]);
             let mut partner = Boss::new(true, 3, true);

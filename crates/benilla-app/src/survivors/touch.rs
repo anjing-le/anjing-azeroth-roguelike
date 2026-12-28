@@ -675,7 +675,7 @@ fn overlay(
         && !loading.covering();
     let size = win.size();
     let s = scale.0;
-    let levels = if playing && prefs.bank_level_ups {
+    let levels = if playing && (prefs.bank_level_ups || run.hold_levels) {
         run.pending_levels
     } else {
         0

@@ -1903,7 +1903,7 @@ fn bank_badge(
 ) {
     // The touch strip already includes a level-up button with a count.
     if ui.0
-        || !s.bank_level_ups
+        || !(s.bank_level_ups || run.hold_levels)
         || run.pending_levels == 0
         || *phase.get() != Phase::Playing
         || run.dead_t.is_some()

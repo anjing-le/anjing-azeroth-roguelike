@@ -714,6 +714,10 @@ pub(super) fn hurt_hero(run: &mut Run, source: Entity, raw: f32) -> f32 {
         super::talents::modify_damage_taken(run, raw),
         stats.armor,
     );
+    // Temporary Fade/Vanish protects against contact and telegraphed damage alike.
+    if run.mobile.vanish_t > 0. {
+        dmg *= 0.30;
+    }
     let reflect = raw * stats.combat.reflect + excess;
     if reflect > 0. {
         run.retaliations.push((source, reflect));
@@ -779,6 +783,9 @@ pub(super) fn hero_vitals(
 
     // The buffs show as their own state kits: the shield bubble, the immunity glow, the orbs.
     let mut shown: Vec<u32> = Vec::new();
+    if run.mobile.vanish_t > 0. {
+        shown.push(if run.class.id == 4 { 1856 } else { 586 });
+    }
     if run.shield_t > 0.0 && run.shield > 0.0 {
         shown.push(17);
     }

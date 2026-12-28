@@ -1638,15 +1638,12 @@ pub(crate) fn damage_scale(elapsed: f32) -> f32 {
     1.0 + progress(elapsed) * 0.9
 }
 
-/// Keep the first 25 levels quick. Late waves award much more XP per kill
-/// and can replace 100 enemies per second. Space the remaining choices out,
-/// especially once a full build can only draw healthstones.
+/// One average initial pull should not pay for a string of drafts. The slope
+/// follows the rising kill rewards, then hands off to the late mastery curve.
 pub(crate) fn xp_to_next(level: u32) -> f32 {
-    let l = level as f32;
-    if level < 20 {
-        return 5. + (l - 1.) * 10.;
-    }
-    let base = 195. + (l - 20.) * 13. + (l - 40.).max(0.) * 3.;
+    let l = level.max(1) as f32;
+    let n = l.min(20.) - 1.;
+    let base = 36. + 14. * n + 1.65 * n * n + 60. * (l - 20.).max(0.);
     let late = (l - 25.).max(0.);
     let mastery = (l - 70.).max(0.);
     (base + 0.14 * late.powi(3) + 0.08 * mastery.powi(4)).round()

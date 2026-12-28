@@ -127,7 +127,7 @@ fn numerical_and_mechanical_breakpoints_are_independent() {
         assert_eq!(k.hp, [1., 1.79, 1.97, 2.18, 2.44, 2.72][i]);
         assert_eq!(k.damage, [1., 1.65, 1.76, 1.89, 2.02, 2.16][i]);
         assert_eq!(k.advanced, i >= 1);
-        assert_eq!(k.frenzy, 0.5);
+        assert_eq!(k.frenzy, if i == 0 { 0.4 } else { 0.5 });
         assert_eq!(k.bolstering, i >= 3);
         assert_eq!(k.cd, if i >= 3 { 0.75 } else { 1. });
         assert_eq!(k.area > 1., i >= 3);
@@ -143,7 +143,7 @@ fn numerical_and_mechanical_breakpoints_are_independent() {
             assert!((b.speed - 1. - 0.04 * f.min(15) as f32).abs() < 1e-5);
             assert!(b.advanced && b.bolstering);
             assert_eq!(b.explosive, f >= 3);
-            assert_eq!(b.frenzy > 0.5, f >= 5);
+            assert_eq!(b.frenzy, 0.7);
             assert_eq!(b.cd < 0.75, f >= 5);
         }
     }
@@ -359,6 +359,7 @@ fn portal_telegraphs_pickups_and_spell_icons_are_local() {
     for id in [
         combat::ENRAGE,
         combat::NOVA,
+        1856,
         Rain.spell(),
         Rift.spell(),
         Charge.spell(),

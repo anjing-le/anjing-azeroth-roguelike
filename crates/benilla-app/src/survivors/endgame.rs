@@ -43,6 +43,8 @@ pub(super) struct Journey {
     pub floor_xp: u32,
     pub pet_pickups: u32,
     pub slaughter: f32,
+    #[serde(default)]
+    pub pace: super::enemies::KillWindow,
     pub packs: u32,
 }
 impl Run {

@@ -610,8 +610,8 @@ pub(in crate::survivors) fn pulse(
         reduce_cd(&mut r, 2., false);
     }
     if dance {
-        r.mobile.vanish_t = r.mobile.vanish_t.max(3.);
-        fx.impact(me, 586);
+        r.vanish(3.);
+        fx.cast(me, 1856, &[me], None);
     }
     if ward {
         r.shield = r.shield.max(cap * 0.2);

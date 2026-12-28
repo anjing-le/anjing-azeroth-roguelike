@@ -1379,6 +1379,7 @@ pub(super) fn finish_offer(
         OfferKind::LevelUp => {
             run.pending_levels = run.pending_levels.saturating_sub(1);
             run.picks += 1;
+            run.hold_levels = run.elapsed < run.auto_level_at;
         }
         OfferKind::SilverRare => {
             run.hunt.pending = run.hunt.pending.saturating_sub(1);
