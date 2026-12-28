@@ -30,6 +30,23 @@ pub(super) const GOLD_TONE: Color = GOLD;
 pub(super) struct MenuRoot;
 #[derive(Component)]
 pub(super) struct HudRoot;
+
+/// Only screen-space chrome is inset. Nameplates remain attached to the 3D view.
+#[derive(Component, Clone, Copy)]
+pub(super) enum ScreenPart {
+    Hud,
+    Pause,
+    PauseButton,
+    Recommend,
+    Popup,
+    Map,
+    Campaign,
+    Mobility,
+}
+
+#[derive(Component)]
+pub(super) struct PhoneText(pub f32, pub f32);
+
 #[derive(Component)]
 pub(super) struct LevelUpRoot;
 #[derive(Component)]
@@ -358,6 +375,7 @@ pub(super) fn setup_hud(
     commands
         .spawn((
             HudRoot,
+            ScreenPart::Hud,
             Node {
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
@@ -461,6 +479,7 @@ pub(super) fn setup_hud(
             // The mobility button: a 36-unit action slot in `UI-Quickslot2`, its key over it.
             root.spawn((
                 MobilitySlot,
+                ScreenPart::Mobility,
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Percent(50.0),
@@ -474,7 +493,11 @@ pub(super) fn setup_hud(
                 },
             ))
             .with_children(|col| {
-                col.spawn((MobilityKey, centered(f, "", 12.0, Color::WHITE)));
+                col.spawn((
+                    MobilityKey,
+                    PhoneText(12., 17.),
+                    centered(f, "", 12.0, Color::WHITE),
+                ));
                 col.spawn((
                     Node {
                         width: Val::Px(MOBILITY_SIZE),
@@ -570,8 +593,16 @@ pub(super) fn setup_hud(
                         ..default()
                     })
                     .with_children(|line| {
-                        line.spawn((LevelText, text(f, "Level 1", 14.0, GOLD)));
-                        line.spawn((KillText, text(f, "Kills 0", 14.0, Color::WHITE)));
+                        line.spawn((
+                            LevelText,
+                            PhoneText(14., 21.),
+                            text(f, "Level 1", 14.0, GOLD),
+                        ));
+                        line.spawn((
+                            KillText,
+                            PhoneText(14., 21.),
+                            text(f, "Kills 0", 14.0, Color::WHITE),
+                        ));
                     });
                 });
                 // The minimap cluster's column.
@@ -758,15 +789,20 @@ pub(super) fn setup_hud(
                 UiTransform::default(),
                 bevy::ui::FocusPolicy::Pass,
             ));
-            root.spawn((OfferTitle, centered(f, "LEVEL UP", 52.0, GOLD)));
+            root.spawn((
+                OfferTitle,
+                PhoneText(52., 38.),
+                centered(f, "LEVEL UP", 52.0, GOLD),
+            ));
             root.spawn((
                 LevelUpSub,
+                PhoneText(16., 21.),
                 centered(f, "Choose your power", 16.0, Color::srgb(0.85, 0.78, 0.6)),
             ));
             root.spawn((
                 OfferRow,
                 Node {
-                    column_gap: Val::Px(22.0),
+                    column_gap: px(super::cards::CARD_GAP),
                     // Room for a hovered card's lift.
                     margin: UiRect::new(Val::ZERO, Val::ZERO, Val::Px(28.0), Val::Px(16.0)),
                     ..default()
@@ -782,13 +818,14 @@ pub(super) fn setup_hud(
                     ..default()
                 },
             ));
-            root.spawn((OfferHint, centered(f, "", 14.0, DIM)));
+            root.spawn((OfferHint, PhoneText(14., 18.), centered(f, "", 14.0, DIM)));
         });
 
     // --- Pause. ---
     commands
         .spawn((
             PauseRoot,
+            ScreenPart::Pause,
             Node {
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
@@ -822,6 +859,7 @@ pub(super) fn setup_hud(
                 ("Quit game", "退出游戏", UiAction::Quit),
             ] {
                 root.spawn((
+                    ScreenPart::PauseButton,
                     button(action, BUTTON),
                     Node {
                         width: Val::Px(240.0),
@@ -833,7 +871,11 @@ pub(super) fn setup_hud(
                     },
                 ))
                 .with_children(|b| {
-                    b.spawn((Words(label, zh), text(f, label, 20.0, Color::WHITE)));
+                    b.spawn((
+                        Words(label, zh),
+                        PhoneText(20., 30.),
+                        text(f, label, 20.0, Color::WHITE),
+                    ));
                 });
             }
         });
@@ -1230,7 +1272,7 @@ pub(super) fn offer_title(
     }
     if let Ok(mut text) = hint.single_mut() {
         let max = offer.len().max(1);
-        let s = if touch.0 {
+        let s = if touch.mobile_layout() {
             lang.text("Tap a card", "点按卡牌选择").to_owned()
         } else if lang.zh() {
             format!("点击卡牌或按 1–{max} 选择")
@@ -1258,7 +1300,7 @@ pub(super) fn offer_title(
             )
         };
         text.0 = if offer.kind == OfferKind::SilverRare {
-            if touch.0 {
+            if touch.mobile_layout() {
                 lang.text("Tap to claim", "点按卡牌领取")
             } else {
                 lang.text("Click the card or press 1", "点击卡牌或按 1 领取")
@@ -1373,8 +1415,16 @@ pub(super) fn looks_for(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn buttons(
     album: Option<Res<super::poster::Album>>,
+    touch: Res<super::touch::TouchUi>,
+    clicks: Res<crate::glue::GlueClicks>,
     mut presses: Query<
-        (&Interaction, &UiAction, &BaseColor, &mut BackgroundColor),
+        (
+            Entity,
+            &Interaction,
+            &UiAction,
+            &BaseColor,
+            &mut BackgroundColor,
+        ),
         Changed<Interaction>,
     >,
     mut next: ResMut<NextState<Phase>>,
@@ -1386,21 +1436,21 @@ pub(super) fn buttons(
     if album.is_some_and(|a| a.open) {
         return;
     }
-    for (interaction, action, base, mut bg) in &mut presses {
-        match interaction {
-            Interaction::Hovered => bg.0 = BUTTON_HOT,
-            Interaction::None => bg.0 = base.0,
-            Interaction::Pressed => {
-                bg.0 = BUTTON_HOT;
-                match (*action, *phase.get()) {
-                    (UiAction::Language, Phase::Paused) => lang.toggle(&fonts),
-                    (UiAction::Resume, Phase::Paused) => next.set(Phase::Playing),
-                    (UiAction::MainMenu, Phase::Paused | Phase::GameOver) => next.set(Phase::Menu),
-                    (UiAction::Quit, Phase::Paused | Phase::GameOver) => {
-                        exit.write(AppExit::Success);
-                    }
-                    _ => {}
+    for (id, interaction, action, base, mut bg) in &mut presses {
+        bg.0 = if *interaction == Interaction::None {
+            base.0
+        } else {
+            BUTTON_HOT
+        };
+        if touch.activated(id, interaction, &clicks) {
+            match (*action, *phase.get()) {
+                (UiAction::Language, Phase::Paused) => lang.toggle(&fonts),
+                (UiAction::Resume, Phase::Paused) => next.set(Phase::Playing),
+                (UiAction::MainMenu, Phase::Paused | Phase::GameOver) => next.set(Phase::Menu),
+                (UiAction::Quit, Phase::Paused | Phase::GameOver) => {
+                    exit.write(AppExit::Success);
                 }
+                _ => {}
             }
         }
     }
@@ -1845,7 +1895,10 @@ pub(super) fn refresh_hud(
                         ..default()
                     })
                     .with_children(|n| {
-                        n.spawn(text(f, level.to_string(), 12.0, Color::WHITE));
+                        n.spawn((
+                            PhoneText(12., 17.),
+                            text(f, level.to_string(), 12.0, Color::WHITE),
+                        ));
                     });
                 });
             }
@@ -1991,13 +2044,98 @@ pub(super) fn apply_ui_scale(
     let Ok(window) = windows.single() else { return };
     let base = window.height() / 768.;
     let want = match *phase.get() {
+        Phase::Playing | Phase::Portal if touch.mobile_layout() => {
+            super::touch::hud_scale(window.size(), settings.hud_scale)
+        }
         Phase::Playing => (base * settings.hud_scale).min(window.width() / 800.),
-        Phase::Menu if touch.0 => super::touch::menu_scale(window.size()),
+        Phase::Menu if touch.mobile_layout() => super::touch::menu_scale(window.size()),
+        _ if touch.mobile_layout() => {
+            base.min(super::touch::safe_area(window.size()).width() / 1040.)
+        }
         Phase::Menu => base.min(window.width() / 1100.),
         _ => base.min(window.width() / 1040.),
     };
     if want > 0.0 && (scale.0 - want).abs() > 1e-4 {
         scale.0 = want;
+    }
+}
+
+pub(super) fn screen_layout(
+    touch: Res<super::touch::TouchUi>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    scale: Res<UiScale>,
+    mut parts: Query<(&ScreenPart, &mut Node)>,
+    mut fonts: Query<(&PhoneText, &mut TextFont)>,
+) {
+    let Ok(window) = windows.single() else { return };
+    let phone = touch.mobile_layout();
+    let size = window.size();
+    let safe = super::touch::safe_area(size);
+    let s = scale.0;
+    for (part, mut node) in &mut parts {
+        let mut next = node.clone();
+        match part {
+            ScreenPart::Hud => {
+                next.left = if phone { px(safe.min.x / s) } else { Val::Auto };
+                next.top = if phone { px(safe.min.y / s) } else { Val::Auto };
+                next.width = if phone {
+                    px(safe.width() / s)
+                } else {
+                    percent(100)
+                };
+                next.height = if phone {
+                    px(safe.height() / s)
+                } else {
+                    percent(100)
+                };
+            }
+            ScreenPart::Recommend => next.height = px(if phone { 40. } else { 36. }),
+            ScreenPart::Map => next.right = px(if phone { 5. } else { 0. }),
+            ScreenPart::Campaign => next.bottom = px(if phone { 17. } else { 26. }),
+            ScreenPart::Mobility => {
+                // On narrower phones the five shortcuts approach the bottom centre.
+                next.bottom = px(
+                    if phone
+                        && super::touch::shortcut_rect(size, 0).min.x
+                            < size.x * 0.5 + MOBILITY_SIZE * s
+                    {
+                        146.
+                    } else {
+                        24.
+                    },
+                );
+            }
+            ScreenPart::Pause | ScreenPart::Popup => {
+                next.padding = if phone {
+                    super::touch::safe_padding(size, s)
+                } else {
+                    default()
+                };
+                if matches!(part, ScreenPart::Pause) {
+                    next.row_gap = px(if phone { 5. / s } else { 12. });
+                }
+            }
+            ScreenPart::PauseButton => {
+                next.width = px(if phone {
+                    (safe.width() * 0.40).clamp(194., 276.) / s
+                } else {
+                    240.
+                });
+                next.height = px(if phone {
+                    ((safe.height() - 76.) / 6.).clamp(32., 50.) / s
+                } else {
+                    46.
+                });
+                next.align_items = AlignItems::Center;
+            }
+        }
+        node.set_if_neq(next);
+    }
+    for (size, mut font) in &mut fonts {
+        let value = if phone { size.1 } else { size.0 };
+        if font.font_size != value {
+            font.font_size = value;
+        }
     }
 }
 
@@ -2012,6 +2150,7 @@ const PLATE_NUDGE: f32 = 2.0;
 #[allow(clippy::type_complexity)]
 pub(super) fn hero_plate(
     run: Res<Run>,
+    touch: Res<super::touch::TouchUi>,
     ui_scale: Res<UiScale>,
     hero: Query<&Transform, With<Hero>>,
     cams: Query<(&Camera, &Transform), With<WorldCamera>>,
@@ -2046,6 +2185,11 @@ pub(super) fn hero_plate(
     };
     *vis = Visibility::Inherited;
     let s = ui_scale.0;
+    let feet = if touch.mobile_layout() {
+        feet - super::touch::safe_area(viewport).min
+    } else {
+        feet
+    };
     let basis = plate_basis(viewport);
     let gx = |v: f32| gx_px(v, basis) / s;
     let (pw, ph) = (gx(PLATE_W), gx(PLATE_H));
@@ -2802,6 +2946,7 @@ pub(super) fn icon_tooltip(
 #[allow(clippy::type_complexity)]
 pub(super) fn show_panels(
     phase: Res<State<Phase>>,
+    focus: Res<super::settings::UiFocus>,
     mut roots: ParamSet<(
         Query<(&mut Visibility, &mut Node), With<MenuRoot>>,
         Query<(&mut Visibility, &mut Node), With<HudRoot>>,
@@ -2836,7 +2981,7 @@ pub(super) fn show_panels(
         set(root, p == Phase::LevelUp);
     }
     for root in &mut roots.p3() {
-        set(root, p == Phase::Paused);
+        set(root, p == Phase::Paused && !focus.modal);
     }
     for root in &mut roots.p4() {
         set(root, p == Phase::GameOver);

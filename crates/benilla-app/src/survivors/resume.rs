@@ -545,10 +545,12 @@ fn suspend(
     field: Field,
     mut store: ResMut<Store>,
     mut next: ResMut<NextState<Phase>>,
-    mut actions: Query<(&UiAction, Ref<Interaction>, &mut Node)>,
+    touch: Res<super::touch::TouchUi>,
+    clicks: Res<crate::glue::GlueClicks>,
+    mut actions: Query<(Entity, &UiAction, Ref<Interaction>, &mut Node)>,
     mut errors: Query<(&mut Text, &mut Node), (With<ErrorLabel>, Without<UiAction>)>,
 ) {
-    for (action, pressed, mut node) in &mut actions {
+    for (id, action, pressed, mut node) in &mut actions {
         if *action != UiAction::Suspend {
             continue;
         }
@@ -559,7 +561,8 @@ fn suspend(
                 n.display = Display::None;
             }
         }
-        if !valid || focus.modal || !pressed.is_changed() || *pressed != Interaction::Pressed {
+        if !valid || focus.modal || !pressed.is_changed() || !touch.activated(id, &pressed, &clicks)
+        {
             continue;
         }
         match field

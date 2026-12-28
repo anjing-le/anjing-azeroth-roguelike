@@ -207,6 +207,7 @@ pub(super) fn spawn_cluster(root: &mut ChildSpawnerCommands, font: &Handle<Font>
         height: Val::Px(192.0),
         ..default()
     })
+    .insert(super::hud::ScreenPart::Map)
     .with_children(|cluster| {
         cluster.spawn((
             at(0.0, 0.0, 192.0, 32.0),
@@ -220,6 +221,7 @@ pub(super) fn spawn_cluster(root: &mut ChildSpawnerCommands, font: &Handle<Font>
             .with_children(|zone| {
                 zone.spawn((
                     ZoneText,
+                    super::hud::PhoneText(12., 15.),
                     Text::new(""),
                     TextFont {
                         font: font.clone(),
@@ -296,7 +298,13 @@ pub(super) struct RareStar;
 /// The zoom and minimize buttons: their `Up`/`Down`/`Disabled` art, and a press acts.
 pub(super) fn map_buttons(
     mut map: ResMut<MiniMap>,
-    mut buttons: Query<(Ref<Interaction>, &MapButton, &mut ImageNode)>,
+    touch: Res<super::touch::TouchUi>,
+    mut buttons: Query<(
+        Ref<Interaction>,
+        &MapButton,
+        &mut ImageNode,
+        &mut UiTransform,
+    )>,
     mut bodies: Query<&mut Node, (With<MapBody>, Without<FullMap>)>,
     mut full: Query<&mut Node, With<FullMap>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -306,7 +314,23 @@ pub(super) fn map_buttons(
     mut images: ResMut<Assets<Image>>,
 ) {
     let Some(mut assets) = assets else { return };
-    for (interaction, button, mut img) in &mut buttons {
+    for (interaction, button, mut img, mut transform) in &mut buttons {
+        // Grow the art and hit area together, leaving a gap between +/-.
+        let layout = if touch.mobile_layout() {
+            let (dx, dy) = match button {
+                MapButton::ZoomIn => (-2., -6.),
+                MapButton::ZoomOut => (-20., 6.),
+                MapButton::Toggle => (-5., 5.),
+            };
+            UiTransform {
+                translation: Val2::px(dx, dy),
+                scale: Vec2::splat(1.3),
+                ..default()
+            }
+        } else {
+            default()
+        };
+        transform.set_if_neq(layout);
         let pressed = *interaction == Interaction::Pressed;
         if pressed && interaction.is_changed() {
             match button {

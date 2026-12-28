@@ -35,7 +35,13 @@ pub(super) fn plugin(app: &mut App) {
         )
         .add_systems(
             Update,
-            (overlay, stick_art, card_layout).after(hud::apply_ui_scale),
+            (
+                overlay,
+                stick_art,
+                card_layout.after(cards::controls),
+                hud::screen_layout,
+            )
+                .after(hud::apply_ui_scale),
         );
 }
 
@@ -61,6 +67,26 @@ pub(super) fn mobile_default() -> bool {
 
 #[derive(Resource, Default, PartialEq, Eq)]
 pub(super) struct TouchUi(pub bool);
+
+impl TouchUi {
+    pub(super) fn mobile_layout(&self) -> bool {
+        MOBILE || self.0
+    }
+
+    // Lifting outside a card or a pause action cancels the touch.
+    pub(super) fn activated(
+        &self,
+        id: Entity,
+        interaction: &Interaction,
+        clicks: &crate::glue::GlueClicks,
+    ) -> bool {
+        if self.mobile_layout() {
+            clicks.hit(id)
+        } else {
+            *interaction == Interaction::Pressed
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Finger {
@@ -104,14 +130,16 @@ struct StickZone {
 impl StickZone {
     fn new(size: Vec2, layout: TouchLayout) -> Self {
         let safe = safe_area(size);
-        let lo = Vec2::new(safe.min.x + 3., size.y * 0.45);
-        let hi = Vec2::new(size.x * 0.36, safe.max.y - 4.).max(lo);
+        // The campaign strip and XP bar occupy the band below the stick, including
+        // at the largest supported HUD scale. Leave the same space in the preview.
+        let lo = Vec2::new(safe.min.x + 3., size.y * 0.41);
+        let hi = Vec2::new(size.x * 0.36, safe.max.y - 78. * hud_scale(size, 1.4)).max(lo);
         let radius = ((size.y * 0.14).clamp(46., 80.) * layout.scale)
             .min((hi - lo).min_element() * 0.5)
             .max(1.);
         let min = lo + radius;
         let max = (hi - radius).max(min);
-        let home = min + (max - min) * Vec2::new(0.32, 0.60);
+        let home = min + (max - min) * Vec2::new(0.32, 0.88);
         let shift = Vec2::new(layout.offset_x, -layout.offset_y).clamp(-Vec2::ONE, Vec2::ONE);
         let center =
             home + shift.max(Vec2::ZERO) * (max - home) + shift.min(Vec2::ZERO) * (home - min);
@@ -518,7 +546,7 @@ fn performance(
 
 /// Conservative landscape margins where the window backend exposes no cutout insets.
 fn inset(size: Vec2) -> f32 {
-    (size.x * 0.07).clamp(32., 64.)
+    (size.x * 0.077).clamp(42., 68.)
 }
 
 pub(super) fn safe_area(size: Vec2) -> Rect {
@@ -532,20 +560,36 @@ pub(super) fn safe_area(size: Vec2) -> Rect {
     )
 }
 
+pub(super) fn safe_padding(size: Vec2, scale: f32) -> UiRect {
+    let safe = safe_area(size);
+    UiRect::new(
+        px(safe.min.x / scale),
+        px((size.x - safe.max.x) / scale),
+        px(safe.min.y / scale),
+        px((size.y - safe.max.y) / scale),
+    )
+}
+
+pub(super) fn hud_scale(size: Vec2, preference: f32) -> f32 {
+    (size.y / 730. * preference)
+        .min(size.y / 704.)
+        .min(safe_area(size).width() / 1040.)
+}
+
 pub(super) fn menu_scale(size: Vec2) -> f32 {
-    ((size.y - 20.) / 768.)
-        .min((size.x - 2. * inset(size)) / 1230.)
-        .max(0.01)
+    let safe = safe_area(size);
+    (safe.height() / 768.).min(safe.width() / 1230.).max(0.01)
 }
 
 pub(super) fn menu_width(size: Vec2) -> f32 {
-    ((size.x - 2. * inset(size)) / menu_scale(size)).clamp(1230., 1500.)
+    (safe_area(size).width() / menu_scale(size)).clamp(1230., 1500.)
 }
 
-fn shortcut_rect(size: Vec2, index: usize) -> Rect {
+pub(super) fn shortcut_rect(size: Vec2, index: usize) -> Rect {
     let edge = (size.y * 0.125).clamp(48., 68.);
-    let x = size.x - inset(size) - edge - (4 - index) as f32 * (edge + 6.);
-    let y = size.y - 26. - edge;
+    let safe = safe_area(size);
+    let x = safe.max.x - edge - (4 - index) as f32 * (edge + 6.);
+    let y = safe.max.y - 18. * hud_scale(size, 1.4) - edge;
     Rect::new(x, y, x + edge, y + edge)
 }
 
@@ -820,48 +864,58 @@ fn card_layout(
             &mut Node,
             Option<&mut UiTransform>,
             Has<hud::OfferRow>,
+            Has<cards::BanishRow>,
             Option<&cards::Control>,
             Option<&Children>,
         ),
         Or<(
             With<hud::LevelUpRoot>,
             With<hud::OfferRow>,
+            With<cards::BanishRow>,
             With<cards::Control>,
         )>,
     >,
     mut fonts: Query<&mut TextFont>,
 ) {
-    if !ui.is_changed() && (!ui.0 || *phase.get() != Phase::LevelUp) {
+    let phone = ui.mobile_layout();
+    if !ui.is_changed() && (!phone || *phase.get() != Phase::LevelUp) {
         return;
     }
     let Ok(win) = windows.single() else { return };
-    let count = offer.len().max(1) as f32;
-    let usable = (win.width() - 2. * inset(win.size())) / scale.0;
-    let factor = if ui.0 {
-        (usable / (258. * count - 22.)).clamp(0.7, 1.12)
+    let (factor, banish_width) = if phone {
+        card_metrics(safe_area(win.size()).width() / scale.0, offer.len())
     } else {
-        1.
+        (1., cards::CARD_W)
     };
-    for (mut node, tf, row, action, children) in &mut rows {
-        if let Some(action) = action {
-            let height = if ui.0 {
-                (48. / scale.0).clamp(64., 111.)
+    for (mut node, tf, row, banish, action, children) in &mut rows {
+        if banish {
+            let gap = px(cards::CARD_GAP * factor);
+            if node.column_gap != gap {
+                node.column_gap = gap;
+            }
+        } else if let Some(action) = action {
+            let height = if phone {
+                (44. / scale.0).clamp(64., 98.)
             } else {
                 34.
             };
             if node.height != px(height) {
                 node.height = px(height);
             }
-            if matches!(action, cards::Control::Banish(_)) {
-                let width = px(258. * factor - 22.);
-                if node.width != width {
-                    node.width = width;
-                }
+            let width = px(match action {
+                cards::Control::Banish(_) => banish_width,
+                cards::Control::Reroll if phone => 435.,
+                cards::Control::Skip if phone => 300.,
+                cards::Control::Reroll => 312.,
+                cards::Control::Skip => 225.,
+            });
+            if node.width != width {
+                node.width = width;
             }
             if let Some(children) = children {
                 for child in children.iter() {
                     if let Ok(mut f) = fonts.get_mut(child) {
-                        let want = if ui.0 { 20. } else { 15. };
+                        let want = if phone { 23. } else { 15. };
                         if f.font_size != want {
                             f.font_size = want;
                         }
@@ -874,8 +928,8 @@ fn card_layout(
                     tf.scale = Vec2::splat(factor);
                 }
             }
-            let margin = if ui.0 {
-                UiRect::vertical(px(23.))
+            let margin = if phone {
+                UiRect::vertical(px(20.))
             } else {
                 UiRect::new(Val::ZERO, Val::ZERO, px(28.), px(16.))
             };
@@ -883,12 +937,27 @@ fn card_layout(
                 node.margin = margin;
             }
         } else {
-            let gap = px(if ui.0 { 9. } else { 18. });
+            let padding = if phone {
+                safe_padding(win.size(), scale.0)
+            } else {
+                default()
+            };
+            if node.padding != padding {
+                node.padding = padding;
+            }
+            let gap = px(if phone { 6. } else { 18. });
             if node.row_gap != gap {
                 node.row_gap = gap;
             }
         }
     }
+}
+
+// Line the banish targets up with the scaled cards, preserving the same gap.
+fn card_metrics(available: f32, count: usize) -> (f32, f32) {
+    let pitch = cards::PHONE_CARD_W + cards::CARD_GAP;
+    let factor = (available / (pitch * count.max(1) as f32 - cards::CARD_GAP)).min(1.1);
+    (factor, cards::PHONE_CARD_W * factor)
 }
 
 pub(super) fn large_button(
@@ -968,9 +1037,11 @@ mod tests {
                             let origin = zone.capture(at).unwrap();
                             assert!(origin.distance(zone.center) <= 0.48 * zone.radius + 0.001);
                             assert!(origin.x - zone.radius >= safe.min.x);
-                            assert!(origin.y + zone.radius <= safe.max.y);
+                            assert!(
+                                origin.y + zone.radius < safe.max.y - 73. * hud_scale(size, 1.4)
+                            );
                             assert!(origin.x + zone.radius <= size.x * 0.36 + 0.001);
-                            assert!(origin.y - zone.radius >= size.y * 0.45 - 0.001);
+                            assert!(origin.y - zone.radius >= size.y * 0.41 - 0.001);
                         }
                     }
                 }
@@ -1183,6 +1254,96 @@ mod tests {
             InheritedVisibility::VISIBLE,
         ));
         rect.center()
+    }
+
+    #[test]
+    fn hud_pause_and_picker_stay_inside_the_landscape_insets() {
+        use super::super::{fill::FillMaterial, profile::AccountSave, Rng};
+        let (mut app, window) = input_app();
+        app.init_resource::<AccountSave>()
+            .init_resource::<Assets<FillMaterial>>()
+            .add_systems(Update, (cards::deal_cards, cards::controls));
+        let world = app.world_mut();
+        world.resource_mut::<SurvivorsSettings>().touch_controls = TouchMode::On;
+        let hud = world.spawn((hud::ScreenPart::Hud, Node::default())).id();
+        let pause = world
+            .spawn((hud::ScreenPart::PauseButton, Node::default()))
+            .id();
+        let row = world.spawn((hud::OfferRow, Node::default())).id();
+        world.spawn((cards::ControlRow, Node::default()));
+        let points = |v| match v {
+            Val::Px(x) => x,
+            _ => panic!("not a pixel measurement"),
+        };
+        for (width, height) in [(640, 360), (844, 390), (874, 402), (932, 430), (1280, 720)] {
+            let size = Vec2::new(width as f32, height as f32);
+            let safe = safe_area(size);
+            app.world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .resolution
+                .set_physical_resolution(width * 2, height * 2);
+            app.insert_resource(State::new(Phase::Playing));
+            for preference in [0.7, 1., 1.4] {
+                app.world_mut()
+                    .resource_mut::<SurvivorsSettings>()
+                    .hud_scale = preference;
+                app.update();
+                let scale = app.world().resource::<UiScale>().0;
+                let root = app.world().get::<Node>(hud).unwrap();
+                assert!((points(root.left) * scale - safe.min.x).abs() < 0.01);
+                assert!((points(root.top) * scale - safe.min.y).abs() < 0.01);
+                assert!(points(root.width) >= 1024.);
+                assert!((points(root.width) * scale - safe.width()).abs() < 0.01);
+                assert!((points(root.height) * scale - safe.height()).abs() < 0.01);
+                // The longest live DPS list stops above the five shortcuts.
+                assert!(
+                    safe.min.y + (196. + 39. + 7. * 41.) * scale < shortcut_rect(size, 0).min.y
+                );
+            }
+            app.insert_resource(State::new(Phase::Paused));
+            app.update();
+            let scale = app.world().resource::<UiScale>().0;
+            let h = points(app.world().get::<Node>(pause).unwrap().height) * scale;
+            assert!(h >= 40. && h * 6. + 75. <= safe.height());
+            app.insert_resource(State::new(Phase::LevelUp));
+            for count in [3, 4] {
+                let mut offer = hud::Offer::default();
+                let mut run = Run::default();
+                run.pending_levels = 1;
+                run.bonuses.banishes = 2;
+                run.bonuses.first_four = count == 4;
+                offer.roll(&mut run, &mut Rng(123));
+                assert_eq!(offer.len(), count);
+                app.insert_resource(run).insert_resource(offer);
+                app.update();
+                let world = app.world_mut();
+                let factor = world.get::<UiTransform>(row).unwrap().scale.x;
+                let cards = world
+                    .query_filtered::<&Node, With<cards::Card>>()
+                    .iter(world)
+                    .map(|n| points(n.width))
+                    .collect::<Vec<_>>();
+                assert_eq!(cards, vec![cards::PHONE_CARD_W; count]);
+                let gaps = cards::CARD_GAP * (count - 1) as f32;
+                let span = (cards.iter().sum::<f32>() + gaps) * factor;
+                assert!(span * scale <= safe.width() + 0.01);
+                let banish = world
+                    .query_filtered::<&Node, With<cards::BanishRow>>()
+                    .single(world)
+                    .unwrap();
+                let mut targets = points(banish.column_gap) * (count - 1) as f32;
+                assert!((targets - gaps * factor).abs() < 0.01);
+                for (control, node) in world.query::<(&cards::Control, &Node)>().iter(world) {
+                    assert!(points(node.height) * scale >= 43.);
+                    if matches!(control, cards::Control::Banish(_)) {
+                        assert!((points(node.width) - cards::PHONE_CARD_W * factor).abs() < 0.01);
+                        targets += points(node.width);
+                    }
+                }
+                assert!((targets - span).abs() < 0.01);
+            }
+        }
     }
 
     #[test]

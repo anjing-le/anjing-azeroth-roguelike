@@ -62,6 +62,18 @@ impl ArmoryTab {
         Self::Rewards,
         Self::Mounts,
     ];
+    fn nav_label(self, lang: Locale, touch: bool) -> &'static str {
+        if !touch || lang.zh() {
+            return self.label(lang);
+        }
+        match self {
+            Self::Character => "Hero",
+            Self::Collection => "Gear",
+            Self::Drops => "Loot",
+            Self::Achievements => "Feats",
+            _ => self.label(lang),
+        }
+    }
     fn label(self, lang: Locale) -> &'static str {
         match self {
             Self::Character => lang.text("Character", "角色"),
@@ -669,11 +681,12 @@ fn build_menu(
     else {
         return;
     };
+    let mobile = touch.mobile_layout();
     let layout = (
         window.physical_width(),
         window.physical_height(),
         lobby.tab,
-        touch.0,
+        mobile,
     );
     if built
         && *old == Some(layout)
@@ -699,7 +712,7 @@ fn build_menu(
         }
     }
     *old = Some(layout);
-    let w = if touch.0 {
+    let w = if mobile {
         super::touch::menu_width(window.size())
     } else {
         (window.width() / window.height().max(1.) * 768.).clamp(1100., 1500.)
@@ -724,7 +737,14 @@ fn build_menu(
                 ])),
                 FocusPolicy::Pass,
             ));
-            full.spawn((center(fill()), FocusPolicy::Pass))
+            let mut canvas = fill();
+            if mobile {
+                canvas.padding = super::touch::safe_padding(
+                    window.size(),
+                    super::touch::menu_scale(window.size()),
+                );
+            }
+            full.spawn((center(canvas), FocusPolicy::Pass))
                 .with_children(|c| {
                     c.spawn(Node {
                         width: px(w),
@@ -732,7 +752,7 @@ fn build_menu(
                         ..default()
                     })
                     .with_children(|ui| {
-                        navigation(ui, t, w, &lobby, touch.0);
+                        navigation(ui, t, w, &lobby, mobile);
                         match lobby.tab {
                             None => {
                                 ui.spawn(frame(rect(18., 87., SIDE, PANEL_H)))
@@ -787,7 +807,7 @@ fn build_menu(
                                     });
                             }
                         }
-                        footer(ui, t, w, &selection, &lobby, &zones, &difficulty, touch.0);
+                        footer(ui, t, w, &selection, &lobby, &zones, &difficulty, mobile);
                         if lobby.daily_open && lobby.tab.is_none() {
                             daily_panel(ui, t, w, &lobby.today, &account);
                         }
@@ -797,29 +817,38 @@ fn build_menu(
 }
 
 fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby, touch: bool) {
-    let (y, h) = if touch { (3., 54.) } else { (12., 36.) };
-    ui.spawn(frame(rect(18., 12., w - 36., 62.)))
+    let (top_y, bar_h, y, h) = if touch {
+        (1., 81., 3., 73.)
+    } else {
+        (12., 62., 12., 36.)
+    };
+    ui.spawn(frame(rect(18., top_y, w - 36., bar_h)))
         .with_children(|top| {
             trim(top, t);
-            top.spawn((Button, MenuAction::Home, rect(10., 6., 160., 48.)))
-                .with_children(|brand| {
-                    label(
-                        brand,
-                        t,
-                        center(rect(0., 0., 156., 30.)),
-                        t.t("AZEROTH", "艾泽拉斯"),
-                        23.,
-                        GOLD,
-                    );
-                    label(
-                        brand,
-                        t,
-                        center(rect(0., 29., 156., 17.)),
-                        t.t("S U R V I V O R S", "幸 存 者"),
-                        12.,
-                        PALE,
-                    );
-                });
+            let inset = if touch { 12. } else { 0. };
+            top.spawn((
+                Button,
+                MenuAction::Home,
+                rect(10., 6., 160., 48. + 2. * inset),
+            ))
+            .with_children(|brand| {
+                label(
+                    brand,
+                    t,
+                    center(rect(0., inset, 156., 30.)),
+                    t.t("AZEROTH", "艾泽拉斯"),
+                    23.,
+                    GOLD,
+                );
+                label(
+                    brand,
+                    t,
+                    center(rect(0., inset + 29., 156., 17.)),
+                    t.t("S U R V I V O R S", "幸 存 者"),
+                    12.,
+                    PALE,
+                );
+            });
             let step = (w - 36. - 180. - 212.) / ArmoryTab::ALL.len() as f32;
             for (i, tab) in ArmoryTab::ALL.into_iter().enumerate() {
                 let x = 175. + step * i as f32;
@@ -829,9 +858,13 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby, to
                     t,
                     rect(x, y, step - 5., h),
                     MenuAction::Tab(tab),
-                    tab.label(t.lang),
+                    tab.nav_label(t.lang, touch),
                     selected,
-                    if t.lang.zh() {
+                    if touch && t.lang.zh() {
+                        25.
+                    } else if touch {
+                        (step * 0.20).min(22.)
+                    } else if t.lang.zh() {
                         16.
                     } else if tab == ArmoryTab::Achievements && step < 119. {
                         (step * 0.115).clamp(9., 12.)
@@ -842,7 +875,7 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby, to
                     },
                 );
                 if selected {
-                    line(top, x + 4., 51., step - 13.);
+                    line(top, x + 4., y + h + 2., step - 13.);
                 }
             }
             let mut lang = t;
@@ -852,20 +885,36 @@ fn navigation(ui: &mut ChildSpawnerCommands, t: Theme, w: f32, lobby: &Lobby, to
             button(
                 top,
                 lang,
-                rect(w - 245., y, 117., h),
+                rect(w - 245., y, if touch { 94. } else { 117. }, h),
                 MenuAction::Language,
-                t.fonts.toggle_text(),
+                if touch && t.fonts.has_zh {
+                    "中文/EN"
+                } else if touch {
+                    "English"
+                } else {
+                    t.fonts.toggle_text()
+                },
                 false,
-                if t.fonts.has_zh { 14. } else { 11. },
+                if touch {
+                    20.
+                } else if t.fonts.has_zh {
+                    14.
+                } else {
+                    11.
+                },
             );
             button(
                 top,
                 t,
-                rect(w - 120., y, 70., h),
+                if touch {
+                    rect(w - 145., y, 97., h)
+                } else {
+                    rect(w - 120., y, 70., h)
+                },
                 MenuAction::Options,
                 t.t("Options", "选项"),
                 false,
-                14.,
+                if touch { 22. } else { 14. },
             );
         });
 }
@@ -1321,7 +1370,26 @@ fn footer(
     touch: bool,
 ) {
     let sub = lobby.tab.is_some();
-    ui.spawn(frame(rect(18., 686., w - 36., 68.)))
+    let hit = |x, y, width, h| {
+        if touch {
+            rect(x, 4., width, 70.)
+        } else {
+            rect(x, y, width, h)
+        }
+    };
+    let font = |desktop| {
+        if touch {
+            if t.lang.zh() {
+                21.
+            } else {
+                17.
+            }
+        } else {
+            desktop
+        }
+    };
+    let (bar_y, bar_height) = if touch { (680., 80.) } else { (686., 68.) };
+    ui.spawn(frame(rect(18., bar_y, w - 36., bar_height)))
         .with_children(|b| {
             trim(b, t);
             let dif = catalog.difficulties.iter().find(|d| d.key == difficulty.0);
@@ -1330,26 +1398,26 @@ fn footer(
                 button(
                     b,
                     t,
-                    rect(18., 14., 177., 38.),
+                    hit(18., 14., 177., 38.),
                     MenuAction::Home,
                     t.t("<  Back to lobby", "<  返回大厅"),
                     false,
-                    16.,
+                    font(16.),
                 );
             } else {
                 button(
                     b,
                     t,
-                    rect(16., 14., 177., 38.),
+                    hit(16., 14., 177., 38.),
                     MenuAction::Difficulty,
                     format!(
                         "{}   ·   {}   {}",
-                        t.t("Difficulty", "难度"),
+                        t.t(if touch { "Mode" } else { "Difficulty" }, "难度"),
                         name,
                         if lobby.difficulty_open { "-" } else { "+" }
                     ),
                     false,
-                    15.,
+                    font(15.),
                 );
             }
             let enabled = catalog.available(sel.map);
@@ -1360,7 +1428,7 @@ fn footer(
             } else {
                 format!("Enter {}", sel.map_def().name)
             };
-            b.spawn(center(rect((w - 36.) / 2. - 179., 1., 358., 65.)))
+            b.spawn(center(hit((w - 36.) / 2. - 179., 1., 358., 65.)))
                 .with_children(|host| {
                     let enter = glue_button(
                         host,
@@ -1369,7 +1437,7 @@ fn footer(
                         MenuAction::Enter,
                         &caption,
                         348.,
-                        58.,
+                        if touch { 70. } else { 58. },
                         GlueBtnKind::Normal,
                         1.,
                     );
@@ -1383,20 +1451,20 @@ fn footer(
                 button(
                     b,
                     t,
-                    rect(203., 12., 139., 42.),
+                    hit(203., 12., 139., 42.),
                     MenuAction::Daily,
-                    t.t("Daily Challenge", "每日挑战"),
+                    t.t(if touch { "Daily" } else { "Daily Challenge" }, "每日挑战"),
                     lobby.daily_open,
-                    15.,
+                    font(15.),
                 );
                 button(
                     b,
                     t,
-                    rect(w - 350., 12., 144., 42.),
+                    hit(w - 350., 12., 144., 42.),
                     MenuAction::Train,
                     t.t("Training", "木桩训练场"),
                     false,
-                    16.,
+                    font(16.),
                 );
             }
             label(

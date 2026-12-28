@@ -18,7 +18,9 @@ pub(super) const RARE: Color = Color::srgb(0.0, 0.439, 0.867);
 pub(super) const EPIC: Color = Color::srgb(0.639, 0.208, 0.933);
 pub(super) const LEGENDARY: Color = Color::srgb(1.0, 0.502, 0.0);
 
-const CARD_W: f32 = 236.0;
+pub(super) const CARD_W: f32 = 236.0;
+pub(super) const PHONE_CARD_W: f32 = 300.;
+pub(super) const CARD_GAP: f32 = 22.;
 const CARD_H: f32 = 330.0;
 /// Seconds between one card landing and the next.
 const DEAL_STAGGER: f32 = 0.09;
@@ -132,12 +134,16 @@ pub(super) fn deal_cards(
     font: Res<HudFont>,
     lang: Res<Locale>,
     rows: Query<Entity, With<hud::OfferRow>>,
+    touch: Res<super::touch::TouchUi>,
     mut fills: ResMut<Assets<FillMaterial>>,
 ) {
-    if !offer.is_changed() && !lang.is_changed() {
+    if !offer.is_changed() && !lang.is_changed() && !touch.is_changed() {
         return;
     }
     let Ok(row) = rows.single() else { return };
+    let phone = touch.mobile_layout();
+    let width = if phone { PHONE_CARD_W } else { CARD_W };
+    let icon = if phone { 60. } else { 74. };
     commands.entity(row).despawn_related::<Children>();
     let f = font.get(*lang);
     commands.entity(row).with_children(|row| {
@@ -158,17 +164,17 @@ pub(super) fn deal_cards(
                 Interaction::default(),
                 RelativeCursorPosition::default(),
                 Node {
-                    width: Val::Px(CARD_W),
+                    width: Val::Px(width),
+                    flex_shrink: 0.,
                     height: Val::Px(CARD_H),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    padding: UiRect::new(
-                        Val::Px(16.0),
-                        Val::Px(16.0),
-                        Val::Px(18.0),
-                        Val::Px(14.0),
-                    ),
-                    row_gap: Val::Px(6.0),
+                    padding: if phone {
+                        UiRect::all(px(12.))
+                    } else {
+                        UiRect::new(px(16.), px(16.), px(18.), px(14.))
+                    },
+                    row_gap: px(if phone { 4. } else { 6. }),
                     border: UiRect::all(Val::Px(2.0)),
                     border_radius: BorderRadius::all(Val::Px(10.0)),
                     ..default()
@@ -212,7 +218,7 @@ pub(super) fn deal_cards(
                             .with_glow(
                                 rc.with_alpha(0.45),
                                 Vec2::new(0.5, 60.0 / inner_h),
-                                Vec2::new((CARD_W - 4.0) / 2.0 / inner_h, 90.0 / inner_h),
+                                Vec2::new((width - 4.0) / 2.0 / inner_h, 90.0 / inner_h),
                             ),
                         ),
                     ),
@@ -228,7 +234,7 @@ pub(super) fn deal_cards(
                     top.spawn(hud::text_bundle(
                         f,
                         format!("{}", i + 1),
-                        15.0,
+                        if phone { 19. } else { 15. },
                         hud::DIM_GREY,
                     ));
                     let label = if choice.power(&run).is_some() {
@@ -236,13 +242,18 @@ pub(super) fn deal_cards(
                     } else {
                         rarity.label(*lang).to_owned()
                     };
-                    top.spawn(hud::text_bundle(f, label, 13.0, rc));
+                    top.spawn(hud::text_bundle(
+                        f,
+                        label,
+                        if phone { 19. } else { 13. },
+                        rc,
+                    ));
                 });
                 // The icon in a gold-rimmed socket.
                 c.spawn((
                     Node {
-                        width: Val::Px(74.0),
-                        height: Val::Px(74.0),
+                        width: px(icon),
+                        height: px(icon),
                         margin: UiRect::vertical(Val::Px(6.0)),
                         border: UiRect::all(Val::Px(2.0)),
                         border_radius: BorderRadius::all(Val::Px(6.0)),
@@ -275,10 +286,15 @@ pub(super) fn deal_cards(
                 c.spawn(hud::centered_bundle(
                     f,
                     card.name,
-                    21.0,
+                    if phone { 25. } else { 21. },
                     rc.mix(&Color::WHITE, 0.25),
                 ));
-                c.spawn(hud::centered_bundle(f, card.tag, 14.0, card.tag_color));
+                c.spawn(hud::centered_bundle(
+                    f,
+                    card.tag,
+                    if phone { 20. } else { 14. },
+                    card.tag_color,
+                ));
                 // The pips: rank now, and the one this pick fills.
                 if let Some((have, awarded, max)) = card.ranks {
                     c.spawn(Node {
@@ -323,7 +339,7 @@ pub(super) fn deal_cards(
                 c.spawn(hud::centered_bundle(
                     f,
                     card.desc,
-                    14.0,
+                    if phone { 18. } else { 14. },
                     Color::srgb(0.92, 0.9, 0.84),
                 ));
                 // The landing shine, a bright band that crosses once.
@@ -490,6 +506,9 @@ pub(super) fn animate_cards(
 #[derive(Component)]
 pub(super) struct ControlRow;
 
+#[derive(Component)]
+pub(super) struct BanishRow;
+
 #[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum Control {
     Reroll,
@@ -537,9 +556,10 @@ pub(super) fn controls(
     commands.entity(row).with_children(|p| {
         if banish {
             p.spawn(Node {
-                column_gap: px(22.),
+                column_gap: px(CARD_GAP),
                 ..default()
             })
+            .insert(BanishRow)
             .with_children(|r| {
                 for i in 0..offer.len() {
                     t.button(
@@ -653,7 +673,8 @@ fn act(
 pub(super) fn choose_card(
     phase: Res<State<Phase>>,
     keys: Res<ButtonInput<KeyCode>>,
-    cards: Query<(&Card, &Interaction), Changed<Interaction>>,
+    cards: Query<(Entity, &Card, &Interaction), Changed<Interaction>>,
+    touch: Res<super::touch::TouchUi>,
     clicks: Res<crate::glue::GlueClicks>,
     buttons: Query<(Entity, &Control)>,
     mut a: ResMut<super::profile::AccountSave>,
@@ -680,8 +701,8 @@ pub(super) fn choose_card(
     }
     let mut pick = cards
         .iter()
-        .find(|(c, i)| **i == Interaction::Pressed && c.t >= DEAL_SECS)
-        .map(|(c, _)| c.index);
+        .find(|(id, c, i)| c.t >= DEAL_SECS && touch.activated(*id, i, &clicks))
+        .map(|(_, c, _)| c.index);
     for (i, key) in [
         KeyCode::Digit1,
         KeyCode::Digit2,
@@ -704,6 +725,52 @@ pub(super) fn choose_card(
 mod tests {
     use super::super::{draft, finish_setup, profile::AccountSave, Owned};
     use super::*;
+
+    #[test]
+    fn a_touch_pick_waits_for_release_inside_the_same_card() {
+        let mut app = App::new();
+        let mut run = Run::default();
+        run.pending_levels = 1;
+        let mut offer = Offer::default();
+        let mut rng = Rng(111);
+        offer.roll(&mut run, &mut rng);
+        app.insert_resource(State::new(Phase::LevelUp))
+            .insert_resource(super::super::touch::TouchUi(true))
+            .insert_resource(offer)
+            .insert_resource(run)
+            .insert_resource(rng)
+            .init_resource::<PendingPick>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::glue::GlueClicks>()
+            .init_resource::<AccountSave>()
+            .init_resource::<NextState<Phase>>()
+            .init_resource::<super::super::settings::SurvivorsSettings>()
+            .add_systems(Update, (crate::glue::glue_clicks, choose_card).chain());
+        let id = app
+            .world_mut()
+            .spawn((
+                Card {
+                    index: 1,
+                    t: DEAL_SECS,
+                    hover: 0.,
+                    tilt: Vec2::ZERO,
+                    picked: None,
+                    rarity: Rarity::Common,
+                },
+                Interaction::None,
+            ))
+            .id();
+        for (interaction, expected) in [
+            (Interaction::Pressed, None),
+            (Interaction::None, None),
+            (Interaction::Pressed, None),
+            (Interaction::Hovered, Some((1, 0.))),
+        ] {
+            app.world_mut().entity_mut(id).insert(interaction);
+            app.update();
+            assert_eq!(app.world().resource::<PendingPick>().0, expected);
+        }
+    }
 
     #[test]
     fn new_and_upgraded_cards_distinguish_boons_from_class_spells() {

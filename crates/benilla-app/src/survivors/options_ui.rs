@@ -594,6 +594,7 @@ fn pause_entry(
             .spawn((
                 Button,
                 Action::Open,
+                hud::ScreenPart::PauseButton,
                 Hot(EDGE),
                 BackgroundColor(DARK),
                 BorderColor::all(EDGE),
@@ -608,6 +609,7 @@ fn pause_entry(
             .with_children(|b| {
                 b.spawn((
                     i18n::Words("Options", "选项"),
+                    hud::PhoneText(20., 30.),
                     hud::centered_bundle(fonts.get(*lang), lang.text("Options", "选项"), 20., PALE),
                     FocusPolicy::Pass,
                 ));
@@ -1609,13 +1611,106 @@ fn layout_page(
         });
 }
 
+fn footer_message(t: Theme, state: &Options, s: &SurvivorsSettings) -> (String, Color) {
+    if let Some((en, zh, ok)) = state.feedback {
+        (t.t(en, zh).to_owned(), if ok { GREEN } else { RED })
+    } else if state.page == Page::Account && state.default_path && state.confirm.is_none() {
+        let path = crate::local_state::home()
+            .map(|dir| dir.join(EXCHANGE).display().to_string())
+            .unwrap_or_else(|| EXCHANGE.into());
+        (path, MUTE)
+    } else {
+        (state.page.hint(t, s), MUTE)
+    }
+}
+
+/// A single row of tabs leaves the full width for the two sensitivity tracks.
+fn phone_options(
+    screen: &mut ChildSpawnerCommands,
+    t: Theme,
+    state: &Options,
+    s: &mut SurvivorsSettings,
+    size: Vec2,
+    scale: f32,
+    paused: bool,
+) {
+    let safe = touch::safe_area(size);
+    let dim = safe.size().min(Vec2::new(830., 440.)) / scale;
+    let origin = safe.center() / scale - dim * 0.5;
+    let pad = dim.y * 0.025;
+    let tab = (dim.x - pad * 2.) / Page::TABS.len() as f32;
+    let bar = dim.y * 0.145;
+    let font = (dim.y * 0.045).min(tab * 0.225);
+    screen
+        .spawn(frame(rect(origin.x, origin.y, dim.x, dim.y)))
+        .with_children(|ui| {
+            trim(ui, t);
+            for (i, page) in Page::TABS.into_iter().enumerate() {
+                let title = match page {
+                    Page::Controls => t.t("Control", "控制"),
+                    Page::Layout => t.t("Layout", "触控布局"),
+                    Page::Interface => t.t("UI", "界面"),
+                    Page::Graphics => t.t("Video", "图像"),
+                    Page::Keys => t.t("Keys", "按键"),
+                    Page::Account => t.t("Save", "存档"),
+                    _ => page.title(t),
+                };
+                button(
+                    ui,
+                    t,
+                    rect(pad + i as f32 * tab, pad, tab - pad * 0.48, bar - pad),
+                    Action::Tab(page),
+                    title,
+                    page == state.page,
+                    font * 0.94,
+                );
+            }
+            let area = Rect::new(pad * 2., bar + pad, dim.x - pad * 2., dim.y - bar - pad);
+            if state.page == Page::Account {
+                // Keep the save editor and confirmation prompts on the same coordinate grid.
+                let zoom = (area.height() / 384.).min(area.width() / 562.);
+                let origin = area.center() - Vec2::new(279., 192.);
+                ui.spawn((
+                    rect(origin.x, origin.y, 558., 384.),
+                    UiTransform::from_scale(Vec2::splat(zoom)),
+                ))
+                .with_children(|host| {
+                    host.spawn(rect(-225., -88., 832., 574.))
+                        .with_children(|body| saves(body, t, state, paused));
+                });
+            } else {
+                let pitch = area.height() / (state.page.rows().len().max(4) as f32);
+                preferences(ui, t, state, s, area, pitch, font);
+            }
+            let (message, color) = footer_message(t, state, s);
+            label(
+                ui,
+                t,
+                rect(pad * 2., dim.y - bar, dim.x * 0.74, bar - pad),
+                message,
+                font * 0.84,
+                color,
+            );
+            button(
+                ui,
+                t,
+                rect(dim.x * 0.8, dim.y - bar, dim.x * 0.2 - pad, bar - pad),
+                Action::Close,
+                t.t("Done", "完成"),
+                true,
+                font,
+            );
+        });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
     roots: Query<Entity, With<Overlay>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
-    mut previous: Local<Option<(Vec2, f32)>>,
+    touch: Res<touch::TouchUi>,
+    mut previous: Local<Option<(Vec2, f32, bool)>>,
     state: Res<Options>,
     focus: Res<UiFocus>,
     phase: Res<State<Phase>>,
@@ -1631,7 +1726,7 @@ fn draw(
         return;
     }
     let Ok(window) = windows.single() else { return };
-    let viewport = (window.size(), scale.0);
+    let viewport = (window.size(), scale.0, touch.mobile_layout());
     if !roots.is_empty() && !state.is_changed() && !lang.is_changed() && *previous == Some(viewport)
     {
         return;
@@ -1662,6 +1757,18 @@ fn draw(
         .with_children(|screen| {
             if state.layout_preview() {
                 layout_page(screen, t, &state, &mut s.clone(), viewport.0, viewport.1);
+                return;
+            }
+            if viewport.2 {
+                phone_options(
+                    screen,
+                    t,
+                    &state,
+                    &mut s.clone(),
+                    viewport.0,
+                    viewport.1,
+                    *phase.get() == Phase::Paused,
+                );
                 return;
             }
             screen
@@ -1714,19 +1821,7 @@ fn draw(
                         );
                     }
                     line(ui, 25., 483., 780.);
-                    let (msg, col) = if let Some((en, zh, ok)) = state.feedback {
-                        (t.t(en, zh).to_owned(), if ok { GREEN } else { RED })
-                    } else if state.page == Page::Account
-                        && state.default_path
-                        && state.confirm.is_none()
-                    {
-                        let path = crate::local_state::home()
-                            .map(|dir| dir.join(EXCHANGE).display().to_string())
-                            .unwrap_or_else(|| EXCHANGE.into());
-                        (path, MUTE)
-                    } else {
-                        (state.page.hint(t, &s), MUTE)
-                    };
+                    let (msg, col) = footer_message(t, &state, &s);
                     label(ui, t, rect(27., 496., 570., 58.), msg, 14., col);
                     button(
                         ui,
@@ -1780,6 +1875,7 @@ fn apply_settings(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn bank_badge(
     mut commands: Commands,
+    ui: Res<touch::TouchUi>,
     root: Query<Entity, With<hud::HudRoot>>,
     mut badge: Query<(Entity, &mut BorderColor, &Children), With<Badge>>,
     mut text: Query<(&mut Text, &mut TextFont)>,
@@ -1790,7 +1886,9 @@ fn bank_badge(
     lang: Res<Locale>,
     fonts: Res<HudFont>,
 ) {
-    if !s.bank_level_ups
+    // The touch strip already includes a level-up button with a count.
+    if ui.0
+        || !s.bank_level_ups
         || run.pending_levels == 0
         || *phase.get() != Phase::Playing
         || run.dead_t.is_some()
@@ -1991,6 +2089,7 @@ mod tests {
             .init_resource::<Locale>()
             .init_resource::<GlueArt>()
             .init_resource::<UiScale>()
+            .insert_resource(touch::TouchUi(true))
             .insert_resource(HudFont {
                 en: default(),
                 zh: default(),
@@ -2042,6 +2141,14 @@ mod tests {
         click(&mut app, Action::ResetLayout);
         assert_eq!(*app.world().resource::<SurvivorsSettings>(), old);
         assert!(app.world().resource::<UiFocus>().modal);
+        click(&mut app, Action::Tab(Page::Touch));
+        let world = app.world_mut();
+        assert_eq!(world.query::<&Slider>().iter(world).count(), 3);
+        for n in world.query_filtered::<&Node, With<Slider>>().iter(world) {
+            assert!(matches!(n.height,Val::Px(h) if h >= 44.));
+        }
+        click(&mut app, Action::Tab(Page::Layout));
+        assert!(app.world().resource::<Options>().layout_preview());
     }
 
     #[test]

@@ -44,7 +44,17 @@ fn label(
         FocusPolicy::Pass,
     ))
     .with_children(|b| {
-        b.spawn((id, hud::text_bundle(f, "", size, color), FocusPolicy::Pass));
+        let phone = match id {
+            Label::Status | Label::Money => size + 2.,
+            Label::Health(_) => 15.,
+            Label::Name(_) => size,
+        };
+        b.spawn((
+            id,
+            hud::PhoneText(size, phone),
+            hud::text_bundle(f, "", size, color),
+            FocusPolicy::Pass,
+        ));
     });
 }
 pub(in crate::survivors) fn spawn(root: &mut ChildSpawnerCommands, f: &Handle<Font>) {
@@ -101,6 +111,7 @@ pub(in crate::survivors) fn spawn(root: &mut ChildSpawnerCommands, f: &Handle<Fo
     }
     root.spawn((
         Meter::Campaign,
+        hud::ScreenPart::Campaign,
         frame(
             Node {
                 position_type: PositionType::Absolute,

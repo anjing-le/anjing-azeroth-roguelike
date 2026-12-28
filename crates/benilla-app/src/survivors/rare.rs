@@ -191,6 +191,7 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands, font: &Handle<Font>) {
                 .with_children(|b| {
                     b.spawn((
                         cell,
+                        hud::PhoneText(13., 16.),
                         hud::centered_bundle(font, "", 13., SILVER),
                         FocusPolicy::Pass,
                     ));

@@ -14,6 +14,7 @@ use crate::{
         settings::UiFocus,
         styles::{self, STYLES},
         talents::{self, Choices},
+        touch,
     },
     ui_talent::Talents,
 };
@@ -182,6 +183,7 @@ pub(in crate::survivors) fn recommend_button(
     p.spawn((
         crate::survivors::menu::button_frame(at(x, y, w, 36.), true),
         Action::Open,
+        hud::ScreenPart::Recommend,
     ))
     .with_children(|b| {
         b.spawn((
@@ -190,13 +192,19 @@ pub(in crate::survivors) fn recommend_button(
             hud::SpellIcon(6671),
             FocusPolicy::Pass,
         ));
-        t.center(
-            b,
-            at(32., 0., w - 35., 34.),
-            t.t("Recommend", "推荐配装"),
-            16.,
-            GOLD,
-        );
+        b.spawn((
+            Node {
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..at(32., 0., w - 35., 36.)
+            },
+            FocusPolicy::Pass,
+        ))
+        .with_child((
+            hud::PhoneText(16., 20.),
+            hud::centered_bundle(t.font, t.t("Recommend", "推荐配装"), 16., GOLD),
+            FocusPolicy::Pass,
+        ));
     });
 }
 
@@ -346,11 +354,12 @@ fn draw(
     mut cmd: Commands,
     roots: Query<Entity, With<Popup>>,
     preview: Res<Preview>,
+    ui: Res<touch::TouchUi>,
     a: Res<AccountSave>,
     fonts: Res<HudFont>,
     lang: Res<Locale>,
 ) {
-    if !preview.is_changed() && !lang.is_changed() {
+    if !preview.is_changed() && !lang.is_changed() && !ui.is_changed() {
         return;
     }
     for root in &roots {
@@ -360,9 +369,11 @@ fn draw(
         return;
     };
     let t = Theme::new(*lang, &fonts);
+    let phone = ui.mobile_layout();
     let h = a.hero();
     cmd.spawn((
         Popup,
+        hud::ScreenPart::Popup,
         GlobalZIndex(730),
         Node {
             position_type: PositionType::Absolute,
@@ -387,9 +398,37 @@ fn draw(
                 GOLD,
                 DARK,
             ))
+            // The lobby canvas reserves at least 1230 x 768 within its insets.
+            .insert(UiTransform::from_scale(Vec2::splat(if phone {
+                1.2
+            } else {
+                1.
+            })))
             .with_children(|p| {
-                t.button(p, at(20., 14., 50., 39.), Action::Back, "<", false);
-                t.button(p, at(909., 14., 50., 39.), Action::Forward, ">", false);
+                let button =
+                    |p: &mut ChildSpawnerCommands, node, large, action, label: &str, active| {
+                        if phone {
+                            touch::large_button(p, t, large, action, label, active);
+                        } else {
+                            t.button(p, node, action, label, active);
+                        }
+                    };
+                button(
+                    p,
+                    at(20., 14., 50., 39.),
+                    at(10., 5., 80., 68.),
+                    Action::Back,
+                    "<",
+                    false,
+                );
+                button(
+                    p,
+                    at(909., 14., 50., 39.),
+                    at(890., 5., 80., 68.),
+                    Action::Forward,
+                    ">",
+                    false,
+                );
                 t.center(
                     p,
                     at(76., 12., 828., 41.),
@@ -412,7 +451,11 @@ fn draw(
                     .join("   /   ");
                 t.center(
                     p,
-                    at(12., 59., 955., 25.),
+                    if phone {
+                        at(95., 59., 790., 25.)
+                    } else {
+                        at(12., 59., 955., 25.)
+                    },
                     format!(
                         "{} {}    ·    {} / {} / {}      {choices}",
                         t.t("Plan", "方案"),
@@ -421,7 +464,7 @@ fn draw(
                         points[1],
                         points[2]
                     ),
-                    15.,
+                    if phone { 17. } else { 15. },
                     PALE,
                 );
                 let forks = plan.choices.single.map(|v| {
@@ -480,7 +523,13 @@ fn draw(
                             || "–".to_owned(),
                             |p| p.set_name(*lang, h.race).to_owned(),
                         );
-                        t.label(p, at(x, y, w, 33.), caption, 14., col);
+                        t.label(
+                            p,
+                            at(x, y, w, 33.),
+                            caption,
+                            if phone { 16. } else { 14. },
+                            col,
+                        );
                     }
                 }
                 if plan.missing.is_empty() {
@@ -499,7 +548,7 @@ fn draw(
                         p,
                         at(495., y, 460., 18.),
                         piece.label(*lang, h.race),
-                        14.,
+                        if phone { 16. } else { 14. },
                         GOLD,
                     );
                     t.label(
@@ -522,19 +571,21 @@ fn draw(
                         "Replace current gear and talents? Saved presets remain unchanged.",
                         "确认替换当前天赋与穿戴？已保存的三套预设不变。",
                     ),
-                    15.,
+                    if phone { 17. } else { 15. },
                     PALE,
                 );
-                t.button(
+                button(
                     p,
                     at(566., 527., 174., 40.),
+                    at(550., 515., 185., 65.),
                     Action::Cancel,
                     t.t("Cancel", "取消"),
                     false,
                 );
-                t.button(
+                button(
                     p,
                     at(756., 527., 202., 40.),
+                    at(753., 515., 210., 65.),
                     Action::Accept,
                     t.t("Apply changes", "确认应用"),
                     true,

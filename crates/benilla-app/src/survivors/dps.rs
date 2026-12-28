@@ -156,6 +156,16 @@ fn value(
     });
 }
 
+fn meter_width(result: bool, phone: bool) -> f32 {
+    if result {
+        688.
+    } else if phone {
+        318.
+    } else {
+        274.
+    }
+}
+
 fn paint(
     ui: &mut ChildSpawnerCommands,
     t: Theme,
@@ -163,12 +173,13 @@ fn paint(
     list: &[Row],
     spells: Option<&crate::ui_action::Spells>,
     result: bool,
+    phone: bool,
 ) {
     // Spell.dbc has a school index, not a school mask.
     const COLORS: [u32; 7] = [
         0x95683b, 0xffc942, 0xf46718, 0x37a753, 0x42abec, 0x9550cf, 0xf482be,
     ];
-    let width = if result { 688. } else { 274. };
+    let width = meter_width(result, phone);
     let pitch = if result { 29. } else { 41. };
     // The native strip stores top and bottom rotated. GlueArt has already
     // split and oriented the eight tiles for the shared backdrop renderer.
@@ -180,16 +191,21 @@ fn paint(
         t,
         rect(11., 3., 122., 26.),
         t.t("Damage", "伤害统计"),
-        15.,
+        if phone { 18. } else { 15. },
         GOLD,
     );
     value(
         ui,
         t,
-        rect(width - 180., 3., 167., 26.),
+        rect(
+            if phone { 105. } else { width - 180. },
+            3.,
+            if phone { 200. } else { 167. },
+            26.,
+        ),
         Cell::Summary,
         Cell::Summary.value(run, list, t.lang),
-        14.,
+        if phone { 16. } else { 14. },
         GOLD,
     );
     if result {
@@ -280,15 +296,22 @@ fn paint(
                 );
             }
         } else {
-            label(ui, t, rect(48., y + 1., 210., 18.), name, 14., Color::WHITE);
+            label(
+                ui,
+                t,
+                rect(48., y + 1., width - 64., 18.),
+                name,
+                if phone { 17. } else { 14. },
+                Color::WHITE,
+            );
             let cell = Cell::Live(i);
             value(
                 ui,
                 t,
-                rect(42., y + 18., 216., 18.),
+                rect(42., y + 18., width - 58., 18.),
                 cell,
                 cell.value(run, list, t.lang),
-                12.,
+                if phone { 15. } else { 12. },
                 PALE,
             );
         }
@@ -297,7 +320,7 @@ fn paint(
 
 #[derive(Default)]
 struct Snapshot {
-    layout: Option<(bool, Locale, Vec<u32>)>,
+    layout: Option<(bool, bool, Locale, Vec<u32>)>,
     next: f32,
 }
 
@@ -317,6 +340,7 @@ fn meter(
     mut labels: Query<(&Cell, &mut Text)>,
     mut fills: Query<(&Fill, &mut Node)>,
     mut snap: Local<Snapshot>,
+    touch: Res<super::super::touch::TouchUi>,
 ) {
     let result = *phase.get() == Phase::GameOver;
     if !result && (*phase.get() != Phase::Playing || (!prefs.pin_dps_meter && !run.training)) {
@@ -331,6 +355,7 @@ fn meter(
     };
     let loaded = spells.as_ref().is_some_and(|s| s.is_added());
     if snap.layout.is_some()
+        && !touch.is_changed()
         && !phase.is_changed()
         && !lang.is_changed()
         && !loaded
@@ -341,8 +366,10 @@ fn meter(
     snap.next = run.elapsed + 0.25;
     let mut list = rows(&run);
     list.truncate(if result { 8 } else { 7 });
+    let phone = !result && touch.mobile_layout();
     let layout = (
         result,
+        phone,
         *lang,
         list.iter().map(|r| r.spell).collect::<Vec<_>>(),
     );
@@ -374,7 +401,7 @@ fn meter(
             position_type: PositionType::Absolute,
             top: px(196.),
             right: px(12.),
-            width: px(274.),
+            width: px(meter_width(result, phone)),
             height: px(39. + 41. * list.len() as f32),
             ..default()
         }
@@ -386,7 +413,7 @@ fn meter(
     };
     let id = cmds
         .spawn((Meter, frame(node), FocusPolicy::Pass))
-        .with_children(|ui| paint(ui, t, &run, &list, spells.as_deref(), result))
+        .with_children(|ui| paint(ui, t, &run, &list, spells.as_deref(), result, phone))
         .id();
     if result {
         cmds.entity(parent).insert_children(4, &[id]);
