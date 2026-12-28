@@ -2050,9 +2050,7 @@ pub(super) fn apply_ui_scale(
         }
         Phase::Playing => (base * settings.hud_scale).min(window.width() / 800.),
         Phase::Menu if touch.mobile_layout() => super::touch::menu_scale(window.size()),
-        _ if touch.mobile_layout() => {
-            base.min(super::touch::safe_area(window.size()).width() / 1040.)
-        }
+        _ if touch.mobile_layout() => super::touch::modal_scale(window.size()),
         Phase::Menu => base.min(window.width() / 1100.),
         _ => base.min(window.width() / 1040.),
     };

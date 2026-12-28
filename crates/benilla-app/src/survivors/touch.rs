@@ -592,6 +592,10 @@ pub(super) fn hud_scale(size: Vec2, preference: f32) -> f32 {
         .min(safe_area(size).width() / 1040.)
 }
 
+pub(super) fn modal_scale(size: Vec2) -> f32 {
+    (size.y / 768.).min(safe_area(size).width() / 1040.)
+}
+
 pub(super) fn menu_scale(size: Vec2) -> f32 {
     let safe = safe_area(size);
     (safe.height() / 768.).min(safe.width() / 1230.).max(0.01)

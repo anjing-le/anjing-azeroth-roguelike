@@ -13,7 +13,7 @@ use super::{
     menu::DifficultyPick,
     panel::*,
     profile::AccountSave,
-    talents,
+    talents, touch,
     units::{self, Fx},
     zones, Notice, Phase, Run, RunEntity, Selection,
 };
@@ -80,7 +80,10 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                choose.after(hud::keys).run_if(in_state(Phase::Cleared)),
+                choose
+                    .after(hud::keys)
+                    .run_if(in_state(Phase::Cleared))
+                    .run_if(super::privacy::visible),
                 extract
                     .after(hero::hero_vitals)
                     .after(super::cards::animate_cards),
@@ -305,8 +308,16 @@ fn remove_overlay(mut commands: Commands, roots: Query<Entity, ClearScreen>) {
     }
 }
 
+// The mobile modal canvas is at least 1040 units wide within the insets.
+// Keep the HUD scale unchanged behind the choice, and enlarge only this panel.
+const CHOICE_WIDTH: f32 = 666.;
+const CHOICE_HEIGHT: f32 = 398.;
+const PHONE_ZOOM: f32 = 1.54;
+const PHONE_BUTTON: f32 = 82.;
+
 fn show_choice(
     mut commands: Commands,
+    ui: Res<touch::TouchUi>,
     r: Res<Run>,
     a: Res<AccountSave>,
     lang: Res<Locale>,
@@ -326,9 +337,13 @@ fn show_choice(
     }
     let z = r.journey.zone;
     let next = ZONES.get(z + 1).filter(|_| r.daily.is_none());
+    let phone = ui.mobile_layout();
     commands
         .spawn((
             Overlay,
+            hud::ScreenPart::Popup,
+            Interaction::default(),
+            bevy::ui::FocusPolicy::Block,
             GlobalZIndex(850),
             Node {
                 position_type: PositionType::Absolute,
@@ -343,13 +358,18 @@ fn show_choice(
         .with_children(|root| {
             root.spawn(frame(
                 Node {
-                    width: px(666),
-                    height: px(if next.is_some() { 398 } else { 339 }),
+                    width: px(CHOICE_WIDTH),
+                    height: px(if next.is_some() { CHOICE_HEIGHT } else { 339. }),
                     ..default()
                 },
                 GOLD,
                 DARK,
             ))
+            .insert(UiTransform::from_scale(Vec2::splat(if phone {
+                PHONE_ZOOM
+            } else {
+                1.
+            })))
             .with_children(|p| {
                 t.center(
                     p,
@@ -396,32 +416,61 @@ fn show_choice(
                     GREEN,
                 );
                 line(p, at(40., 165., 586., 1.), EDGE);
-                t.button(
+                let route = |p: &mut ChildSpawnerCommands,
+                             button,
+                             large,
+                             action,
+                             label: &str,
+                             compact: &str,
+                             active| {
+                    if phone {
+                        touch::large_button(p, t, large, action, compact, active);
+                    } else {
+                        t.button(p, button, action, label, active);
+                    }
+                };
+                route(
                     p,
                     at(32., 188., 287., 56.),
+                    at(24., 174., 299., PHONE_BUTTON),
                     Route::Victory,
                     t.t("1    Victory & extract", "1    胜利撤离 · 结算通关"),
+                    t.t("Victory & extract", "胜利撤离"),
                     false,
                 );
-                t.button(
+                let first = r.journey.floor == 0;
+                route(
                     p,
                     at(345., 188., 287., 56.),
+                    at(341., 174., 299., PHONE_BUTTON),
                     Route::Endless,
-                    if r.journey.floor == 0 {
+                    if first {
                         t.t("2    Continue into Endless", "2    继续挑战 · 进入无尽模式")
                     } else {
                         t.t("2    Next floor", "2    继续挑战 · 无尽下一层")
+                    },
+                    if first {
+                        t.t("Start Endless", "原地无尽")
+                    } else {
+                        t.t("Next floor", "无尽下一层")
                     },
                     true,
                 );
                 t.center(
                     p,
-                    at(22., 258., 622., 48.),
-                    t.t(
-                        "Keep your build. In Endless, press Esc to extract with all earnings.",
-                        "保留本局构筑。无尽中按 Esc 随时撤离，带走全部收益。",
-                    ),
-                    15.,
+                    at(22., 258., 622., if phone { 36. } else { 48. }),
+                    if phone {
+                        t.t(
+                            "Keep your build and rewards when you continue.",
+                            "继续挑战会保留本局构筑与收益。",
+                        )
+                    } else {
+                        t.t(
+                            "Keep your build. In Endless, press Esc to extract with all earnings.",
+                            "保留本局构筑。无尽中按 Esc 随时撤离，带走全部收益。",
+                        )
+                    },
+                    if phone { 18. } else { 15. },
                     PALE,
                 );
                 if let Some(dest) = next {
@@ -431,13 +480,19 @@ fn show_choice(
                     } else {
                         default()
                     };
-                    t.button(
+                    route(
                         p,
                         at(61., 324., 542., 44.),
+                        at(24., 296., 616., PHONE_BUTTON),
                         Route::Expedition,
-                        format!(
+                        &format!(
                             "{}   ·   {name}   /   {}",
                             t.t("3    Open expedition gate", "3    开启远征传送门"),
+                            mode.label(*lang)
+                        ),
+                        &format!(
+                            "{} · {name} / {}",
+                            t.t("Expedition", "远征传送门"),
                             mode.label(*lang)
                         ),
                         false,
@@ -637,6 +692,23 @@ fn travel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fork_after_loot_fits_the_mobile_safe_area_with_thumb_sized_buttons() {
+        for (w, h) in [
+            (568., 320.),
+            (667., 375.),
+            (874., 402.),
+            (932., 430.),
+            (1024., 768.),
+        ] {
+            let size = Vec2::new(w, h);
+            let safe = touch::safe_area(size);
+            let zoom = touch::modal_scale(size) * PHONE_ZOOM;
+            assert!(CHOICE_WIDTH * zoom <= safe.width() && CHOICE_HEIGHT * zoom <= safe.height());
+            assert!(PHONE_BUTTON * zoom >= 52.);
+        }
+    }
 
     #[test]
     fn cache_is_required_for_a_clear_and_continuation_preserves_the_run() {

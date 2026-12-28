@@ -46,7 +46,9 @@ pub(in crate::survivors) fn in_finale(run: Res<Run>) -> bool {
 }
 
 pub(in crate::survivors) fn lord(map: usize) -> Option<&'static str> {
-    data::roster(map).bosses.get(4).map(|b| b.name)
+    // Campaign rosters have five entries. The two endless-only halls
+    // have six and spawn their last entry as the primary lord.
+    data::roster(map).bosses.last().map(|b| b.name)
 }
 
 /// A two-lord floor has one final cache with the zone lord's drop table,
@@ -219,7 +221,9 @@ pub(in crate::survivors) fn cast_bar(
         return;
     }
     let Ok(win) = windows.single() else { return };
-    let s = scale.0.min(1.25);
+    // Keep the caption readable when a landscape phone halves the HUD scale.
+    let s = scale.0.clamp(0.92, 1.25);
+    let zoom = s / scale.0;
     let width = (win.width() * 0.48 / s).clamp(300., 456.);
     let theme = Theme::new(*lang, &fonts);
     commands
@@ -228,9 +232,10 @@ pub(in crate::survivors) fn cast_bar(
             GlobalZIndex(414),
             Node {
                 position_type: PositionType::Absolute,
-                bottom: percent(24),
+                bottom: percent(27),
                 width: percent(100),
-                height: px(52.),
+                height: px(52. * zoom),
+                align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
@@ -238,6 +243,7 @@ pub(in crate::survivors) fn cast_bar(
         ))
         .with_children(|p| {
             p.spawn((
+                UiTransform::from_scale(Vec2::splat(zoom)),
                 frame(
                     Node {
                         width: px(width),
@@ -318,6 +324,31 @@ mod tests {
     }
 
     #[test]
+    fn both_endless_halls_use_the_primary_lord_even_if_the_other_boss_dies_last() {
+        for map in zones::HALLS {
+            let mut r = Run::default();
+            r.journey.hall = Some(map);
+            let bosses = &data::roster(map).bosses;
+            let last = bosses.last().unwrap().name;
+            let second = bosses[bosses.len() - 2].name;
+            assert_eq!(lord(map), Some(last));
+            r.journey.floor = 1;
+            let mut remaining = 1;
+            assert_eq!(boss_drop(&mut r, last, &mut remaining), Some(last));
+            assert_eq!(r.finale, Some(Finale::Approach));
+            for [a, b] in [[last, second], [second, last]] {
+                r.finale = None;
+                r.journey.floor = 3;
+                remaining = 2;
+                assert_eq!(boss_drop(&mut r, a, &mut remaining), None);
+                assert_eq!(boss_drop(&mut r, b, &mut remaining), Some(last));
+                assert_eq!(remaining, 0);
+                assert_eq!(boss_drop(&mut r, b, &mut remaining), None);
+            }
+        }
+    }
+
+    #[test]
     fn unlock_takes_exactly_two_active_seconds_across_a_suspend_and_waits_for_the_lid() {
         let mut r = Run::default();
         start(&mut r);
@@ -340,6 +371,125 @@ mod tests {
         let mut v = serde_json::to_value(r).unwrap();
         v.as_object_mut().unwrap().remove("finale");
         assert!(serde_json::from_value::<Run>(v).unwrap().finale.is_none());
+    }
+
+    #[test]
+    fn real_cast_excludes_pause_and_black_screen_and_never_auto_claims() {
+        use crate::{
+            creature_anim::{CastEvent, PlaySeq, SpellGoTargets, SwingMessage},
+            survivors::{
+                privacy::{
+                    self,
+                    tests::{app, press},
+                },
+                Owned, Selection,
+            },
+        };
+        let mut app = app();
+        let mut r = Run::default();
+        r.abilities.push(Owned {
+            def: data::ability(r.class.start),
+            level: 1,
+            cd: 0.,
+        });
+        let name = lord(r.arena_index()).unwrap();
+        r.finale = Some(Finale::Approach);
+        chest::spawn(&mut app.world_mut().commands(), &mut r, Vec3::X * 2., name);
+        app.world_mut().flush();
+        app.world_mut()
+            .spawn((Hero { vy: 0., air: 0. }, Transform::default()));
+        app.world_mut()
+            .spawn((Window::default(), bevy::window::PrimaryWindow));
+        app.insert_resource(r)
+            .insert_resource(State::new(Phase::Playing))
+            .init_resource::<Selection>()
+            .init_resource::<hero::CamRig>()
+            .init_resource::<hero::AimPoint>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<PlaySeq>()
+            .init_resource::<Locale>()
+            .init_resource::<UiScale>()
+            .insert_resource(HudFont {
+                en: default(),
+                zh: default(),
+                has_zh: true,
+            })
+            .insert_resource(Rng(171))
+            .init_resource::<AccountSave>()
+            .add_message::<CastEvent>()
+            .add_message::<SpellGoTargets>()
+            .add_message::<SwingMessage>()
+            .add_message::<crate::combat_text::CombatTextSpawn>()
+            .add_message::<units::SideNumber>()
+            .add_message::<chest::BossChestOpened>()
+            .add_systems(
+                Update,
+                (
+                    (advance, chest::open_nearby)
+                        .chain()
+                        .run_if(in_state(Phase::Playing))
+                        .run_if(privacy::visible),
+                    cast_bar,
+                )
+                    .chain(),
+            );
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_relative_speed(1.5);
+        let step = |a: &mut App, ms: u64| {
+            a.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(Duration::from_millis(ms));
+            a.update();
+        };
+        let stage = |a: &App| a.world().resource::<Run>().finale.clone();
+        step(&mut app, 150);
+        assert_eq!(stage(&app), Some(Finale::Unlocking(Duration::ZERO)));
+        step(&mut app, 1250);
+        let w = app.world_mut();
+        let fill = w
+            .query_filtered::<&Node, With<CastFill>>()
+            .single(w)
+            .unwrap();
+        assert_eq!(fill.width, percent(62.5));
+        w.insert_resource(State::new(Phase::Paused));
+        step(&mut app, 5000);
+        app.insert_resource(State::new(Phase::Playing));
+        press(&mut app, KeyCode::F9, false);
+        step(&mut app, 6000);
+        step(&mut app, 0);
+        press(&mut app, KeyCode::F9, false);
+        assert_eq!(
+            stage(&app),
+            Some(Finale::Unlocking(Duration::from_millis(1250)))
+        );
+        step(&mut app, 749);
+        assert!(matches!(stage(&app), Some(Finale::Unlocking(_))));
+        step(&mut app, 1);
+        assert_eq!(stage(&app), Some(Finale::Opening(Duration::ZERO)));
+        let w = app.world_mut();
+        assert!(matches!(
+            w.query::<&LocalLid>().single(w),
+            Ok(LocalLid::Raise)
+        ));
+        assert_eq!(w.query::<&CastBar>().iter(w).count(), 0);
+        assert!(w.resource::<Run>().sounds.chest);
+        assert_eq!(w.resource::<Messages<CastEvent>>().len(), 2);
+        // With no model loader in this test the fallback still waits for the
+        // full native Open clip before it publishes any clickable rows.
+        step(&mut app, 665);
+        assert!(!app.world().resource::<Run>().picking_loot());
+        step(&mut app, 1);
+        let manifest = stage(&app);
+        assert!(
+            matches!(&manifest,Some(Finale::Picking(rows)) if rows.contains(&loot::Prize::Coins))
+        );
+        step(&mut app, 3000);
+        assert_eq!(stage(&app), manifest);
+        let a = app.world().resource::<AccountSave>();
+        assert_eq!((a.gold, a.marks), (0, 0));
+        assert!(a.codex_discovered.is_empty() && a.hero().collected_gear.is_empty());
+        assert!(!app.world().resource::<Run>().won);
     }
 
     #[test]
