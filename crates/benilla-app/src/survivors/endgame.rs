@@ -102,6 +102,8 @@ fn extract(
 ) {
     if !matches!(phase.get(), Phase::Playing | Phase::LevelUp)
         || r.journey.floor == 0
+        || r.finale.is_some()
+        || r.won
         || r.dead_t.is_some()
         || r.hp <= 0.
         || !keys.just_pressed(KeyCode::Escape)
@@ -202,6 +204,11 @@ pub(super) fn rounds(
         return;
     }
     r.journey.remaining = r.journey.remaining.saturating_sub(kills.min(2) as u8);
+    // The final kill outranks a simultaneous timeout. Its chest owns this
+    // floor until the player has collected the loot and chosen a route.
+    if r.finale.is_some() || r.won {
+        return;
+    }
     if r.journey.remaining == 0 || r.elapsed - r.journey.floor_began >= FLOOR_SECONDS {
         let before = r.rules();
         next_floor(&mut r, &mut a);
@@ -246,6 +253,25 @@ type CombatActors = Or<(
     With<Warning>,
     With<Lingering>,
 )>;
+
+/// Run once on the killing frame, before any remaining timed damage resolves.
+pub(super) fn secure_arena(
+    mut commands: Commands,
+    actors: Query<(Entity, Option<&Enemy>), CombatActors>,
+    mut hits: ResMut<PendingHits>,
+    mut run: ResMut<Run>,
+) {
+    for (e, enemy) in &actors {
+        if !enemy.is_some_and(|en| en.dead && en.boss) {
+            commands.entity(e).try_despawn();
+        }
+    }
+    run.retaliations.clear();
+    run.projections.clear();
+    run.returning.clear();
+    hits.0.clear();
+    run.hp = run.hp.max(1.);
+}
 
 fn remove_overlay(mut commands: Commands, roots: Query<Entity, ClearScreen>) {
     for e in &roots {
@@ -401,7 +427,7 @@ fn choose(
         });
     match action {
         Some(Route::Victory) => next.set(Phase::GameOver),
-        Some(Route::Endless) if r.journey.floor == 0 => {
+        Some(Route::Endless) => {
             next_floor(&mut r, &mut a);
             r.immune_t = r.immune_t.max(2.);
             next.set(Phase::Playing);
@@ -546,6 +572,9 @@ fn travel(
     talents::start_region(&mut r);
     r.hunt = default();
     r.journey.zone = z;
+    r.journey.floor = 0;
+    r.journey.remaining = 0;
+    r.journey.sent = false;
     r.journey.began = r.elapsed;
     r.journey.kill_start = r.kills;
     r.journey.boss_start = r.boss_kills;
@@ -650,6 +679,56 @@ mod tests {
             5
         );
     }
+    #[test]
+    fn last_kill_at_timeout_clears_the_arena_and_waits_for_the_player() {
+        use crate::survivors::{
+            abilities::tests::{battle, enemy},
+            chest::{self, BossChest},
+            enemies::{self, Rank},
+        };
+        let mut r = Run::default();
+        r.journey.floor = 3;
+        r.journey.sent = true;
+        r.journey.remaining = 2;
+        r.elapsed = FLOOR_SECONDS;
+        let mut app = battle(r);
+        let add = enemy(&mut app, Vec3::X, Rank::Elite);
+        app.add_systems(
+            Update,
+            (
+                enemies::drop_loot,
+                secure_arena.run_if(chest::in_finale),
+                rounds,
+            )
+                .chain(),
+        );
+        for i in [4, 3] {
+            app.world_mut().write_message(Loot {
+                pos: Vec3::ZERO,
+                xp: 50,
+                boss: true,
+                elite: false,
+                name: ZONES[0].bosses[i].0,
+            });
+        }
+        app.update();
+        assert!(app.world().get_entity(add).is_err());
+        let r = app.world().resource::<Run>();
+        assert_eq!(
+            (r.journey.floor, r.journey.remaining, r.pending_levels),
+            (3, 0, 0)
+        );
+        assert_eq!(r.finale, Some(chest::Finale::Approach));
+        let chest = app
+            .world_mut()
+            .query::<&BossChest>()
+            .single(app.world())
+            .unwrap();
+        assert!(chest.lord);
+        assert_eq!(chest.boss, ZONES[0].bosses[4].0);
+        assert_eq!(app.world().resource::<AccountSave>().gold, 0);
+    }
+
     #[test]
     fn existing_elites_scale_with_the_floor_without_healing_lost_health() {
         use crate::survivors::enemies::{spawn_enemy, Rank};

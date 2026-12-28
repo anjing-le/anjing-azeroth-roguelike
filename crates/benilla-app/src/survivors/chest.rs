@@ -10,27 +10,37 @@ use super::{
 };
 use bevy::prelude::*;
 
+mod ritual;
+pub(super) use ritual::{advance, boss_drop, cast_bar, in_finale, loot_pose, lord, Finale};
+
 const OPEN_RANGE: f32 = 2.2;
 const DISPLAY: u32 = 259;
 const LIGHT: u32 = 426;
+const GOLD_BEAM: u32 = 3272; // UtherShrineLightBeam
+const LORD_RANGE: f32 = 3.35;
 
 #[derive(Component)]
 pub(super) struct BossChest {
     pub boss: &'static str,
+    pub lord: bool,
     marker: Entity,
     pin: Entity,
 }
 
 #[derive(Component)]
+pub(super) struct Gilded;
+
+#[derive(Component)]
 pub(super) struct Beacon(Vec3);
 
 #[derive(Component)]
-pub(super) struct ChestPin(Vec3);
+pub(super) struct ChestPin(Vec3, bool);
 const PIN_ICON: &str = r"Interface\Icons\INV_Misc_OrnateBox";
 
 /// Even a large dying creature cannot occlude the pickup cue.
 pub(super) fn pin_position(
     time: Res<Time>,
+    run: Res<Run>,
     phase: Res<State<Phase>>,
     scale: Res<UiScale>,
     camera: Query<(&Camera, &Transform), With<benilla_world::view::WorldCamera>>,
@@ -41,14 +51,17 @@ pub(super) fn pin_position(
     };
     for (pin, mut node, mut vis) in &mut pins {
         *vis = Visibility::Hidden;
-        if *phase.get() != Phase::Playing {
+        if *phase.get() != Phase::Playing || run.opening_chest() {
             continue;
         }
         let Ok(pos) = cam.world_to_viewport(&GlobalTransform::from(*tf), pin.0) else {
             continue;
         };
-        node.left = Val::Px(pos.x / scale.0 - 15.);
-        node.top = Val::Px(pos.y / scale.0 - 60. + (time.elapsed_secs() * 3.2).sin() * 4.);
+        let edge = if pin.1 { 52. / scale.0.min(1.) } else { 30. };
+        node.width = px(edge);
+        node.height = px(edge);
+        node.left = px(pos.x / scale.0 - edge * 0.5);
+        node.top = px(pos.y / scale.0 - edge * 2. + (time.elapsed_secs() * 3.2).sin() * 4.);
         *vis = Visibility::Inherited;
     }
 }
@@ -71,14 +84,32 @@ pub(super) fn on_boss_chest_opened(
 }
 
 pub(super) fn spawn(commands: &mut Commands, run: &mut Run, pos: Vec3, boss: &'static str) {
-    let chest = units::spawn_object(commands, run.guid(), DISPLAY, 1.45, pos);
-    let at = pos + Vec3::Y * 2.7;
-    let marker = units::spawn_object(commands, run.guid(), LIGHT, 2.0, at);
-    commands.entity(marker).insert(Beacon(at));
+    let lord = run.finale.is_some() && self::lord(run.arena_index()) == Some(boss);
+    let (chest, marker) = if lord {
+        let chest = units::spawn_chest(commands, run.guid(), DISPLAY, 2.1, pos);
+        let marker = units::spawn_object(commands, run.guid(), GOLD_BEAM, 0.56, pos);
+        commands.entity(chest).insert(Gilded);
+        commands.entity(marker).insert(Gilded);
+        if matches!(run.finale, Some(Finale::Opening(_))) {
+            commands
+                .entity(chest)
+                .insert(crate::go_anim::LocalLid::Opened);
+            commands.entity(marker).try_despawn();
+        }
+        (chest, marker)
+    } else {
+        let at = pos + Vec3::Y * 2.7;
+        let marker = units::spawn_object(commands, run.guid(), LIGHT, 2.0, at);
+        commands.entity(marker).insert(Beacon(at));
+        (
+            units::spawn_object(commands, run.guid(), DISPLAY, 1.45, pos),
+            marker,
+        )
+    };
     let pin = commands
         .spawn((
             super::RunEntity,
-            ChestPin(pos),
+            ChestPin(pos, lord),
             GlobalZIndex(395),
             Interaction::default(),
             Node {
@@ -102,9 +133,12 @@ pub(super) fn spawn(commands: &mut Commands, run: &mut Run, pos: Vec3, boss: &'s
             Visibility::Hidden,
         ))
         .id();
-    commands
-        .entity(chest)
-        .insert(BossChest { boss, marker, pin });
+    commands.entity(chest).insert(BossChest {
+        boss,
+        lord,
+        marker,
+        pin,
+    });
 }
 
 pub(super) fn glow(time: Res<Time>, mut lights: Query<(&Beacon, &mut Transform)>) {
@@ -136,17 +170,30 @@ pub(super) fn open_nearby(
     let Ok((player, tf)) = hero.single() else {
         return;
     };
-    if run.dead_t.is_some() || run.hp <= 0.0 {
+    if run.dead_t.is_some() || run.hp <= 0.0 || run.opening_chest() {
         return;
     }
     let clicked = settings.click_to_open_chest;
-    if clicked && !rig.click {
-        return;
-    }
     let mut targets: Vec<_> = chests
         .iter()
-        .filter(|(_, t, _)| hero::reach(tf.translation, t.translation) <= OPEN_RANGE)
         .filter_map(|(e, t, c)| {
+            let range = hero::reach(tf.translation, t.translation);
+            if c.lord {
+                // A deliberate click on the chest or its beacon also works
+                // with the optional manual chest preference turned on.
+                let aimed = rig.click
+                    && (pins.get(c.pin).is_ok_and(|i| *i != Interaction::None)
+                        || aim.0.is_some_and(|p| hero::reach(p, t.translation) <= 2.1));
+                return ((range <= LORD_RANGE && !clicked) || aimed).then_some((
+                    -2.,
+                    e,
+                    t.translation,
+                    c,
+                ));
+            }
+            if run.finale.is_some() || range > OPEN_RANGE || (clicked && !rig.click) {
+                return None;
+            }
             let d = if clicked && pins.get(c.pin).is_ok_and(|i| *i != Interaction::None) {
                 -1.0
             } else if clicked {
@@ -162,6 +209,10 @@ pub(super) fn open_nearby(
         targets.truncate(1);
     }
     for (_, entity, pos, chest) in targets {
+        if chest.lord {
+            ritual::start(&mut run);
+            break;
+        }
         commands.entity(entity).despawn();
         commands.entity(chest.marker).despawn();
         commands.entity(chest.pin).despawn();
@@ -186,7 +237,7 @@ pub(super) fn present_rewards(
     keys: Res<ButtonInput<KeyCode>>,
     mut next: ResMut<NextState<Phase>>,
 ) {
-    if run.dead_t.is_some() || run.hp <= 0.0 {
+    if run.dead_t.is_some() || run.hp <= 0.0 || run.finale.is_some() || run.won {
         return;
     }
     run.hold_levels = !run.training
@@ -488,9 +539,15 @@ mod tests {
             .model_path(DISPLAY)
             .unwrap()
             .ends_with("TreasureChest01.mdx"));
-        for id in [DISPLAY, LIGHT] {
+        for id in [DISPLAY, LIGHT, GOLD_BEAM] {
             let path = models.model_path(id).unwrap().replace(".mdx", ".m2");
             assert!(chain.read(&path).unwrap().starts_with(b"MD20"));
+        }
+        let path = models.model_path(DISPLAY).unwrap().replace(".mdx", ".m2");
+        let clips = benilla_formats::parse_m2_animations(&chain.read(&path).unwrap());
+        for (anim, ms) in [(0x94, 666), (0x95, 100)] {
+            let clip = clips.iter().find(|c| c.anim_id == anim).unwrap();
+            assert_eq!(clip.end_ms - clip.start_ms, ms);
         }
         assert!(chain.read(&format!("{PIN_ICON}.blp")).is_ok());
         let spells = benilla_formats::load_spell_catalog(&mut chain).unwrap();

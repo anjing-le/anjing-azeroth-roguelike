@@ -388,6 +388,7 @@ pub(super) fn drive_hero(
             let mut throttle = 1.;
             let playing = matches!(phase.get(), Phase::Playing | Phase::Portal)
                 && run.dead_t.is_none()
+                && !run.opening_chest()
                 && !loading.covering();
             let held_heading = tf.rotation * Vec3::NEG_Z;
             let orbit = rig.mode != CamMode::Fixed;
@@ -654,7 +655,7 @@ pub(super) fn place_camera(
 /// Damage the hero takes from one blow, after immunity, armour and the shield; returns what got
 /// through.
 pub(super) fn hurt_hero(run: &mut Run, source: Entity, raw: f32) -> f32 {
-    if run.immune_t > 0.0 || run.dead_t.is_some() {
+    if run.finale.is_some() || run.immune_t > 0.0 || run.dead_t.is_some() {
         return 0.0;
     }
     if raw > 0. {

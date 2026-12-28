@@ -154,29 +154,37 @@ impl Plugin for SurvivorsPlugin {
             .add_systems(
                 Update,
                 (
-                    (training::place, events::run, enemies::spawn_enemies).chain(),
-                    enemies::move_enemies,
-                    (zones::combat::wind_up, zones::combat::resolve).chain(),
-                    (apparitions::travel, abilities::cast_abilities).chain(),
-                    talents::pulse,
-                    talents::summon_tick,
-                    abilities::tick_areas,
-                    abilities::apply_hits,
                     (
-                        zones::combat::bolster,
-                        zones::combat::explosive,
-                        zones::combat::clear_glow,
+                        (training::place, events::run, enemies::spawn_enemies).chain(),
+                        enemies::move_enemies,
+                        (zones::combat::wind_up, zones::combat::resolve).chain(),
+                        (apparitions::travel, abilities::cast_abilities).chain(),
+                        talents::pulse,
+                        talents::summon_tick,
+                        abilities::tick_areas,
+                        abilities::apply_hits,
+                        enemies::drop_loot,
+                        endgame::secure_arena.run_if(chest::in_finale),
+                        (
+                            zones::combat::bolster,
+                            zones::combat::explosive,
+                            zones::combat::clear_glow,
+                        )
+                            .chain(),
+                        enemies::tick_marks,
                     )
-                        .chain(),
-                    enemies::tick_marks,
-                    enemies::drop_loot,
-                    companion::fetch,
-                    enemies::collect_gems,
+                        .chain()
+                        .run_if(not(chest::in_finale)),
+                    (companion::fetch, enemies::collect_gems)
+                        .chain()
+                        .run_if(not(chest::in_finale)),
+                    chest::advance,
                     chest::open_nearby,
+                    chest::loot_pose,
                     endgame::credit_cache,
                     endgame::rounds,
                     chest::present_rewards,
-                    hero::hero_vitals,
+                    hero::hero_vitals.run_if(not(chest::in_finale)),
                 )
                     .chain()
                     .after(WorldStage::Input)
@@ -223,6 +231,7 @@ impl Plugin for SurvivorsPlugin {
                     hud::icon_tooltip,
                     hud::hero_plate,
                     chest::pin_position,
+                    chest::cast_bar,
                     zones::ui::warnings,
                     minimap::map_buttons,
                     minimap::zone_text,
@@ -512,6 +521,8 @@ pub(super) struct DamageStat {
 pub(super) struct Run {
     journey: endgame::Journey,
     #[serde(default)]
+    finale: Option<chest::Finale>,
+    #[serde(default)]
     daily: Option<daily::Challenge>,
     difficulty: difficulty::Difficulty,
     #[serde(with = "resume::class")]
@@ -591,6 +602,7 @@ impl Default for Run {
     fn default() -> Self {
         Self {
             journey: default(),
+            finale: None,
             daily: None,
             difficulty: default(),
             class: &data::CLASSES[0],

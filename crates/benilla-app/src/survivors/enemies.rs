@@ -739,6 +739,8 @@ pub(super) fn drop_loot(
     mut account: ResMut<super::profile::AccountSave>,
 ) {
     let mut count = gems.iter().count();
+    // rounds() consumes the same stream for the persistent floor counter.
+    let mut remaining = run.journey.remaining;
     for d in drops.read() {
         if d.elite && super::rare::index(d.name).is_some() {
             super::rare::reward(&mut run, &mut account);
@@ -774,15 +776,17 @@ pub(super) fn drop_loot(
             run.boss_kills += 1;
             run.banners
                 .retain(|(n, _)| *n != Notice::Approaching(d.name));
-            run.banners.push_front((Notice::Slain(d.name), 2.5));
-            run.level_up();
+            let Some(boss) = chest::boss_drop(&mut run, d.name, &mut remaining) else {
+                continue;
+            };
+            run.banners.push_front((Notice::Slain(boss), 2.5));
             let arena = &data::MAPS[run.arena_index()];
-            chest::spawn(
-                &mut commands,
-                &mut run,
-                ground(&world, confine(arena, d.pos), d.pos.y),
-                d.name,
-            );
+            let pos = ground(&world, confine(arena, d.pos), d.pos.y);
+            chest::spawn(&mut commands, &mut run, pos, boss);
+            if run.finale.is_some() {
+                continue;
+            }
+            run.level_up();
         } else if rng.f32() < 0.015 {
             let heal = GemKind::Heal(30.0);
             spawn_gem(&mut commands, run.guid(), d.pos + Vec3::X * 0.8, heal);

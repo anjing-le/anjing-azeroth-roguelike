@@ -466,7 +466,7 @@ pub(super) fn compose(
     enemies: Query<(&Transform, &Enemy, Has<RareStar>)>,
     pickups: Query<(&Transform, &super::events::Pickup)>,
     sel: Res<super::Selection>,
-    chests: Query<&Transform, With<super::chest::BossChest>>,
+    chests: Query<(&Transform, &super::chest::BossChest)>,
     mut images: ResMut<Assets<Image>>,
     time: Res<Time<Real>>,
     mut next_at: Local<f32>,
@@ -635,6 +635,7 @@ pub(super) fn compose(
         let size = match token {
             0 => 25.,
             1 => 22.,
+            7 => 32.,
             _ => 18.,
         } * if map.big { 0.68 } else { 1. };
         let (offset, arrow) = marker_offset(off, size);
@@ -647,6 +648,7 @@ pub(super) fn compose(
         let (image, cell) = match token {
             0 => (&art.targets, 7),
             1 => (&art.targets, 0),
+            7 => (&art.poi, 0),
             _ => (&art.poi, usize::from(token - 2)),
         };
         blit(
@@ -697,8 +699,8 @@ pub(super) fn compose(
             },
         );
     }
-    for chest in &chests {
-        mark(chest.translation, 2);
+    for (tf, chest) in &chests {
+        mark(tf.translation, if chest.lord { 7 } else { 2 });
     }
     for (tf, en, _) in &enemies {
         if !en.dead && en.def.name == super::events::THIEF.name {

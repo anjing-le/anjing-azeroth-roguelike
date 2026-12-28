@@ -262,6 +262,29 @@ fn sync_wire_go_state(
     }
 }
 
+/// Offline chests have no network GUID index or wire edge. Keep the request
+/// on the entity so it also works when a saved chest streams in after its hero.
+#[derive(Component, Clone, Copy)]
+pub(crate) enum LocalLid {
+    Raise,
+    Opened,
+}
+
+impl GoAnim {
+    pub(crate) fn lid_raised(&self) -> bool {
+        self.armed_id == Some(0x95)
+    }
+}
+
+fn sync_local_lids(
+    mut lids: Query<(&LocalLid, &mut GoAnim), Or<(Added<GoAnim>, Changed<LocalLid>)>>,
+) {
+    for (lid, mut go) in &mut lids {
+        go.state = Some(GO_STATE_ACTIVE);
+        go.shown = matches!(lid, LocalLid::Raise).then_some(GO_STATE_READY);
+    }
+}
+
 /// Caller 2, the open-lock spell-go: a cast at an animated object opens it when the spell has an
 /// open-lock effect (`[spell+0xf4] ∈ {OPEN_LOCK, OPEN_LOCK_ITEM}`), whoever cast it.
 fn open_go_lid(
@@ -683,7 +706,7 @@ pub(crate) fn plugin(app: &mut App) {
             Update,
             (
                 (
-                    sync_wire_go_state,
+                    (sync_wire_go_state, sync_local_lids).chain(),
                     open_go_lid,
                     // After the selection writers, whose teardown can close the loot.
                     close_go_lid.after(crate::target::TargetUpdate),
@@ -828,7 +851,7 @@ mod tests {
         app.add_systems(
             Update,
             (
-                (arm_despawn_anim, retire_transient_anim),
+                (arm_despawn_anim, retire_transient_anim, sync_local_lids),
                 drive_go_anim,
                 release_despawn_pin,
                 record_dispatches,
@@ -934,6 +957,22 @@ mod tests {
             id,
             e.get::<AnimationPlayer>()?.animation(node)?.repeat_mode(),
         ))
+    }
+
+    #[test]
+    fn offline_lid_plays_open_once_and_a_restored_lid_stays_open() {
+        let (mut app, go) = crate_app(&[]);
+        app.update();
+        app.world_mut().entity_mut(go).insert(LocalLid::Raise);
+        app.update();
+        assert_eq!(armed(&app, go).unwrap().0, 0x94);
+        advance(&mut app, 700);
+        app.update();
+        assert!(app.world().get::<GoAnim>(go).unwrap().lid_raised());
+        let (mut app, go) = crate_app(&[]);
+        app.world_mut().entity_mut(go).insert(LocalLid::Opened);
+        app.update();
+        assert_eq!(armed(&app, go).unwrap().0, 0x95);
     }
 
     /// The door family is `flags` bit 0 clear, so arming by the loop bit would swing Close for

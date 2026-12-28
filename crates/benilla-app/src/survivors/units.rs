@@ -36,6 +36,7 @@ const FIELD_GO_STATE: u16 = 14;
 const FIELD_GO_TYPE: u16 = 21;
 /// `GAMEOBJECT_TYPE_GENERIC`: a model and nothing to use.
 const GO_TYPE_GENERIC: u32 = 5;
+const GO_TYPE_CHEST: u32 = 3;
 /// `GO_STATE_READY`.
 const GO_STATE_READY: u32 = 1;
 
@@ -121,6 +122,28 @@ pub(super) fn spawn_object(
     scale: f32,
     pos: Vec3,
 ) -> Entity {
+    spawn_go(commands, serial, display, scale, pos, GO_TYPE_GENERIC)
+}
+
+/// Only a CHEST (type 3) receives the engine's GameObject animation driver.
+pub(super) fn spawn_chest(
+    commands: &mut Commands,
+    serial: u64,
+    display: u32,
+    scale: f32,
+    pos: Vec3,
+) -> Entity {
+    spawn_go(commands, serial, display, scale, pos, GO_TYPE_CHEST)
+}
+
+fn spawn_go(
+    commands: &mut Commands,
+    serial: u64,
+    display: u32,
+    scale: f32,
+    pos: Vec3,
+    kind: u32,
+) -> Entity {
     let guid = HIGH_GAMEOBJECT | serial;
     let pairs = [
         (0, guid as u32),
@@ -129,7 +152,7 @@ pub(super) fn spawn_object(
         (4, scale.to_bits()),
         (FIELD_GO_DISPLAY, display),
         (FIELD_GO_STATE, GO_STATE_READY),
-        (FIELD_GO_TYPE, GO_TYPE_GENERIC),
+        (FIELD_GO_TYPE, kind),
     ];
     commands
         .spawn((

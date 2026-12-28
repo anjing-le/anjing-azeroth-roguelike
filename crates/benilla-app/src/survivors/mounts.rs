@@ -203,7 +203,10 @@ pub(super) fn travel(
     let Ok((h, mv)) = hero.single() else {
         return;
     };
-    let active = a.mounts.active(a.active_class).is_some() && r.dead_t.is_none() && r.hp > 0.;
+    let active = a.mounts.active(a.active_class).is_some()
+        && !r.opening_chest()
+        && r.dead_t.is_none()
+        && r.hp > 0.;
     // Slight hysteresis around melee range prevents flickering at the edge.
     let range = if r.ride.mounted { 3.6 } else { 5.2 };
     let close = active

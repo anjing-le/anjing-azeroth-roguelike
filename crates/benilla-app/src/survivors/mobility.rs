@@ -172,7 +172,11 @@ pub(super) fn cast_mobility(
     mut enemies: Query<(Entity, &Transform, &mut Enemy), Without<Hero>>,
     mut fx: Fx,
 ) {
-    if *phase.get() != Phase::Playing || run.dead_t.is_some() || time.delta_secs() <= 0. {
+    if *phase.get() != Phase::Playing
+        || run.finale.is_some()
+        || run.dead_t.is_some()
+        || time.delta_secs() <= 0.
+    {
         return;
     }
     let dt = time.delta_secs();

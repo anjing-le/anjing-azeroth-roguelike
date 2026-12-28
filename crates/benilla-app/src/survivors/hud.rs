@@ -1482,7 +1482,8 @@ pub(super) fn keys(
         }
         Phase::Playing => {
             if (keys.just_pressed(KeyCode::KeyP)
-                || (keys.just_pressed(KeyCode::Escape) && run.journey.floor == 0))
+                || (keys.just_pressed(KeyCode::Escape)
+                    && (run.journey.floor == 0 || run.finale.is_some())))
                 && run.dead_t.is_none()
             {
                 next.set(Phase::Paused);

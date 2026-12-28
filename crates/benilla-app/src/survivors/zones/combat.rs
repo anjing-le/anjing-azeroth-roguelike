@@ -455,7 +455,7 @@ pub(in crate::survivors) fn explosive(
     let Ok((player, h)) = hero.single() else {
         return;
     };
-    if !r.rules().explosive || r.dead_t.is_some() {
+    if r.finale.is_some() || !r.rules().explosive || r.dead_t.is_some() {
         return;
     }
     let now = r.elapsed;
@@ -521,7 +521,11 @@ pub(in crate::survivors) fn clear_glow(
 pub(in crate::survivors) fn tint(
     mut tints: ResMut<InstanceTints>,
     actors: Query<(&RigSkin, &Enemy, Option<&Boss>)>,
+    gilded: Query<&RigSkin, With<crate::survivors::chest::Gilded>>,
 ) {
+    for rig in &gilded {
+        tints.set(rig.slot, instance_tint::pack([255, 209, 90]));
+    }
     for (rig, e, b) in &actors {
         let color = if e.orb() {
             [255, 60, 15]

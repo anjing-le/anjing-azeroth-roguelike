@@ -1,4 +1,4 @@
-//! Only single-file SoundEntries rows. The title is the exact kit name used by
+//! Each title is the exact kit name used by
 //! the existing 2D SFX mixer. Check its MPQ path before enqueueing a sound so a
 //! partial or localized client simply omits missing lines.
 use super::{draft::Rarity, gear::Piece, profile::AccountSave, settings::SurvivorsSettings, Run};
@@ -14,6 +14,7 @@ impl Cue {
     }
 }
 const LEVEL: Cue = Cue("LEVELUPSOUND", r"Sound\Spells\LevelUp.wav");
+const PICK_LOCK: Cue = Cue("Item - Lockpick", r"Sound\Item\UseSounds\UseLockPick01.wav");
 const OPEN: Cue = Cue("ChestOpen", r"Sound\Doodad\ChestOpen.wav");
 const EPIC: Cue = Cue(
     "HolyImpactDDLow",
@@ -51,6 +52,7 @@ pub(super) struct Feedback {
     boss: Option<Cue>,
     pub level: bool,
     pub chest: bool,
+    pub unlocking: bool,
     card: Option<Rarity>,
     gear: Vec<Piece>,
     necklace: bool,
@@ -77,6 +79,7 @@ impl Feedback {
     fn empty(&self) -> bool {
         !self.level
             && !self.chest
+            && !self.unlocking
             && self.boss.is_none()
             && self.card.is_none()
             && self.gear.is_empty()
@@ -130,6 +133,7 @@ pub(super) fn drain(
         batch.boss,
         batch.level.then_some(LEVEL),
         batch.chest.then_some(OPEN),
+        batch.unlocking.then_some(PICK_LOCK),
         batch
             .card
             .map(|g| if g == Rarity::Legendary { ORANGE } else { EPIC }),
@@ -163,12 +167,23 @@ mod tests {
         let mut chain = benilla_formats::open_chain(&p).unwrap();
         let cat = benilla_formats::load_sound_kit_catalog(&mut chain).unwrap();
         let mut sources = std::collections::BTreeMap::new();
-        for cue @ Cue(name, path) in [LEVEL, OPEN, EPIC, ORANGE, TREASURE]
+        for cue @ Cue(name, path) in [LEVEL, OPEN, EPIC, ORANGE, TREASURE, PICK_LOCK]
             .into_iter()
             .chain(VOICES.iter().map(|r| r.1))
         {
             let kit = cat.by_name(name).unwrap();
-            assert_eq!(kit.files.len(), 1);
+            assert_eq!(kit.files.len(), if name == PICK_LOCK.0 { 3 } else { 1 });
+            for (variant, _) in &kit.files[1..] {
+                let wav = chain.read(variant).unwrap();
+                assert!(
+                    kira::sound::static_sound::StaticSoundData::from_cursor(std::io::Cursor::new(
+                        wav
+                    ))
+                    .unwrap()
+                    .num_frames()
+                        > 0
+                );
+            }
             assert_eq!(kit.files[0].0, path);
             assert_eq!(cue.resolve(&chain).unwrap().0, name);
             let wav = chain.read(path).unwrap();
@@ -195,7 +210,7 @@ mod tests {
             .resolve(&chain)
             .is_none());
         eprintln!(
-            "survivors: decoded {} voices + 5 SFX from {sources:?}",
+            "survivors: decoded {} voices + 6 SFX kits from {sources:?}",
             VOICES.len()
         );
     }

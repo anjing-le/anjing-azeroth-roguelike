@@ -143,6 +143,13 @@ impl Snapshot {
                 .iter()
                 .all(|(_, n)| (1..=data::MAX_PASSIVE_LEVEL).contains(n))
             && r.bonuses.gear.valid()
+            && (r.finale.is_none()
+                || self
+                    .chests
+                    .iter()
+                    .filter(|(_, name)| chest::lord(self.map) == Some(name.as_str()))
+                    .count()
+                    == 1)
             && self
                 .chests
                 .iter()
@@ -633,6 +640,25 @@ fn restore(
     [body.vy, body.air] = save.jump;
     let serial = run.next_guid;
     *run = save.run;
+    // A v0.3 checkpoint may already contain the unopened regional cache.
+    if run.finale.is_none()
+        && !run.journey.cleared
+        && run.journey.floor == 0
+        && save
+            .chests
+            .iter()
+            .any(|(_, name)| chest::lord(save.map) == Some(name.as_str()))
+    {
+        run.finale = Some(chest::Finale::Approach);
+    }
+    if run.finale.is_some() {
+        save.mobs.clear();
+        save.warnings.clear();
+        save.totems.clear();
+        save.areas.clear();
+        save.projections.clear();
+        save.flights.clear();
+    }
     run.next_guid = serial;
     run.version = run.version.wrapping_add(1);
     time.set_relative_speed(run.difficulty.speed());
