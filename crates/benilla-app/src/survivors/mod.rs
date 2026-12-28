@@ -181,7 +181,7 @@ impl Plugin for SurvivorsPlugin {
                 Update,
                 (
                     (
-                        (training::place, events::run, enemies::spawn_enemies).chain(),
+                        (training::place, events::run, chest::spawn_world_chests, enemies::spawn_enemies).chain(),
                         enemies::move_enemies,
                         (zones::combat::wind_up, zones::combat::resolve).chain(),
                         (apparitions::travel, abilities::cast_abilities).chain(),
@@ -545,6 +545,7 @@ fn finish_setup(mut run: ResMut<Run>) {
         run.hp = run.stats().max_hp * run.starting_health;
         run.awaiting_move = !run.training && run.elapsed == 0.0;
         run.chat_log.clear();
+        run.chat_text.clear();
         run.chat_ver = run.chat_ver.wrapping_add(1);
         run.fresh = false;
     }
@@ -603,6 +604,18 @@ pub(super) struct Run {
     mobile: mobility::MobilityState,
     pub pending_levels: u32,
     pub pending_chests: u32,
+    #[serde(default)]
+    pub pending_relic_chests: u32,
+    #[serde(default)]
+    pub world_chests_spawned: bool,
+    #[serde(default)]
+    pub world_chests_left: u32,
+    #[serde(default)]
+    pub level_might: f32,
+    #[serde(default)]
+    pub level_hp: f32,
+    #[serde(default)]
+    pub level_regen: f32,
     pub hold_levels: bool,
     /// Early automatic drafts are spaced out. Manual banking can always override.
     #[serde(default)]
@@ -657,6 +670,8 @@ pub(super) struct Run {
     #[serde(skip)]
     pub chat_log: std::collections::VecDeque<Notice>,
     #[serde(skip)]
+    pub chat_text: std::collections::VecDeque<(String, Color)>,
+    #[serde(skip)]
     pub chat_ver: u32,
     #[serde(skip)]
     pub banners: std::collections::VecDeque<(Notice, f32)>,
@@ -695,6 +710,12 @@ impl Default for Run {
             mobile: mobility::MobilityState::default(),
             pending_levels: 0,
             pending_chests: 0,
+            pending_relic_chests: 0,
+            world_chests_spawned: false,
+            world_chests_left: 0,
+            level_might: 0.0,
+            level_hp: 0.0,
+            level_regen: 0.0,
             hold_levels: false,
             auto_level_at: 0.,
             boss_kills: 0,
@@ -728,6 +749,7 @@ impl Default for Run {
             version: 0,
             awaiting_move: false,
             chat_log: default(),
+            chat_text: default(),
             chat_ver: 0,
             banners: default(),
         }
@@ -811,6 +833,10 @@ impl Run {
                 Stat::Crit => s.crit += v,
             }
         }
+        // Base per-level hero growth (1:1 Azeroth Survivors: +3% dmg, +11 HP, +0.08 HP/s per level).
+        s.might += self.level_might;
+        s.max_hp += self.level_hp;
+        s.regen += self.level_regen;
         self.bonuses.apply(&mut s);
         if self.counter.1 > self.elapsed {
             s.combat.flat += self.counter.0;
@@ -858,6 +884,14 @@ impl Run {
         self.chat_ver = self.chat_ver.wrapping_add(1);
     }
 
+    pub fn push_chat_line(&mut self, line: impl Into<String>, color: Color) {
+        if self.chat_text.len() >= 6 {
+            self.chat_text.pop_front();
+        }
+        self.chat_text.push_back((line.into(), color));
+        self.chat_ver = self.chat_ver.wrapping_add(1);
+    }
+
     pub fn announce(&mut self, notice: Notice, seconds: f32) {
         self.sounds.drop(notice);
         self.banners.push_back((notice, seconds));
@@ -868,6 +902,15 @@ impl Run {
         self.sounds.level = true;
         self.level += 1;
         self.pending_levels += 1;
+        self.level_might += 0.03;
+        self.level_hp += 11.0;
+        self.level_regen += 0.08;
+        let cap = self.stats().max_hp;
+        self.hp = (self.hp + 11.0).min(cap);
+        self.push_chat_line(
+            "你获得了 +3% 伤害、+11 最大生命值和每秒 +0.08 生命值。",
+            Color::srgb(0.96, 0.92, 0.46),
+        );
         if self.level == mobility::LEARN_LEVEL {
             if let Some(m) = mobility::for_class(self.class.id) {
                 self.announce(Notice::Learn(m.name), 4.0);

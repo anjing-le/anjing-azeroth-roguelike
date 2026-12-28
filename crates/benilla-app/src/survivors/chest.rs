@@ -24,6 +24,14 @@ const LIGHT: u32 = 426;
 const GOLD_BEAM: u32 = 3272; // UtherShrineLightBeam
 const LORD_RANGE: f32 = 3.35;
 
+const WORLD_CHEST_COUNT: u32 = 20;
+const WORLD_OPEN_RANGE: f32 = 2.6;
+
+#[derive(Component)]
+pub(super) struct WorldChest {
+    marker: Entity,
+}
+
 #[derive(Component)]
 pub(super) struct BossChest {
     pub boss: &'static str,
@@ -159,6 +167,46 @@ fn heal(run: &mut Run) -> f32 {
     run.hp - before
 }
 
+/// Scatter 20 ornate world chests across the arena when a real run starts (1:1 Azeroth Survivors).
+pub(super) fn spawn_world_chests(
+    mut commands: Commands,
+    mut run: ResMut<Run>,
+    mut rng: ResMut<Rng>,
+    selection: Res<Selection>,
+    world: super::zones::ground::Ground,
+) {
+    if run.training || run.world_chests_spawned || run.dead_t.is_some() {
+        return;
+    }
+    run.world_chests_spawned = true;
+    let map = selection.stage_def();
+    let center = hero::arena(map);
+    let max_r = (map.leash * 0.88).max(16.);
+    let min_r = 9.0f32.min(max_r * 0.4);
+    let mut placed: Vec<Vec3> = Vec::new();
+    for _ in 0..WORLD_CHEST_COUNT * 12 {
+        if placed.len() >= WORLD_CHEST_COUNT as usize {
+            break;
+        }
+        let angle = rng.range(0., std::f32::consts::TAU);
+        let dist = min_r + (max_r - min_r) * rng.f32().sqrt();
+        let mut p = center + Vec3::new(angle.cos() * dist, 0., angle.sin() * dist);
+        if placed.iter().any(|o| hero::reach(*o, p) < 6.5) {
+            continue;
+        }
+        let Some(h) = world.terrain_height_under(p) else {
+            continue;
+        };
+        p.y = h;
+        let marker = units::spawn_object(&mut commands, run.guid(), LIGHT, 1.35, p + Vec3::Y * 2.1);
+        commands.entity(marker).insert(Beacon(p + Vec3::Y * 2.1));
+        let chest = units::spawn_object(&mut commands, run.guid(), DISPLAY, 1.05, p);
+        commands.entity(chest).insert(WorldChest { marker });
+        placed.push(p);
+    }
+    run.world_chests_left = placed.len() as u32;
+}
+
 pub(super) fn open_nearby(
     mut commands: Commands,
     mut run: ResMut<Run>,
@@ -168,6 +216,7 @@ pub(super) fn open_nearby(
     selection: Res<Selection>,
     hero: Query<(Entity, &Transform), With<Hero>>,
     chests: Query<(Entity, &Transform, &BossChest)>,
+    world_chests: Query<(Entity, &Transform, &WorldChest), Without<BossChest>>,
     pins: Query<&Interaction, With<ChestPin>>,
     mut fx: Fx,
     mut opened: MessageWriter<BossChestOpened>,
@@ -177,6 +226,20 @@ pub(super) fn open_nearby(
     };
     if run.dead_t.is_some() || run.hp <= 0.0 || run.opening_chest() {
         return;
+    }
+    // World chests open smoothly on walk-over and queue a 3-pick relic draft.
+    if !run.awaiting_move && run.finale.is_none() {
+        for (entity, t, wc) in &world_chests {
+            if hero::reach(tf.translation, t.translation) <= WORLD_OPEN_RANGE {
+                commands.entity(entity).despawn();
+                commands.entity(wc.marker).despawn();
+                run.world_chests_left = run.world_chests_left.saturating_sub(1);
+                run.pending_relic_chests += 1;
+                run.sounds.chest = true;
+                fx.impact(player, 774);
+                break;
+            }
+        }
     }
     let clicked = settings.click_to_open_chest;
     let mut targets: Vec<_> = chests
@@ -256,6 +319,7 @@ pub(super) fn present_rewards(
     }
     if run.hunt.pending > 0
         || run.pending_chests > 0
+        || run.pending_relic_chests > 0
         || (run.pending_levels > 0 && !run.hold_levels)
     {
         next.set(Phase::LevelUp);

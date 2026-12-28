@@ -223,24 +223,60 @@ fn sigil(key: &str) -> Option<Relic> {
 }
 
 fn add(b: &mut RunBonuses, (stat, v): (Boon, u8)) {
-    let pct = f32::from(v) / 100.;
+    add_scaled(b, (stat, v), 1.0);
+}
+
+fn add_scaled(b: &mut RunBonuses, (stat, v): (Boon, u8), factor: f32) {
+    let scaled = f32::from(v) * factor;
+    let pct = scaled / 100.;
     match stat {
         Repeat => b.combat.repeat += pct,
         CritDamage => b.combat.crit_bonus += pct,
         Elite => b.combat.elite_damage += pct,
-        Targets => b.combat.extra_targets += usize::from(v),
+        Targets => b.combat.extra_targets += scaled.round().max(1.) as usize,
         Luck => b.luck += pct,
         Might => b.combat.independent += pct,
         MaxHp => b.max_hp += pct,
         Speed => b.speed += pct,
-        Regen => b.regen += f32::from(v),
+        Regen => b.regen += scaled,
         Haste => b.haste += pct,
         Area => b.area += pct,
         Magnet => b.magnet += pct,
         Growth => b.growth += pct,
-        Armor => b.armor += f32::from(v),
+        Armor => b.armor += scaled,
         Crit => b.crit += pct,
     }
+}
+
+fn label_scaled(lang: Locale, (s, v): (Boon, u8), factor: f32) -> String {
+    let shown = (f32::from(v) * factor).round().max(1.) as u32;
+    let name = match s {
+        Repeat => ("Double cast", "二次释放"),
+        CritDamage => ("Critical damage", "暴击伤害"),
+        Elite => ("Elite & boss damage", "精英与首领伤害"),
+        Targets => ("Extra targets", "目标数"),
+        Luck => ("Card luck", "选卡幸运"),
+        Might => ("Damage", "伤害"),
+        MaxHp => ("Max HP", "最大生命值"),
+        Speed => ("Speed", "移动速度"),
+        Regen => ("HP/s", "每秒恢复生命"),
+        Haste => ("Cooldown speed", "冷却恢复"),
+        Area => ("Area", "效果范围"),
+        Magnet => ("Pickup range", "拾取范围"),
+        Growth => ("Experience", "经验获取"),
+        Armor => ("Armor", "护甲"),
+        Crit => ("Crit chance", "暴击几率"),
+    };
+    format!(
+        "+{}{} {}",
+        shown,
+        if matches!(s, Regen | Armor | Targets) {
+            ""
+        } else {
+            "%"
+        },
+        text(lang, name),
+    )
 }
 
 fn label(lang: Locale, (s, v): (Boon, u8)) -> String {
@@ -363,10 +399,28 @@ impl Relic {
         text(lang, desc).into()
     }
 
+    pub(in crate::survivors) fn scaled_effect(self, factor: f32, lang: Locale) -> String {
+        if let Some(c) = self.charm() {
+            return format!(
+                "{}\n{}",
+                label_scaled(lang, c.2, factor),
+                label_scaled(lang, c.3, factor)
+            );
+        }
+        let base = self.effect(lang);
+        let bonus = (12. * factor).round() as u32;
+        if lang.zh() {
+            format!("+{bonus}% 对应法术伤害\n{base}\n等级 8 时额外 +1 目标")
+        } else {
+            format!("+{bonus}% spell damage\n{base}\n+1 extra target at Lv 8")
+        }
+    }
+
     pub(in crate::survivors) fn apply(self, run: &mut Run) -> bool {
         if !run.bonuses.gear.relics.insert(self) {
             return false;
         }
+        run.bonuses.gear.relic_ranks.entry(self).or_insert(1);
         let max = run.stats().max_hp;
         if let Some(c) = self.charm() {
             add(&mut run.bonuses, c.2);
@@ -377,6 +431,37 @@ impl Relic {
         run.hp += run.stats().max_hp - max;
         run.version += 1;
         true
+    }
+
+    /// Acquire or infinitely upgrade a relic from a world chest 3-pick draft (1:1 Azeroth Survivors).
+    pub(in crate::survivors) fn upgrade(self, run: &mut Run, factor: f32) -> u8 {
+        let first = run.bonuses.gear.relics.insert(self);
+        let rank = {
+            let entry = run.bonuses.gear.relic_ranks.entry(self).or_insert(0);
+            *entry = entry.saturating_add(1);
+            *entry
+        };
+        let max = run.stats().max_hp;
+        if let Some(c) = self.charm() {
+            add_scaled(&mut run.bonuses, c.2, factor);
+            add_scaled(&mut run.bonuses, c.3, factor);
+        } else if let Some(d) = self.skill() {
+            run.bonuses.gear.mutations.insert(d.spell, SIGILS[self.0].2);
+            *run.bonuses
+                .enhancements
+                .entry(d.key.to_owned())
+                .or_default() += if first { 0.12 } else { 0.14 } * factor;
+            if rank == 8 {
+                *run.bonuses
+                    .talents
+                    .spell_targets
+                    .entry(d.key.to_owned())
+                    .or_default() += 1;
+            }
+        }
+        run.hp += (run.stats().max_hp - max).max(0.);
+        run.version += 1;
+        rank
     }
     pub(in crate::survivors) fn valid(self) -> bool {
         self.0 < TOTAL
@@ -419,6 +504,47 @@ pub(in crate::survivors) fn boss_relics(
 ) -> [Option<Relic>; 2] {
     let first = guaranteed_sigil(run, a).or_else(|| choose(run, a, rng, true, None));
     [first, choose(run, a, rng, false, first)]
+}
+
+/// Pick 3 distinct relics (class necklaces for learned spells, owned relics to infinitely upgrade,
+/// or new rings/trinkets) for a world chest 3-pick draft.
+pub(in crate::survivors) fn chest_relic_choices(run: &Run, rng: &mut Rng) -> Vec<Relic> {
+    let mut pool: Vec<Relic> = Vec::new();
+    // Class sigils matching currently learned spells (can upgrade infinitely).
+    for o in &run.abilities {
+        if let Some(s) = sigil(o.def.key) {
+            if !pool.contains(&s) {
+                pool.push(s);
+            }
+        }
+    }
+    // Existing owned charms (can upgrade infinitely).
+    for r in run.bonuses.gear.relic_list() {
+        if r.charm().is_some() && !pool.contains(&r) {
+            pool.push(r);
+        }
+    }
+    // New charms (rings, trinkets, general necks) so early chests always offer fresh choices.
+    let owned_charms = run
+        .bonuses
+        .gear
+        .relic_list()
+        .into_iter()
+        .filter(|r| r.charm().is_some())
+        .count();
+    if owned_charms < 6 || pool.len() < 3 {
+        for i in SIGILS.len()..TOTAL {
+            let r = Relic(i);
+            if !pool.contains(&r) {
+                pool.push(r);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    while out.len() < 3 && !pool.is_empty() {
+        out.push(pool.swap_remove(rng.index(pool.len())));
+    }
+    out
 }
 
 /// Prefer learned spells. When all of those have a necklace, grant a usable

@@ -2,7 +2,7 @@
 //! Keep the normal in-world player and camera for both the lobby and the dressing room.
 #[path = "armory_ui.rs"]
 mod armory_ui;
-pub(super) use armory_ui::Room;
+pub(in crate::survivors) use armory_ui::{traits as race_traits, Room};
 #[path = "dps.rs"]
 mod dps;
 pub(super) use dps::top_skill;
@@ -142,6 +142,7 @@ impl LobbyCatalog {
             && self.zones.iter().any(|z| z.map == map && z.unlocked)
     }
 }
+#[allow(dead_code)]
 fn level_range(map: usize) -> (u32, u32) {
     let r = data::roster(map);
     let mut levels = r.enemies.iter().chain(&r.bosses).map(|e| e.level);
@@ -757,7 +758,7 @@ fn build_menu(
                                     frame(rect(w - SIDE - 18., 87., SIDE, PANEL_H)),
                                 ))
                                 .with_children(|right| {
-                                    zone_panel(right, t, &zones, &selection, lobby.page);
+                                    zone_panel(right, t, &zones, &selection, &account, lobby.page);
                                 });
                             }
                             Some(tab) => {
@@ -944,40 +945,47 @@ fn class_panel(
     zones: &LobbyCatalog,
     spells: Option<&crate::ui_action::Spells>,
 ) {
-    heading(ui, t, t.t("Choose a class", "选择职业"));
+    heading(ui, t, t.t("Class", "职业"));
     for (i, c) in data::CLASSES.iter().enumerate() {
         let active = sel.class == Some(i);
         let col = hud::rgb(c.color);
-        let edge = if active { GOLD } else { LINE };
+        let edge = if active { col.mix(&GOLD, 0.4) } else { LINE };
         ui.spawn((
             Button,
             MenuAction::Class(i),
-            Skin::Tooltip,
             Hot(edge),
             Node {
                 border: UiRect::all(px(if active { 2. } else { 1. })),
+                border_radius: BorderRadius::all(px(6.)),
                 ..rect(
                     17. + (i % 3) as f32 * 89.,
-                    56. + (i / 3) as f32 * 75.,
+                    54. + (i / 3) as f32 * 76.,
                     84.,
-                    70.,
+                    71.,
                 )
             },
             BorderColor::all(edge),
             BackgroundColor(if active {
-                col.with_alpha(0.23)
+                col.with_alpha(0.24)
             } else {
-                Color::srgba(0., 0., 0., 0.44)
+                Color::srgba(0.04, 0.03, 0.03, 0.72)
             }),
+            BoxShadow::new(
+                if active { col.with_alpha(0.55) } else { Color::NONE },
+                px(0.),
+                px(0.),
+                px(1.),
+                px(10.),
+            ),
         ))
         .with_children(|b| {
-            atlas(b, rect(20., 3., 42., 42.), &t.art.classes, class_tc(c.id));
+            atlas(b, rect(17., 3., 48., 48.), &t.art.classes, class_tc(c.id));
             label(
                 b,
                 t,
-                center(rect(0., 46., 80., 19.)),
+                center(rect(0., 51., 82., 18.)),
                 t.lang.class(c),
-                13.,
+                12.5,
                 if active { GOLD } else { col },
             );
         });
@@ -987,63 +995,55 @@ fn class_panel(
     label(
         ui,
         t,
-        rect(19., 293., 143., 30.),
+        rect(19., 292., SIDE - 38., 26.),
         t.lang.class(class),
-        21.,
+        20.,
         hud::rgb(class.color),
     );
     label(
         ui,
         t,
-        Node {
-            justify_content: JustifyContent::FlexEnd,
-            ..rect(138., 294., 139., 28.)
-        },
-        format!("{}  {:.0}", t.t("Base HP", "基础生命"), stats.max_hp),
-        15.,
-        GREEN,
-    );
-    label(
-        ui,
-        t,
-        rect(19., 327., SIDE - 40., 48.),
+        rect(19., 319., SIDE - 40., 40.),
         class_intro(class, t.lang),
-        14.,
+        13.,
         PALE,
     );
     let first = data::ability(class.start);
-    label(
-        ui,
-        t,
-        rect(19., 377., SIDE - 38., 23.),
-        format!(
-            "{}  {}",
-            t.t("Starts with", "初始技能"),
-            hud::ability_name(first, spells, t.lang)
+    let open = zones.rows().iter().filter(|r| r.unlocked).count();
+    let all_zones = zones.rows().len();
+    for (idx, (cap, val)) in [
+        (t.t("Health", "生命值"), format!("{:.0}", stats.max_hp)),
+        (
+            t.t("Starter", "初始技能"),
+            hud::ability_name(first, spells, t.lang),
         ),
-        14.,
-        GOLD,
-    );
-    let total = zones.rows().iter().filter(|r| r.unlocked).count();
+        (t.t("Zones", "已开放区域"), format!("{open}/{all_zones}")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = 16. + idx as f32 * 90.;
+        ui.spawn((
+            Node {
+                border: UiRect::all(px(1.)),
+                border_radius: BorderRadius::all(px(5.)),
+                ..rect(x, 366., 85., 54.)
+            },
+            BackgroundColor(Color::srgba(0.05, 0.04, 0.04, 0.78)),
+            BorderColor::all(LINE.with_alpha(0.55)),
+        ))
+        .with_children(|card| {
+            label(card, t, rect(6., 4., 73., 16.), cap, 11., MUTE);
+            label(card, t, rect(6., 22., 73., 26.), val, 13.5, GOLD);
+        });
+    }
+    line(ui, 17., 429., SIDE - 36.);
     label(
         ui,
         t,
-        rect(19., 402., SIDE - 38., 21.),
-        format!("{}  {total}", t.t("Open zones", "已开放区域")),
-        14.,
-        MUTE,
-    );
-    line(ui, 17., 432., SIDE - 36.);
-    label(
-        ui,
-        t,
-        rect(19., 436., SIDE - 40., 27.),
-        format!(
-            "{}   ·   {}",
-            t.t("Spellbook", "职业法术"),
-            class.pool.len()
-        ),
-        16.,
+        rect(19., 434., SIDE - 40., 24.),
+        format!("{}   ·   {}", t.t("Spell Pool", "法术池"), class.pool.len()),
+        15.,
         GOLD,
     );
     let cols = class.pool.len().div_ceil(2).max(5);
@@ -1084,15 +1084,15 @@ fn zone_panel(
     t: Theme,
     catalog: &LobbyCatalog,
     sel: &Selection,
+    account: &AccountSave,
     page: usize,
 ) {
-    heading(ui, t, t.t("Battlegrounds", "选择区域"));
+    heading(ui, t, t.t("Zones", "区域"));
     let rows = catalog.rows();
     let count = rows.len().div_ceil(PAGE).max(1);
     for (i, z) in rows.iter().skip(page * PAGE).take(PAGE).enumerate() {
         let cur = sel.map == z.map;
         let edge = if cur { GOLD } else { Color::NONE };
-        let (lo, hi) = level_range(z.map);
         let color = if !z.unlocked {
             MUTE
         } else if cur {
@@ -1100,6 +1100,10 @@ fn zone_panel(
         } else {
             PALE
         };
+        let cleared_rank = super::gear::loot_table::ZONES
+            .iter()
+            .find(|zd| zd.name.0 == data::MAPS[z.map].name)
+            .and_then(|zd| account.max_heroic_by_zone.get(zd.key).copied());
         ui.spawn((
             Button,
             MenuAction::Map(z.map),
@@ -1107,40 +1111,85 @@ fn zone_panel(
             BorderColor::all(edge),
             Node {
                 border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(px(4.)),
                 ..rect(14., 54. + i as f32 * 34., SIDE - 30., 32.)
             },
             BackgroundColor(if cur {
-                Color::srgba(0.49, 0.25, 0.06, 0.61)
+                Color::srgba(0.49, 0.25, 0.06, 0.65)
             } else {
-                Color::srgba(0., 0., 0., if i % 2 == 0 { 0.4 } else { 0.15 })
+                Color::srgba(0., 0., 0., if i % 2 == 0 { 0.42 } else { 0.18 })
             }),
         ))
         .with_children(|b| {
             label(
                 b,
                 t,
-                rect(10., 0., 190., 30.),
+                rect(10., 0., 178., 30.),
                 t.lang.map(&data::MAPS[z.map]),
-                15.,
+                14.5,
                 color,
             );
-            label(
-                b,
-                t,
-                Node {
+            if !z.unlocked {
+                label(
+                    b,
+                    t,
+                    Node {
+                        justify_content: JustifyContent::FlexEnd,
+                        ..rect(191., 0., 65., 30.)
+                    },
+                    t.t("Locked", "未解锁"),
+                    12.5,
+                    RED,
+                );
+            } else if super::zones::hall(z.map) {
+                label(
+                    b,
+                    t,
+                    Node {
+                        justify_content: JustifyContent::FlexEnd,
+                        ..rect(191., 0., 65., 30.)
+                    },
+                    t.t("Endless", "无尽"),
+                    12.5,
+                    GOLD,
+                );
+            } else {
+                // 6 completion dots (Normal + Heroic I..V) matching Azeroth Survivors zone list.
+                b.spawn(Node {
+                    column_gap: px(4.),
+                    align_items: AlignItems::Center,
                     justify_content: JustifyContent::FlexEnd,
-                    ..rect(191., 0., 65., 30.)
-                },
-                if super::zones::hall(z.map) && z.unlocked {
-                    t.t("Endless", "无尽").into()
-                } else if z.unlocked {
-                    format!("{lo}-{hi}")
-                } else {
-                    t.t("Locked", "未解锁").into()
-                },
-                13.,
-                if z.unlocked { MUTE } else { RED },
-            );
+                    ..rect(184., 0., 74., 30.)
+                })
+                .with_children(|dots| {
+                    for rank in 0u8..6 {
+                        let done = cleared_rank.is_some_and(|c| c >= rank);
+                        dots.spawn((
+                            Node {
+                                width: px(8.),
+                                height: px(8.),
+                                border_radius: BorderRadius::MAX,
+                                border: UiRect::all(px(1.)),
+                                ..default()
+                            },
+                            BackgroundColor(if done {
+                                if rank == 0 {
+                                    GOLD
+                                } else {
+                                    Color::srgb(0.95, 0.36, 0.20)
+                                }
+                            } else {
+                                Color::srgba(0.28, 0.26, 0.24, 0.65)
+                            }),
+                            BorderColor::all(if done {
+                                GOLD.with_alpha(0.75)
+                            } else {
+                                Color::srgba(1., 1., 1., 0.14)
+                            }),
+                        ));
+                    }
+                });
+            }
         });
     }
     if count > 1 {

@@ -322,7 +322,7 @@ pub(super) fn deal_cards(
                     ),
                 ))
                 .with_children(|s| {
-                    s.spawn((
+                    let inner = (
                         Node {
                             width: Val::Percent(100.0),
                             height: Val::Percent(100.0),
@@ -333,8 +333,12 @@ pub(super) fn deal_cards(
                             color: Color::srgba(0.0, 0.0, 0.0, 0.6),
                             ..default()
                         },
-                        SpellIcon(card.spell),
-                    ));
+                    );
+                    if let Some(disp) = card.item_icon {
+                        s.spawn((inner, hud::ItemIcon(disp)));
+                    } else {
+                        s.spawn((inner, SpellIcon(card.spell)));
+                    }
                 });
                 // Rarity subtitle right above the spell name.
                 c.spawn(hud::centered_bundle(
@@ -366,23 +370,43 @@ pub(super) fn deal_cards(
                     if phone { 17. } else { 12.5 },
                     Color::srgb(0.68, 0.66, 0.60),
                 ));
-                // Clean headline green stat line for spell upgrades (1:1 Azeroth Survivors).
-                if let Some((stat, n)) = roll.affixes.entries().next() {
-                    let (label, ink) = badge(stat, n, *lang);
-                    c.spawn((
-                        Node {
-                            margin: UiRect::vertical(px(4.)),
-                            ..default()
-                        },
-                        hud::centered_bundle(f, label, if phone { 20. } else { 16.5 }, ink),
-                    ));
+                // For new spells, show description first and green rarity bonus below (1:1 Azeroth Survivors).
+                // For upgrades, show the big green single affix right at the top.
+                let is_new_spell = matches!(choice, hud::Choice::NewAbility(_));
+                if !is_new_spell {
+                    if let Some((stat, n)) = roll.affixes.entries().next() {
+                        let (label, ink) = badge(stat, n, *lang);
+                        c.spawn((
+                            Node {
+                                margin: UiRect::vertical(px(4.)),
+                                ..default()
+                            },
+                            hud::centered_bundle(f, label, if phone { 20. } else { 16.5 }, ink),
+                        ));
+                    }
                 }
                 c.spawn(hud::centered_bundle(
                     f,
                     card.desc,
                     if phone { 15. } else { 13. },
-                    Color::srgb(0.88, 0.86, 0.80),
+                    if matches!(choice, hud::Choice::Relic(_)) {
+                        Color::srgb(0.24, 0.96, 0.42)
+                    } else {
+                        Color::srgb(0.88, 0.86, 0.80)
+                    },
                 ));
+                if is_new_spell {
+                    if let Some((stat, n)) = roll.affixes.entries().next() {
+                        let (label, ink) = badge(stat, n, *lang);
+                        c.spawn((
+                            Node {
+                                margin: UiRect::top(px(6.)),
+                                ..default()
+                            },
+                            hud::centered_bundle(f, label, if phone { 18. } else { 15. }, ink),
+                        ));
+                    }
+                }
                 // Bottom divider & slot/empowerment footer pinned to card base.
                 c.spawn((
                     Node {
@@ -994,7 +1018,7 @@ mod tests {
                 .position(|c| matches!(c, hud::Choice::NewAbility(_)))
                 .unwrap();
             let before = o.rolled(first).affixes;
-            assert!(before.entries().count() > 0);
+            assert_eq!(before.entries().count(), usize::from(tier > Common));
             hud::pick(first, &mut r, &mut o, &mut rng, &mut next);
             assert_eq!(r.abilities[0].affixes, before);
             let key = r.abilities[0].def.key;

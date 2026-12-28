@@ -532,7 +532,7 @@ fn gear_slot(ui: &mut ChildSpawnerCommands, icons: &OutfitIcons, i: usize, node:
 }
 
 // These are Classic racial descriptions. Combat effects are not awarded simply by visiting the UI.
-fn traits(race: u8, lang: Locale) -> [(&'static str, &'static str); 3] {
+pub(in crate::survivors) fn traits(race: u8, lang: Locale) -> [(&'static str, &'static str); 3] {
     let rows = match race {
         1 => [
             ("Perception", "感知", "Detect stealth", "提高潜行侦测能力"),
@@ -794,6 +794,41 @@ pub(super) fn hero_panel(
         18.,
     );
     let width = (w - 16.).min(524.);
+    // Collection progress bar (1:1 Azeroth Survivors: "收藏  X / 63").
+    let collected = profile.collected_gear.len();
+    let total_gear = 63usize;
+    let bar_w = width - 16.;
+    ui.spawn(rect(cx - bar_w * 0.5, 344., bar_w, 26.))
+        .with_children(|col| {
+            label(col, t, rect(0., 0., 120., 16.), t.t("Collection", "收藏"), 12., MUTE);
+            label(
+                col,
+                t,
+                Node {
+                    justify_content: JustifyContent::FlexEnd,
+                    ..rect(bar_w - 90., 0., 90., 16.)
+                },
+                format!("{collected} / {total_gear}"),
+                12.,
+                GOLD,
+            );
+            col.spawn((
+                Node {
+                    border_radius: BorderRadius::all(px(2.)),
+                    ..rect(0., 18., bar_w, 5.)
+                },
+                BackgroundColor(Color::srgba(0.14, 0.12, 0.10, 0.9)),
+            ))
+            .with_child((
+                Node {
+                    width: Val::Percent((collected as f32 / total_gear as f32 * 100.).clamp(0., 100.)),
+                    height: Val::Percent(100.),
+                    border_radius: BorderRadius::all(px(2.)),
+                    ..default()
+                },
+                BackgroundColor(GOLD),
+            ));
+        });
     // Compact green stat summary of currently equipped gear (1:1 Azeroth Survivors lobby).
     let gear_summary = {
         let mut b = super::super::RunBonuses::default();
@@ -879,24 +914,46 @@ pub(super) fn hero_panel(
     }
     ui.spawn(frame(rect(cx - width / 2., 455., width, 131.)))
         .with_children(|b| {
+            // Hero race icon on the left of the racial traits box (1:1 Azeroth Survivors).
+            b.spawn((
+                Node {
+                    border: UiRect::all(px(1.5)),
+                    border_radius: BorderRadius::all(px(6.)),
+                    ..rect(16., 44., 54., 54.)
+                },
+                BorderColor::all(GOLD.with_alpha(0.7)),
+                BackgroundColor(Color::srgba(0.04, 0.03, 0.03, 0.9)),
+            ))
+            .with_children(|box_ic| {
+                atlas(
+                    box_ic,
+                    rect(2., 2., 47., 47.),
+                    &t.art.races,
+                    race_tc(profile.race, profile.sex),
+                );
+            });
             label(
                 b,
                 t,
-                center(rect(0., 5., width, 29.)),
-                t.t("Racial traits", "种族特长"),
-                17.,
+                rect(82., 7., width - 98., 26.),
+                format!(
+                    "{}  ·  {}",
+                    t.lang.race(profile.race),
+                    t.t("Racial traits", "种族特长")
+                ),
+                16.,
                 GOLD,
             );
-            line(b, 17., 36., width - 36.);
+            line(b, 82., 34., width - 98.);
             for (i, (name, desc)) in traits(profile.race, t.lang).into_iter().enumerate() {
                 let y = 40. + i as f32 * 27.;
-                label(b, t, rect(21., y, width * 0.41, 25.), name, 14., PALE);
+                label(b, t, rect(82., y, width * 0.32, 25.), name, 13.5, PALE);
                 label(
                     b,
                     t,
-                    rect(width * 0.46, y, width * 0.54 - 17., 25.),
+                    rect(82. + width * 0.32, y, width - 96. - width * 0.32, 25.),
                     desc,
-                    14.,
+                    12.5,
                     MUTE,
                 );
             }

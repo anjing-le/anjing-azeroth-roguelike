@@ -28,7 +28,7 @@ use super::{
 };
 use bevy::prelude::*;
 use codex::Mutation::{self, *};
-pub(super) use codex::{boss_relics, draw, Relic};
+pub(super) use codex::{boss_relics, chest_relic_choices, draw, Relic};
 pub(super) use ui::Icons;
 /// The run snapshot reflects what was worn at the pull, even after a lobby edit.
 /// Slot 9 is independent of the eight armor pieces, as in sets::apply.
@@ -137,6 +137,8 @@ fn text(lang: Locale, s: Name) -> &'static str {
 pub(super) struct Loadout {
     mutations: HashMap<u32, Mutation>,
     relics: HashSet<Relic>,
+    #[serde(default)]
+    relic_ranks: HashMap<Relic, u8>,
     receipts: std::collections::VecDeque<Receipt>,
 }
 
@@ -148,6 +150,12 @@ impl Loadout {
     }
     pub(in crate::survivors) fn relic_count(&self) -> usize {
         self.relics.len()
+    }
+    pub(in crate::survivors) fn relic_rank(&self, r: Relic) -> u8 {
+        self.relic_ranks
+            .get(&r)
+            .copied()
+            .unwrap_or_else(|| u8::from(self.relics.contains(&r)))
     }
 }
 
@@ -164,11 +172,23 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(OnEnter(Phase::Playing), equip.in_set(RunSetup))
         .add_systems(
             Update,
-            rewards
-                .after(chest::open_nearby)
-                .before(chest::present_rewards)
-                .run_if(in_state(Phase::Playing)),
+            (
+                rewards
+                    .after(chest::open_nearby)
+                    .before(chest::present_rewards)
+                    .run_if(in_state(Phase::Playing)),
+                sync_codex.run_if(in_state(Phase::Playing).or(in_state(Phase::LevelUp))),
+            ),
         );
+}
+fn sync_codex(run: Res<Run>, mut a: ResMut<AccountSave>, mut seen: Local<usize>) {
+    let n = run.bonuses.gear.relic_count();
+    if n != *seen {
+        *seen = n;
+        for r in run.bonuses.gear.relic_list() {
+            a.codex_discovered.insert(r.key());
+        }
+    }
 }
 fn equip(mut run: ResMut<Run>, a: Res<AccountSave>) {
     sets::apply(&mut run.bonuses, &a);

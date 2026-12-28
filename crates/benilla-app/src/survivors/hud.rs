@@ -225,6 +225,7 @@ pub(super) enum Choice {
     Upgrade(usize, u8),
     NewPassive(&'static PassiveDef),
     UpPassive(usize, u8),
+    Relic(super::gear::Relic),
     Blessing(chest::Blessing),
     Heal,
 }
@@ -268,6 +269,7 @@ pub(super) enum OfferKind {
     LevelUp,
     BossChest,
     SilverRare,
+    WorldChest,
 }
 
 /// Roll one offer at a time, after the previous pick has changed the build.
@@ -1267,17 +1269,26 @@ impl Offer {
 
     fn draw(kind: OfferKind, choice: Choice, run: &mut Run, rng: &mut Rng) -> Roll {
         let grade = Self::draw_grade(kind, choice, run, rng);
-        let def = match choice {
-            Choice::NewAbility(d) => Some(d),
-            Choice::Upgrade(i, _) => Some(run.abilities[i].def),
-            _ => None,
+        let affixes = match choice {
+            Choice::NewAbility(_) => {
+                use super::draft::Rarity::*;
+                let power = match grade {
+                    Common => 0,
+                    Uncommon => 15,
+                    Rare => 25,
+                    Epic => 34,
+                    Legendary => 48,
+                };
+                Affixes {
+                    power,
+                    ..Default::default()
+                }
+            }
+            Choice::Upgrade(i, _) => run
+                .luck(kind == OfferKind::BossChest)
+                .affixes(run.abilities[i].def, grade, rng),
+            _ => Affixes::default(),
         };
-        let affixes = def
-            .map(|d| {
-                run.luck(kind == OfferKind::BossChest)
-                    .affixes(d, grade, rng)
-            })
-            .unwrap_or_default();
         Roll { grade, affixes }
     }
 
@@ -1294,6 +1305,14 @@ impl Offer {
                 return Rarity::Legendary;
             }
             return super::rare::grade(r, rng);
+        }
+        if matches!(choice, Choice::Relic(_)) {
+            if r.training {
+                return r.training_quality;
+            }
+            let roll = r.luck(false).draw(&mut r.bonuses.dry_cards, rng.f32());
+            r.sounds.roll(roll);
+            return roll;
         }
         if choice.power(r).is_none() {
             return if matches!(choice, Choice::Blessing(_)) {
@@ -1335,6 +1354,12 @@ impl Offer {
         } else if run.pending_chests > 0 {
             self.kind = OfferKind::BossChest;
             self.choices = chest::rewards(run, rng);
+        } else if run.pending_relic_chests > 0 {
+            self.kind = OfferKind::WorldChest;
+            self.choices = super::gear::chest_relic_choices(run, rng)
+                .into_iter()
+                .map(Choice::Relic)
+                .collect();
         } else {
             self.choices.clear();
         }
@@ -1443,6 +1468,15 @@ pub(super) fn offer_title(
             lang.text("BOSS CHEST", "领主宝箱"),
             run.bonuses.gear.receipt(*lang, run.race, spells.as_deref()),
         ),
+        OfferKind::WorldChest => (
+            lang.text("TREASURE", "宝箱").to_owned(),
+            lang.text("TREASURE CHEST!", "开启宝箱！"),
+            lang.text(
+                "Choose a ring, trinket or class necklace. Repeats grow infinitely.",
+                "选择一件戒指、饰品或职业传说项链。重复选择将持续强化升级。",
+            )
+            .to_owned(),
+        ),
     };
     if let Ok(mut text) = badge_q.single_mut() {
         text.0 = b;
@@ -1471,19 +1505,41 @@ pub(super) fn pick(
         *run.bonuses.enhancements.entry(key.to_owned()).or_default() += bonus;
     }
     match choice {
-        Choice::NewAbility(def) => run.abilities.push(Owned {
-            affixes: roll.affixes,
-            def,
-            level: 1,
-            cd: 0.3,
-        }),
+        Choice::NewAbility(def) => {
+            run.abilities.push(Owned {
+                affixes: roll.affixes,
+                def,
+                level: 1,
+                cd: 0.3,
+            });
+            run.push_chat_line(
+                format!("你学会了新法术：{}（等级 1）。", i18n::ability(def.key)),
+                Color::srgb(0.96, 0.92, 0.46),
+            );
+        }
         Choice::Upgrade(k, rank) => {
             let o = &mut run.abilities[k];
             o.level = rank;
             o.affixes = o.affixes.plus(roll.affixes);
+            let key = o.def.key;
+            run.push_chat_line(
+                format!("{} 强化至等级 {rank}。", i18n::ability(key)),
+                Color::srgb(0.96, 0.92, 0.46),
+            );
         }
         Choice::NewPassive(p) => run.passives.push((p, 1)),
         Choice::UpPassive(k, rank) => run.passives[k].1 = rank,
+        Choice::Relic(relic) => {
+            let rank = relic.upgrade(run, roll.grade.factor());
+            run.push_chat_line(
+                format!("你获得了遗物：{}（等级 {rank}）。", relic.name(Locale::Zh)),
+                if relic.skill().is_some() {
+                    super::cards::LEGENDARY
+                } else {
+                    Color::srgb(0.58, 0.88, 1.0)
+                },
+            );
+        }
         Choice::Blessing(gift) => chest::bless(run, gift),
         Choice::Heal => run.hp = run.stats().max_hp,
     }
@@ -1508,6 +1564,9 @@ pub(super) fn finish_offer(
         OfferKind::BossChest => {
             run.pending_chests = run.pending_chests.saturating_sub(1);
             run.bonuses.gear.claim();
+        }
+        OfferKind::WorldChest => {
+            run.pending_relic_chests = run.pending_relic_chests.saturating_sub(1);
         }
     }
     offer.roll(run, rng);
@@ -1644,6 +1703,7 @@ pub(super) fn refresh_menu(
 /// What a level-up card shows.
 pub(super) struct CardText {
     pub spell: u32,
+    pub item_icon: Option<u32>,
     pub name: String,
     pub tag: String,
     #[allow(dead_code)]
@@ -1685,6 +1745,7 @@ pub(super) fn describe_card(
     match choice {
         Choice::NewAbility(def) => CardText {
             spell: def.spell,
+            item_icon: None,
             name: ability_name(def, spells, lang),
             tag: class.into(),
             tag_color: new,
@@ -1774,6 +1835,7 @@ pub(super) fn describe_card(
                 } else {
                     o.def.spell
                 },
+                item_icon: None,
                 name: rank_name(o.def, next, run, spells, lang),
                 tag: format!("{class}  Lv {} » {next}", o.level),
                 tag_color: Color::WHITE,
@@ -1786,6 +1848,7 @@ pub(super) fn describe_card(
         }
         Choice::NewPassive(p) => CardText {
             spell: p.spell,
+            item_icon: None,
             name: lang.text(p.name, i18n::passive(p.key)).into(),
             tag: boon.into(),
             tag_color: new,
@@ -1800,6 +1863,7 @@ pub(super) fn describe_card(
             let fmt = |v: f32| stat_value(p.stat, v);
             CardText {
                 spell: p.spell,
+                item_icon: None,
                 name: lang.text(p.name, i18n::passive(p.key)).into(),
                 tag: format!("{boon}  Lv {level} » {next}"),
                 tag_color: Color::WHITE,
@@ -1815,8 +1879,42 @@ pub(super) fn describe_card(
                 ranks: None,
             }
         }
+        Choice::Relic(relic) => {
+            let have = run.bonuses.gear.relic_rank(relic);
+            let next = have.saturating_add(1);
+            let is_sigil = relic.skill().is_some();
+            CardText {
+                spell: relic.skill().map_or(0, |d| d.spell),
+                item_icon: relic.display(),
+                name: relic.name(lang).into(),
+                tag: if have == 0 {
+                    if is_sigil {
+                        lang.text("Class Necklace", "职业传说项链").into()
+                    } else {
+                        lang.text("Relic · Ring / Trinket", "遗物 · 戒指 / 饰品").into()
+                    }
+                } else {
+                    format!("{} {have} » {next}", lang.text("Level", "等级"))
+                },
+                tag_color: if have == 0 { new } else { Color::WHITE },
+                corner: if have == 0 {
+                    lang.text("NEW", "新").into()
+                } else {
+                    format!("{} {next}", lang.text("Lv", "等级"))
+                },
+                corner_new: have == 0,
+                footer: if have == 0 {
+                    lang.text("Adds relic to this run", "本局装备此遗物").into()
+                } else {
+                    lang.text("Upgrades owned relic", "再次强化已有遗物").into()
+                },
+                desc: relic.scaled_effect(factor, lang),
+                ranks: None,
+            }
+        }
         Choice::Blessing(chest::Blessing::Lord) => CardText {
             spell: 24865,
+            item_icon: None,
             name: lang.text("Lord's Blessing", "领主赐福").into(),
             tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
@@ -1833,6 +1931,7 @@ pub(super) fn describe_card(
         },
         Choice::Blessing(chest::Blessing::Might) => CardText {
             spell: 16666,
+            item_icon: None,
             name: lang.text("Lord's Might", "领主之力").into(),
             tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
@@ -1849,6 +1948,7 @@ pub(super) fn describe_card(
         },
         Choice::Blessing(chest::Blessing::Fortitude) => CardText {
             spell: 28773,
+            item_icon: None,
             name: lang.text("Lord's Fortitude", "领主坚韧").into(),
             tag: lang.text("For this run", "本局永久生效").into(),
             tag_color: GOLD,
@@ -1865,6 +1965,7 @@ pub(super) fn describe_card(
         },
         Choice::Heal => CardText {
             spell: 5720,
+            item_icon: None,
             name: lang.text("Healthstone", "治疗石").into(),
             tag: lang.text("Restore", "恢复").into(),
             tag_color: Color::WHITE,
@@ -1910,14 +2011,7 @@ pub(super) fn refresh_hud(
         n.width = Val::Percent((run.xp / need * 100.0).clamp(0.0, 100.0));
     }
     if let Ok(mut t) = texts.p5().single_mut() {
-        let xp = format!(
-            "{} {}   ·   {} / {}   ({:.1}%)",
-            lang.text("Level", "等级"),
-            run.level,
-            run.xp as u32,
-            need as u32,
-            (100. * run.xp / need).clamp(0., 100.)
-        );
+        let xp = format!("{} / {}", run.xp as u32, need as u32);
         if **t != xp {
             **t = xp;
         }
@@ -1960,9 +2054,15 @@ pub(super) fn refresh_hud(
     let kills = run.kills;
     if let Ok(mut t) = texts.p2().single_mut() {
         **t = if lang.zh() {
-            format!("击杀 {kills}  金币 {}  宝箱 {}", run.run_gold, run.boss_kills)
+            format!(
+                "击杀 {kills}   金币 {}   宝箱 {}",
+                run.run_gold, run.world_chests_left
+            )
         } else {
-            format!("Kills {kills}  Gold {}  Chests {}", run.run_gold, run.boss_kills)
+            format!(
+                "Kills {kills}   Gold {}   Chests {}",
+                run.run_gold, run.world_chests_left
+            )
         };
     }
     let title = if run.won {
@@ -2168,7 +2268,7 @@ pub(super) fn refresh_extras(
                         } else {
                             o.def.spell
                         };
-                        let size = 36.;
+                        let size = 44.;
                         r.spawn((slot_node(size), Interaction::default(), TipFor::Ability(i)))
                             .with_children(|slot| {
                                 super::action_bar::quick_frame(slot, size);
@@ -2184,13 +2284,15 @@ pub(super) fn refresh_extras(
                                     MaterialNode(handle.clone()),
                                     AbilitySweep { handle, index: i },
                                 ));
-                                slot.spawn(Node {
-                                    position_type: PositionType::Absolute,
-                                    right: px(2.),
-                                    bottom: px(0.),
-                                    ..default()
-                                })
-                                .with_child(text(f, o.level.to_string(), 11.0, Color::WHITE));
+                                if o.level > 1 {
+                                    slot.spawn(Node {
+                                        position_type: PositionType::Absolute,
+                                        right: px(2.),
+                                        bottom: px(0.),
+                                        ..default()
+                                    })
+                                    .with_child(text(f, o.level.to_string(), 11.5, Color::WHITE));
+                                }
                             });
                     }
                 });
@@ -2198,7 +2300,8 @@ pub(super) fn refresh_extras(
                 commands.entity(row).with_children(|r| {
                     for (i, relic) in run.bonuses.gear.relic_list().into_iter().take(12).enumerate()
                     {
-                        let size = 34.;
+                        let size = 38.;
+                        let rank = run.bonuses.gear.relic_rank(relic);
                         let edge = if relic.skill().is_some() {
                             super::cards::LEGENDARY
                         } else {
@@ -2211,7 +2314,7 @@ pub(super) fn refresh_extras(
                                 width: px(size),
                                 height: px(size),
                                 border: UiRect::all(px(1.5)),
-                                border_radius: BorderRadius::all(px(3.)),
+                                border_radius: BorderRadius::all(px(4.)),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 ..default()
@@ -2243,6 +2346,15 @@ pub(super) fn refresh_extras(
                                     },
                                     ItemIcon(disp),
                                 ));
+                            }
+                            if rank > 1 {
+                                slot.spawn(Node {
+                                    position_type: PositionType::Absolute,
+                                    right: px(2.),
+                                    bottom: px(0.),
+                                    ..default()
+                                })
+                                .with_child(text(f, rank.to_string(), 11.0, Color::WHITE));
                             }
                         });
                     }
@@ -2299,6 +2411,19 @@ pub(super) fn refresh_extras(
                     )
                 };
                 c.spawn(text(f, intro, 12.5, Color::srgb(0.95, 0.90, 0.42)));
+                if run.chat_text.is_empty() && run.chat_log.is_empty() {
+                    for (t_name, t_desc) in super::menu::race_traits(run.race, *lang) {
+                        c.spawn(text(
+                            f,
+                            format!("· {t_name}: {t_desc}"),
+                            12.0,
+                            Color::srgb(0.86, 0.84, 0.62),
+                        ));
+                    }
+                }
+                for (line, col) in &run.chat_text {
+                    c.spawn(text(f, line.clone(), 12.5, *col));
+                }
                 for &notice in &run.chat_log {
                     let msg = lang.notice(notice, settings.click_to_open_chest);
                     let col = match notice {
@@ -3422,7 +3547,10 @@ pub(super) fn icon_tooltip(
             } else {
                 super::cards::RARE
             };
-            let mut out = vec![TipLine::new(r.name(*lang), col).header()];
+            let rank = run.bonuses.gear.relic_rank(r);
+            let mut out = vec![TipLine::new(r.name(*lang), col)
+                .header()
+                .right(format!("{} {rank}", lang.text("Lv", "等级")), TIP_GREY)];
             for line in r.effect(*lang).lines() {
                 out.push(TipLine::new(line, Color::srgb(0.25, 1.0, 0.42)));
             }

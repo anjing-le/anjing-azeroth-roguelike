@@ -35,7 +35,7 @@ pub(in crate::survivors) struct Build {
     #[serde(default)]
     pub(super) spell_area: HashMap<String, f32>,
     #[serde(default)]
-    pub(super) spell_targets: HashMap<String, usize>,
+    pub(in crate::survivors) spell_targets: HashMap<String, usize>,
     #[serde(default)]
     pub(super) spell_hp_dmg: HashMap<String, f32>,
     #[serde(default)]
