@@ -4,7 +4,7 @@ use super::{
     cards, chest, hud,
     i18n::{HudFont, Locale},
     menu, panel, privacy,
-    settings::{self, StickMode, SurvivorsSettings, TouchLayout, TouchMode, UiFocus},
+    settings::{self, MobilePerf, StickMode, SurvivorsSettings, TouchLayout, TouchMode, UiFocus},
     Phase, Run,
 };
 use benilla_world::{particles::ParticleTuning, schedule::WorldStage, view::ViewDistance};
@@ -513,33 +513,48 @@ fn shortcuts(
     }
 }
 
-// ViewDistance also supplies StreamWindow's terrain residency radius. Leave
-// already lower values alone, and restore the user's values on opt-out.
+/// Remember both the uncapped value and our last write. A separate video setting
+/// can change the resource while capped, and must take priority on restoration.
+#[derive(Default)]
+struct Limit {
+    saved: Option<(f32, f32)>,
+}
+
+impl Limit {
+    fn apply(&mut self, current: f32, limit: f32) -> Option<f32> {
+        let original = match self.saved.take() {
+            Some((original, last)) if current == last => original,
+            _ => current,
+        };
+        let next = original.min(limit);
+        if next < original {
+            self.saved = Some((original, next));
+        }
+        (next != current).then_some(next)
+    }
+}
+
+// Terrain residency and emission density are independent of camera zoom.
 fn performance(
     prefs: Res<SurvivorsSettings>,
     mut view: Option<ResMut<ViewDistance>>,
     mut particles: Option<ResMut<ParticleTuning>>,
-    mut saved: Local<(Option<f32>, Option<f32>)>,
+    mut terrain: Local<Limit>,
+    mut effects: Local<Limit>,
 ) {
-    fn cap(value: f32, limit: f32, old: &mut Option<f32>, enabled: bool) -> Option<f32> {
-        if !enabled {
-            return old.take().filter(|_| value == limit);
-        }
-        if value > limit {
-            *old = Some(value);
-            Some(limit)
-        } else {
-            None
-        }
-    }
+    let (distance, density) = match prefs.mobile_perf {
+        MobilePerf::PowerSaver => (180., 0.30),
+        MobilePerf::Balanced => (220., 0.50),
+        MobilePerf::High => (f32::INFINITY, 1.),
+    };
     if let Some(v) = &mut view {
-        if let Some(far) = cap(v.farclip, 220., &mut saved.0, prefs.mobile_perf) {
+        if let Some(far) = terrain.apply(v.farclip, distance) {
             v.farclip = far;
         }
     }
     if let Some(p) = &mut particles {
-        if let Some(density) = cap(p.density(), 0.5, &mut saved.1, prefs.mobile_perf) {
-            p.set_density(density);
+        if let Some(rate) = effects.apply(p.density(), density) {
+            p.set_density(rate);
         }
     }
 }
@@ -1138,42 +1153,49 @@ mod tests {
 
     #[test]
     fn performance_limits_restore_prior_values_without_increasing_low_settings() {
+        use MobilePerf::*;
         let mut app = App::new();
-        app.insert_resource(SurvivorsSettings {
-            mobile_perf: true,
-            ..default()
-        })
-        .insert_resource(ViewDistance {
-            farclip: 350.,
-            nearclip: 0.1,
-        })
-        .init_resource::<ParticleTuning>()
-        .add_systems(Update, performance);
-        let values = |app: &App| {
-            (
-                app.world().resource::<ViewDistance>().farclip,
-                app.world().resource::<ParticleTuning>().density(),
-            )
+        app.init_resource::<SurvivorsSettings>()
+            .insert_resource(ViewDistance {
+                farclip: 350.,
+                nearclip: 0.1,
+            })
+            .init_resource::<ParticleTuning>()
+            .add_systems(Update, performance);
+        let switch = |app: &mut App, level, expected| {
+            app.world_mut()
+                .resource_mut::<SurvivorsSettings>()
+                .mobile_perf = level;
+            // A stable second frame must not replace the remembered values with our caps.
+            for _ in 0..2 {
+                app.update();
+                let far = app.world().resource::<ViewDistance>().farclip;
+                let rate = app.world().resource::<ParticleTuning>().density();
+                assert_eq!((far, rate), expected);
+            }
+            benilla_world::terrain_stream::StreamWindow::at(expected.0, 0., 0.)
         };
-        app.update();
-        assert_eq!(values(&app), (220., 0.5));
-        let window = |far| benilla_world::terrain_stream::StreamWindow::at(far, 0., 0.);
-        let reduced = window(values(&app).0);
-        assert!(reduced.inner < window(350.).inner && reduced.outer < window(350.).outer);
-        app.world_mut()
-            .resource_mut::<SurvivorsSettings>()
-            .mobile_perf = false;
-        app.update();
-        assert_eq!(values(&app), (350., 1.));
-        app.world_mut().resource_mut::<ViewDistance>().farclip = 180.;
+        let balanced = switch(&mut app, Balanced, (220., 0.5));
+        let saver = switch(&mut app, PowerSaver, (180., 0.3));
+        switch(&mut app, Balanced, (220., 0.5));
+        let high = switch(&mut app, High, (350., 1.));
+        assert!(saver.inner < balanced.inner && saver.outer < balanced.outer);
+        assert!(balanced.inner < high.inner && balanced.outer < high.outer);
+        app.world_mut().resource_mut::<ViewDistance>().farclip = 200.;
         app.world_mut()
             .resource_mut::<ParticleTuning>()
             .set_density(0.33);
+        switch(&mut app, Balanced, (200., 0.33));
+        switch(&mut app, PowerSaver, (180., 0.3));
+        switch(&mut app, High, (200., 0.33));
+        // External changes while capped are honored, independently for each resource.
+        switch(&mut app, PowerSaver, (180., 0.3));
+        app.world_mut().resource_mut::<ViewDistance>().farclip = 500.;
         app.world_mut()
-            .resource_mut::<SurvivorsSettings>()
-            .mobile_perf = true;
-        app.update();
-        assert_eq!(values(&app), (180., 0.33));
+            .resource_mut::<ParticleTuning>()
+            .set_density(0.2);
+        switch(&mut app, Balanced, (220., 0.2));
+        switch(&mut app, High, (500., 0.2));
     }
 
     // Use the real input, privacy, and release systems, without a renderer.

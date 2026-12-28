@@ -24,6 +24,37 @@ pub(super) enum TouchMode {
     Off,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum MobilePerf {
+    PowerSaver,
+    Balanced,
+    High,
+}
+
+impl MobilePerf {
+    fn from_enabled(enabled: bool) -> Self {
+        if enabled {
+            Self::Balanced
+        } else {
+            Self::High
+        }
+    }
+
+    // v0.2 wrote a boolean. Retain the old opt-in caps and any explicit opt-out.
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Value {
+            Level(MobilePerf),
+            Legacy(bool),
+        }
+        Ok(match Value::deserialize(d)? {
+            Value::Level(level) => level,
+            Value::Legacy(enabled) => Self::from_enabled(enabled),
+        })
+    }
+}
+
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum StickMode {
     #[default]
@@ -84,7 +115,8 @@ pub(super) enum TextMode {
 pub(super) struct SurvivorsSettings {
     pub touch_controls: TouchMode,
     pub touch_layout: TouchLayout,
-    pub mobile_perf: bool,
+    #[serde(deserialize_with = "MobilePerf::read")]
+    pub mobile_perf: MobilePerf,
     pub click_to_open_chest: bool,
     pub bank_level_ups: bool,
     pub max_camera_dist: f32,
@@ -124,7 +156,7 @@ impl Default for SurvivorsSettings {
         Self {
             touch_controls: TouchMode::Auto,
             touch_layout: default(),
-            mobile_perf: super::touch::mobile_default(),
+            mobile_perf: MobilePerf::from_enabled(super::touch::mobile_default()),
             click_to_open_chest: false,
             bank_level_ups: false,
             max_camera_dist: 50.0,
@@ -290,6 +322,38 @@ pub(super) fn persist(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn performance_loads_v02_switches_and_round_trips_all_profiles() {
+        use MobilePerf::*;
+        let defaults: SurvivorsSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            defaults.mobile_perf,
+            if super::super::touch::mobile_default() {
+                Balanced
+            } else {
+                High
+            }
+        );
+        for (old, expected) in [(true, Balanced), (false, High)] {
+            let s: SurvivorsSettings = serde_json::from_value(serde_json::json!({
+                "mobile_perf":old, "hud_scale":1.25, "touch_controls":"Off"
+            }))
+            .unwrap();
+            assert_eq!(
+                (s.mobile_perf, s.hud_scale, s.touch_controls),
+                (expected, 1.25, TouchMode::Off)
+            );
+        }
+        for level in [PowerSaver, Balanced, High] {
+            let s = SurvivorsSettings {
+                mobile_perf: level,
+                ..default()
+            };
+            let json = serde_json::to_string(&s).unwrap();
+            assert_eq!(serde_json::from_str::<SurvivorsSettings>(&json).unwrap(), s);
+        }
+    }
+
     #[test]
     fn partial_layout_uses_defaults_and_normalizes_old_or_outlying_values() {
         let mut p: SurvivorsSettings = serde_json::from_str(

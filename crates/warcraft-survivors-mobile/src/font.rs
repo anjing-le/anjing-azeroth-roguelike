@@ -14,15 +14,18 @@ impl ttf_parser::OutlineBuilder for OutlineProbe {
     fn close(&mut self) {}
 }
 
-fn supports_zh(face: &Face<'_>) -> bool {
-    // Reject CFF2 / variable collections that cosmic-text/swash cannot rasterize after extraction.
-    if face.is_variable()
-        || face
+// A successfully parsed face can still fail in swash after extraction.
+fn static_face(face: &Face<'_>) -> bool {
+    !face.is_variable()
+        && !face
             .raw_face()
             .table_records
             .into_iter()
             .any(|t| &t.tag.to_bytes() == b"CFF2")
-    {
+}
+
+fn supports_zh(face: &Face<'_>) -> bool {
+    if !static_face(face) {
         return false;
     }
     "A0简体中文领主宝箱技能".chars().all(|c| {
@@ -57,9 +60,6 @@ fn user_font(dir: &Path) -> Option<PathBuf> {
 }
 
 pub(super) fn discover(documents: &Path, data: &Path) -> Option<PathBuf> {
-    if let Some(path) = user_font(documents).or_else(|| user_font(data)) {
-        return Some(path);
-    }
     let system = [
         "/system/fonts/NotoSansSC-Regular.ttf",
         "/system/fonts/NotoSansCJK-Regular.ttc",
@@ -68,11 +68,21 @@ pub(super) fn discover(documents: &Path, data: &Path) -> Option<PathBuf> {
         "/System/Library/Fonts/Core/PingFang.ttc",
         "/System/Library/Fonts/Cache/STHeiti-Light.ttc",
     ];
-    std::env::var_os("AZS_SYSTEM_FONT")
+    let candidates = std::env::var_os("AZS_SYSTEM_FONT")
         .map(PathBuf::from)
         .into_iter()
-        .chain(system.map(PathBuf::from))
-        .find_map(|path| system_font(&path))
+        .chain(system.map(PathBuf::from));
+    find_font(documents, data, candidates)
+}
+
+fn find_font(
+    documents: &Path,
+    data: &Path,
+    system: impl IntoIterator<Item = PathBuf>,
+) -> Option<PathBuf> {
+    user_font(documents)
+        .or_else(|| user_font(data))
+        .or_else(|| system.into_iter().find_map(|path| system_font(&path)))
 }
 
 fn system_font(path: &Path) -> Option<PathBuf> {
@@ -163,11 +173,29 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("azs-font-test-{}", std::process::id()));
         fs::create_dir(&tmp).unwrap();
         let file = tmp.join("font.TTF");
+        let lookup = || find_font(&tmp, &tmp.join("Data"), [file.clone()]);
+        assert!(lookup().is_none());
         fs::write(&file, b"ttcf\0\0").unwrap();
-        assert!(user_font(&tmp).is_none());
-        assert!(system_font(&file).is_none());
+        assert!(lookup().is_none());
         fs::remove_file(file).unwrap();
         fs::remove_dir(tmp).unwrap();
+    }
+
+    #[test]
+    fn variable_and_cff2_system_faces_are_skipped_before_extraction() {
+        for (key, tag) in [("AZS_TEST_VARIABLE", b"fvar"), ("AZS_TEST_CFF2", b"CFF2")] {
+            let Some(path) = std::env::var_os(key) else {
+                continue;
+            };
+            let bytes = fs::read(path).unwrap();
+            let face = Face::parse(&bytes, 0).unwrap();
+            assert!(face
+                .raw_face()
+                .table(ttf_parser::Tag::from_bytes(tag))
+                .is_some());
+            assert!(!static_face(&face));
+            assert!(!supports_zh(&face));
+        }
     }
 
     #[test]
@@ -181,7 +209,10 @@ mod tests {
         let file = tmp.join("User.TTF");
         fs::copy(source, &file).unwrap();
         assert_eq!(discover(&tmp, &data), Some(file.clone()));
-        fs::remove_file(file).unwrap();
+        let imported = data.join("cjk.ttf");
+        fs::rename(file, &imported).unwrap();
+        assert_eq!(discover(&tmp, &data), Some(imported.clone()));
+        fs::remove_file(imported).unwrap();
         fs::remove_dir(data).unwrap();
         fs::remove_dir(tmp).unwrap();
     }

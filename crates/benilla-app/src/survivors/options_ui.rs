@@ -3,7 +3,7 @@
 use super::super::{
     chest,
     profile::{save_code, BACKUPS, EXCHANGE},
-    settings::{self, CameraMode, StickMode, TextMode, TouchMode},
+    settings::{self, CameraMode, MobilePerf, StickMode, TextMode, TouchMode},
     touch,
 };
 use super::*;
@@ -94,6 +94,7 @@ type Flag = fn(&mut SurvivorsSettings) -> &mut bool;
 #[derive(Clone, Copy)]
 enum Field {
     Switch(Flag),
+    Performance,
     Bar(Bar),
     Key(Binding),
     Camera,
@@ -349,11 +350,7 @@ impl Page {
                             "渲染比例",
                             Field::Bar(Bar::new(|s| &mut s.render_scale, 0.5, 1.5, 0.05, "%")),
                         ),
-                        (
-                            "Mobile performance",
-                            "移动端省内存",
-                            Switch(|s| &mut s.mobile_perf),
-                        ),
+                        ("Mobile quality", "移动端性能", Field::Performance),
                         ("Vertical sync", "垂直同步", Switch(|s| &mut s.vsync)),
                     ]
                 }
@@ -433,8 +430,8 @@ impl Page {
                 "选择伤害与治疗数字的滚动方向。",
             ),
             Self::Graphics => t.t(
-                "Render scale changes the world resolution. UI stays sharp.",
-                "渲染比例只调整场景分辨率，界面保持原有清晰度。",
+                "Power saver caps terrain at 180 yd and particles at 30%. Balanced uses 220 yd and 50%. High restores your settings.",
+                "省电限制地形视距为 180 码、粒子密度为 30%。均衡为 220 码、50%。高画质恢复原设置。",
             ),
             Self::Sound => t.t(
                 "Each channel is also affected by master volume.",
@@ -550,6 +547,13 @@ impl Options {
                 *val = !*val;
             }
             Field::Key(k) => self.binding = Some(k),
+            Field::Performance => {
+                s.mobile_perf = match s.mobile_perf {
+                    MobilePerf::PowerSaver => MobilePerf::Balanced,
+                    MobilePerf::Balanced => MobilePerf::High,
+                    MobilePerf::High => MobilePerf::PowerSaver,
+                };
+            }
             Field::StickMode => {
                 s.touch_layout.mode = match s.touch_layout.mode {
                     StickMode::Fixed => StickMode::Floating,
@@ -1210,6 +1214,15 @@ fn preferences(
                     (t.t("Off", "关闭").to_string(), false)
                 }
             }
+            Field::Performance => (
+                match s.mobile_perf {
+                    MobilePerf::PowerSaver => t.t("Power saver", "省电"),
+                    MobilePerf::Balanced => t.t("Balanced", "均衡"),
+                    MobilePerf::High => t.t("High", "高画质"),
+                }
+                .into(),
+                false,
+            ),
             Field::StickMode => (
                 match s.touch_layout.mode {
                     StickMode::Fixed => t.t("Fixed", "左下固定"),
@@ -1840,6 +1853,7 @@ fn draw(
 fn apply_settings(
     s: Res<SurvivorsSettings>,
     mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
     sound: Option<ResMut<crate::sound::SoundConfig>>,
     video: Option<ResMut<crate::video::VideoConfig>>,
     scale: Option<ResMut<crate::world_backdrop::RenderScale>>,
@@ -1862,7 +1876,7 @@ fn apply_settings(
             }
         }
     }
-    if *resize && !mouse.pressed(MouseButton::Left) {
+    if *resize && !mouse.pressed(MouseButton::Left) && touches.iter().next().is_none() {
         if let Some(mut render) = scale {
             if crate::webenv::var("WOW_RENDER_SCALE").is_none() && render.0 != s.render_scale {
                 render.0 = s.render_scale;
@@ -2149,6 +2163,29 @@ mod tests {
         }
         click(&mut app, Action::Tab(Page::Layout));
         assert!(app.world().resource::<Options>().layout_preview());
+    }
+
+    #[test]
+    fn graphics_cycles_three_levels_without_changing_render_scale() {
+        use MobilePerf::*;
+        let mut settings = SurvivorsSettings {
+            mobile_perf: Balanced,
+            render_scale: 0.75,
+            ..default()
+        };
+        let mut options = Options {
+            page: Page::Graphics,
+            ..default()
+        };
+        let i = Page::Graphics
+            .rows()
+            .iter()
+            .position(|r| matches!(r.2, Field::Performance))
+            .unwrap();
+        for level in [High, PowerSaver, Balanced] {
+            options.change(i, &mut settings);
+            assert_eq!((settings.mobile_perf, settings.render_scale), (level, 0.75));
+        }
     }
 
     #[test]

@@ -208,10 +208,14 @@ pub(super) struct HudFont {
 impl HudFont {
     pub fn load(server: &AssetServer, fonts: &mut Assets<Font>, locale: &mut Locale) -> Self {
         let en = crate::char_select::wow_font(server);
-        if let Some(font) = cjk_font() {
+        let zh = cjk_font().map(|font| fonts.add(font));
+        Self::resolve(en, zh, locale)
+    }
+    fn resolve(en: Handle<Font>, zh: Option<Handle<Font>>, locale: &mut Locale) -> Self {
+        if let Some(zh) = zh {
             Self {
                 en,
-                zh: fonts.add(font),
+                zh,
                 has_zh: true,
             }
         } else {
@@ -271,7 +275,11 @@ pub(super) fn cjk_font() -> Option<Font> {
         ]
         .map(|name| fonts.join(name).to_string_lossy().into_owned())
     };
-    #[cfg(not(windows))]
+    // The mobile launcher has already checked every candidate for usable,
+    // non-variable outlines. Do not bypass its filter with desktop paths.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let paths: [&str; 0] = [];
+    #[cfg(not(any(windows, target_os = "ios", target_os = "android")))]
     let paths = [
         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttf",
@@ -656,6 +664,17 @@ mod tests {
                 assert_ne!(boss(b.name), "领主", "{}", b.name);
             }
         }
+    }
+
+    #[test]
+    fn no_usable_chinese_face_falls_back_to_english_even_for_a_saved_zh_locale() {
+        let mut locale = Locale::Zh;
+        let fonts = HudFont::resolve(default(), None, &mut locale);
+        assert!(!fonts.has_zh);
+        assert_eq!(locale, Locale::En);
+        assert_eq!(fonts.get(Locale::Zh), fonts.get(Locale::En));
+        locale.toggle(&fonts);
+        assert_eq!(locale, Locale::En);
     }
 
     #[test]
