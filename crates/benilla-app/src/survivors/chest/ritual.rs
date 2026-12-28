@@ -1,6 +1,6 @@
 //! The run owns timing. The world owns the actual animated lid and the hero pose.
 //! Suspending during a cast therefore saves no transient ECS identifiers.
-use super::{BossChest, BossChestOpened};
+use super::{loot, BossChest};
 use crate::{
     creature_anim::MovementState,
     go_anim::{GoAnim, LocalLid},
@@ -10,8 +10,9 @@ use crate::{
         hero::Hero,
         i18n::{HudFont, Locale},
         panel::*,
+        profile::AccountSave,
         units::{self, Fx},
-        Notice, Phase, Run, Selection,
+        Notice, Phase, Rng, Run,
     },
 };
 use bevy::prelude::*;
@@ -26,9 +27,13 @@ pub(in crate::survivors) enum Finale {
     Approach,
     Unlocking(Duration),
     Opening(Duration),
+    Picking(Vec<loot::Prize>),
 }
 
 impl Run {
+    pub(in crate::survivors) fn picking_loot(&self) -> bool {
+        matches!(self.finale, Some(Finale::Picking(_)))
+    }
     pub(in crate::survivors) fn opening_chest(&self) -> bool {
         self.finale
             .as_ref()
@@ -89,7 +94,7 @@ impl Finale {
                     return Step::Ready;
                 }
             }
-            Self::Approach => {}
+            Self::Approach | Self::Picking(_) => {}
         }
         Step::Wait
     }
@@ -105,15 +110,17 @@ pub(in crate::survivors) fn advance(
     mut cmd: Commands,
     mut r: ResMut<Run>,
     time: Res<Time<Real>>,
-    chests: Query<(Entity, &Transform, &BossChest, Option<&GoAnim>)>,
+    chests: Query<(Entity, &BossChest, Option<&GoAnim>)>,
     player: Query<Entity, With<Hero>>,
     mut fx: Fx,
-    mut opened: MessageWriter<BossChestOpened>,
-    selection: Res<Selection>,
-    mut next: ResMut<NextState<Phase>>,
+    mut account: ResMut<AccountSave>,
+    mut rng: ResMut<Rng>,
 ) {
+    if !r.opening_chest() || r.picking_loot() {
+        return;
+    }
     let Some(stage) = &mut r.finale else { return };
-    let Some((entity, tf, chest, anim)) = chests.iter().find(|(_, _, c, _)| c.lord) else {
+    let Some((entity, chest, anim)) = chests.iter().find(|(_, c, _)| c.lord) else {
         return;
     };
     match stage.tick(time.delta(), anim.map(GoAnim::lid_raised)) {
@@ -129,13 +136,8 @@ pub(in crate::survivors) fn advance(
             r.sounds.roll(super::Rarity::Epic);
         }
         Step::Ready => {
-            cmd.entity(entity).try_despawn();
-            cmd.entity(chest.pin).try_despawn();
-            super::heal(&mut r);
-            super::on_boss_chest_opened(&mut opened, chest.boss, selection.map, tf.translation);
-            r.finale = None;
-            r.won = true;
-            next.set(Phase::Cleared);
+            let rows = loot::roll(&r, &mut account, &mut rng);
+            r.finale = Some(Finale::Picking(rows));
         }
     }
 }

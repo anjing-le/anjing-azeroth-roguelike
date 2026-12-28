@@ -280,6 +280,7 @@ pub(super) fn reset_camera(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn camera_input(
     phase: Res<State<Phase>>,
+    run: Res<Run>,
     mut rig: ResMut<CamRig>,
     mut prefs: ResMut<SurvivorsSettings>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -291,7 +292,7 @@ pub(super) fn camera_input(
     mut wheel: MessageReader<MouseWheel>,
     time: Res<Time<Real>>,
 ) {
-    let active = matches!(phase.get(), Phase::Playing | Phase::Portal);
+    let active = matches!(phase.get(), Phase::Playing | Phase::Portal) && !run.picking_loot();
     let notches: f32 = wheel
         .read()
         .map(|w| match w.unit {

@@ -8,6 +8,12 @@ use crate::survivors::{
 use benilla_formats::{equip_blits, equip_region_candidates, BlitSource, Chain, ItemDisplay};
 use loot_table::{Entry, ZONES};
 
+impl Entry {
+    fn roll(self, a: &mut AccountSave, mult: f32, draw: f64) -> bool {
+        self.success(a, mult, draw) && self.piece.collect(a)
+    }
+}
+
 fn paths(d: &ItemDisplay, slot: usize, c: &mut Chain) -> bool {
     let matches = |s: &str| c.contains(s);
     let object = |dir: &str, i: usize| {

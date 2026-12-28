@@ -311,6 +311,7 @@ fn route(
     let playing = visible
         && matches!(phase.get(), Phase::Playing | Phase::Portal)
         && run.dead_t.is_none()
+        && !run.opening_chest()
         && !run.training_panel
         && !focus.modal;
     let simulate = *state.simulate.get_or_insert_with(forced);
@@ -441,7 +442,7 @@ fn route(
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
-enum Action {
+pub(super) enum Action {
     Pause,
     Map,
     Levels,
@@ -638,6 +639,7 @@ fn overlay(
     let Ok(win) = windows.single() else { return };
     let playing = ui.0
         && *phase.get() == Phase::Playing
+        && !run.picking_loot()
         && !run.training_panel
         && run.dead_t.is_none()
         && !focus.modal
@@ -776,6 +778,7 @@ fn stick_art(
     let visible = pad.enabled
         && !focus.modal
         && matches!(phase.get(), Phase::Playing | Phase::Portal)
+        && !run.opening_chest()
         && !run.training_panel
         && run.dead_t.is_none()
         && !loading.covering();

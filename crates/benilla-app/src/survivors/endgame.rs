@@ -128,19 +128,42 @@ fn opened(r: &mut Run, a: &mut AccountSave, event: &BossChestOpened) {
     if zones::index(event.map) != Some(z) {
         return;
     }
-    let final_cache = event.boss == ZONES[z].bosses[4].0;
-    r.earn_marks(a, if final_cache { 12 } else { 4 });
-    r.coins(a, if final_cache { 55 } else { 15 });
-    if !final_cache || r.journey.cleared {
+    if ZONES[z].bosses[..4].iter().any(|b| b.0 == event.boss) {
+        r.earn_marks(a, 4);
+        r.coins(a, 15);
+    }
+}
+
+fn floor_gold(floor: u32) -> u64 {
+    100 + u64::from(floor) * 25
+}
+
+pub(super) fn purse_gold(r: &Run) -> u64 {
+    55 + if r.journey.floor > 0 {
+        floor_gold(r.journey.floor)
+    } else {
+        0
+    }
+}
+
+/// The purse is a row like any other. Continuing to another floor must not
+/// award the floor a second time, and extracting must not forfeit its bonus.
+pub(super) fn claim_purse(r: &mut Run, a: &mut AccountSave) {
+    r.coins(a, 55);
+    r.earn_marks(a, 12);
+    award_floor(r, a);
+}
+
+pub(super) fn finish_cache(r: &mut Run, a: &mut AccountSave) {
+    r.won = true;
+    if r.journey.cleared || r.journey.floor > 0 {
         return;
     }
+    let z = r.journey.zone;
     r.journey.cleared = true;
     r.journey.regions += 1;
-    r.won = true;
-    // The rotating map may be locked in the campaign. It never skips gates.
-    if r.daily.is_none() {
+    if r.daily.is_none() && r.journey.hall.is_none() {
         zones::clear(a, z, r.difficulty);
-        super::mounts::reward(r, a, z);
     }
     info!(
         "survivors: cleared {} at {} ({})",
@@ -167,15 +190,17 @@ pub(super) fn after_offers(r: &Run) -> Phase {
     }
 }
 
-pub(super) fn next_floor(r: &mut Run, a: &mut AccountSave) {
+fn award_floor(r: &mut Run, a: &mut AccountSave) {
     let f = r.journey.floor;
     if f > 0 {
         let xp = ((120. + 20. * f as f32) * r.difficulty.drops()).round() as u32;
         talents::award(a, xp);
         r.journey.floor_xp = r.journey.floor_xp.saturating_add(xp);
-        r.coins(a, 100 + u64::from(f) * 25);
+        r.coins(a, floor_gold(f));
         r.earn_marks(a, 10 + 2 * f.min(1000));
     }
+}
+pub(super) fn next_floor(r: &mut Run, a: &mut AccountSave) {
     let j = &mut r.journey;
     j.floor = j.floor.saturating_add(1);
     j.floor_began = r.elapsed;
@@ -211,6 +236,7 @@ pub(super) fn rounds(
     }
     if r.journey.remaining == 0 || r.elapsed - r.journey.floor_began >= FLOOR_SECONDS {
         let before = r.rules();
+        award_floor(&mut r, &mut a);
         next_floor(&mut r, &mut a);
         let after = r.rules();
         // Carry over the current wave at the new floor's strength. Preserve
@@ -342,7 +368,16 @@ fn show_choice(
                 t.center(
                     p,
                     at(20., 53., 626., 64.),
-                    t.t("Region cleared", "区域通关"),
+                    if r.journey.floor == 0 {
+                        t.t("Region cleared", "区域通关").into()
+                    } else {
+                        format!(
+                            "{} {}  ·  {}",
+                            t.t("Floor", "无尽"),
+                            r.journey.floor,
+                            t.t("Cleared", "已通关")
+                        )
+                    },
                     40.,
                     GOLD,
                 );
@@ -372,7 +407,11 @@ fn show_choice(
                     p,
                     at(345., 188., 287., 56.),
                     Route::Endless,
-                    t.t("2    Continue into Endless", "2    继续挑战 · 进入无尽模式"),
+                    if r.journey.floor == 0 {
+                        t.t("2    Continue into Endless", "2    继续挑战 · 进入无尽模式")
+                    } else {
+                        t.t("2    Next floor", "2    继续挑战 · 无尽下一层")
+                    },
                     true,
                 );
                 t.center(
@@ -624,6 +663,10 @@ mod tests {
         assert!(!r.won && !r.journey.cleared);
         event.boss = ZONES[0].bosses[4].0;
         opened(&mut r, &mut a, &event);
+        assert_eq!((a.gold, a.marks), (15, 4));
+        assert!(!r.won);
+        claim_purse(&mut r, &mut a);
+        finish_cache(&mut r, &mut a);
         assert!(r.won && r.journey.cleared && zones::unlocked(&a, 1));
         assert_eq!(after_offers(&r), Phase::Cleared);
         next_floor(&mut r, &mut a);

@@ -151,14 +151,14 @@ fn swallow(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use bevy::input::{
         keyboard::{Key, NativeKey},
         ButtonState,
     };
 
-    fn app() -> App {
+    pub(in crate::survivors) fn app() -> App {
         let mut a = App::new();
         a.init_resource::<SurvivorsSettings>()
             .init_resource::<UiFocus>()
@@ -175,7 +175,7 @@ mod tests {
         a.update();
         a
     }
-    fn press(a: &mut App, key_code: KeyCode, repeat: bool) {
+    pub(in crate::survivors) fn press(a: &mut App, key_code: KeyCode, repeat: bool) {
         a.world_mut().write_message(KeyboardInput {
             key_code,
             logical_key: Key::Unidentified(NativeKey::Unidentified),

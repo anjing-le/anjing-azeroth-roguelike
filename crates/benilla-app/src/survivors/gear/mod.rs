@@ -25,7 +25,8 @@ use super::{
 };
 use bevy::prelude::*;
 use codex::Mutation::{self, *};
-pub(super) use codex::{draw, Relic};
+pub(super) use codex::{choose as choose_relic, draw, Relic};
+pub(super) use ui::Icons;
 /// The run snapshot reflects what was worn at the pull, even after a lobby edit.
 /// Slot 9 is independent of the eight armor pieces, as in sets::apply.
 pub(super) fn battle_gear(r: &Run, l: Locale) -> (String, String) {
@@ -115,6 +116,9 @@ fn rewards(
     mut opened: MessageReader<chest::BossChestOpened>,
 ) {
     for event in opened.read() {
+        if chest::lord(event.map) == Some(event.boss) {
+            continue;
+        }
         let mut receipt = Receipt::default();
         let before = a.gold;
         loot_table::open(&mut run, &mut a, &mut rng, event, &mut receipt.items);

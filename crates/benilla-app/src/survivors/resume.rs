@@ -143,6 +143,7 @@ impl Snapshot {
                 .iter()
                 .all(|(_, n)| (1..=data::MAX_PASSIVE_LEVEL).contains(n))
             && r.bonuses.gear.valid()
+            && r.valid_loot()
             && (r.finale.is_none()
                 || self
                     .chests
@@ -787,6 +788,48 @@ mod tests {
             (4, 3, 1)
         );
     }
+    #[test]
+    fn checkpoint_pairs_a_partial_manifest_with_exactly_one_native_lord_chest() {
+        use bevy::ecs::system::RunSystemOnce;
+        use chest::{Finale, Prize};
+        let a = AccountSave::default();
+        let mut r = Run {
+            race: a.hero().race,
+            avatar: Some(Box::new(Avatar::new(&a))),
+            finale: Some(Finale::Picking(vec![Prize::Mount(4)])),
+            ..default()
+        };
+        r.abilities.push(super::super::Owned {
+            def: data::ability(r.class.start),
+            level: 1,
+            cd: 0.,
+        });
+        let boss = chest::lord(r.arena_index()).unwrap();
+        let mut w = World::new();
+        w.insert_resource(Rng(731));
+        w.init_resource::<CamRig>();
+        w.init_resource::<Spawner>();
+        w.init_resource::<PendingHits>();
+        w.spawn((Hero { air: 0., vy: 0. }, Transform::default()));
+        chest::spawn(&mut w.commands(), &mut r, Vec3::X, boss);
+        w.flush();
+        let mut save = w
+            .run_system_once(move |field: Field| field.capture(&r, &a).unwrap())
+            .unwrap();
+        assert_eq!(save.chests.len(), 1);
+        for phase in [
+            Finale::Unlocking(std::time::Duration::from_millis(825)),
+            Finale::Opening(std::time::Duration::from_millis(250)),
+            Finale::Picking(vec![Prize::Mount(4)]),
+        ] {
+            save.run.finale = Some(phase);
+            let text = serde_json::to_string(&save).unwrap();
+            assert_eq!(Snapshot::decode(&text).unwrap().run.finale, save.run.finale);
+        }
+        save.chests.clear();
+        assert!(Snapshot::decode(&serde_json::to_string(&save).unwrap()).is_err());
+    }
+
     #[test]
     fn old_arenas_move_once_and_new_checkpoints_preserve_airborne_players() {
         use bevy::ecs::system::RunSystemOnce;

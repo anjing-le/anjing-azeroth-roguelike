@@ -11,7 +11,7 @@ use super::{
     panel::*,
     profile::AccountSave,
     settings::UiFocus,
-    Notice, Phase, Run,
+    Phase, Run,
 };
 use crate::{
     creature_anim::MovementState,
@@ -113,7 +113,10 @@ impl Stable {
             }
         }
     }
-    fn grant(&mut self, i: usize) -> bool {
+    pub(super) fn owns(&self, i: usize) -> bool {
+        RIDES.get(i).is_some_and(|m| self.owned.contains(&m.spell))
+    }
+    pub(super) fn grant(&mut self, i: usize) -> bool {
         let m = &RIDES[i];
         if !self.owned.insert(m.spell) {
             return false;
@@ -136,15 +139,22 @@ impl Stable {
     }
 }
 
-pub(super) fn reward(r: &mut Run, a: &mut AccountSave, zone: usize) {
-    if r.training || r.journey.floor > 0 {
-        return;
-    }
-    for (i, m) in RIDES.iter().enumerate() {
-        if m.awarded(zone, r.class.id) && a.mounts.grant(i) {
-            r.announce(Notice::Mount(i), 3.);
-        }
-    }
+pub(super) fn spell(i: usize) -> u32 {
+    RIDES[i].spell
+}
+
+pub(super) fn eligible(i: usize, r: &Run) -> bool {
+    !r.training
+        && r.daily.is_none()
+        && r.journey.hall.is_none()
+        && r.journey.floor == 0
+        && RIDES
+            .get(i)
+            .is_some_and(|m| m.awarded(r.journey.zone, r.class.id))
+}
+
+pub(super) fn rewards<'a>(r: &'a Run, a: &'a AccountSave) -> impl Iterator<Item = usize> + 'a {
+    (0..RIDES.len()).filter(move |&i| eligible(i, r) && !a.mounts.owns(i))
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -537,15 +547,18 @@ mod tests {
         for (zone, slot) in [(10, 0), (6, 1), (11, 2), (8, 3), (0, 4), (2, 5)] {
             let mut a = AccountSave::default();
             let mut r = Run::default();
+            r.journey.zone = zone;
             r.training = true;
-            reward(&mut r, &mut a, zone);
+            assert_eq!(rewards(&r, &a).count(), 0);
             assert!(a.mounts.owned.is_empty());
             r.training = false;
             r.journey.floor = 1;
-            reward(&mut r, &mut a, zone);
+            assert_eq!(rewards(&r, &a).count(), 0);
             assert!(a.mounts.owned.is_empty());
             r.journey.floor = 0;
-            reward(&mut r, &mut a, zone);
+            assert_eq!(rewards(&r, &a).collect::<Vec<_>>(), vec![slot]);
+            assert!(a.mounts.grant(slot));
+            assert_eq!(rewards(&r, &a).count(), 0);
             assert_eq!(a.mounts.active(0), Some(slot));
             let mut app = battle(r);
             app.insert_resource(a)

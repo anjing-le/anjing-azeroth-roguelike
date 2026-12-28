@@ -203,7 +203,7 @@ impl Piece {
             format!("{set} {slot}")
         }
     }
-    pub(super) fn visual(self, race: u8) -> GearVisual {
+    pub(in crate::survivors) fn visual(self, race: u8) -> GearVisual {
         if let Some(w) = self.weapon() {
             return w.visual();
         }
@@ -249,7 +249,7 @@ impl Piece {
             }
         }
     }
-    pub(super) fn owned(self, h: &HeroProfile) -> bool {
+    pub(in crate::survivors) fn owned(self, h: &HeroProfile) -> bool {
         h.collected_gear.contains(&self.key())
     }
     /// A look can be pinned even when no item is worn. A second press clears the pin.

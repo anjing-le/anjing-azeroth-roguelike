@@ -81,6 +81,7 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(perks::plugin)
             .add_plugins(poster::plugin)
             .add_plugins(endgame::plugin)
+            .add_plugins(chest::plugin)
             .add_systems(OnEnter(Phase::Cleared), daily::record)
             .add_systems(OnEnter(Phase::GameOver), daily::record)
             .add_plugins(training::plugin)

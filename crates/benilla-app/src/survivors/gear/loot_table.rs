@@ -129,19 +129,11 @@ impl Entry {
 
     /// The counter belongs to one boss, class and item. No progress is lost to a
     /// different boss, an unopened chest, a class change or an intervening defeat.
-    pub(super) fn roll(self, a: &mut AccountSave, mult: f32, draw: f64) -> bool {
+    pub(super) fn success(self, a: &mut AccountSave, mult: f32, draw: f64) -> bool {
         let key = self.key();
         if draw < self.next(a, mult) {
             a.gear_misses.remove(&key);
-            let fresh = a.heroes[self.piece.class]
-                .collected_gear
-                .insert(self.piece.key());
-            if !fresh {
-                a.gold = a
-                    .gold
-                    .saturating_add(5 * self.piece.tier.clamp(1, 6) as u64);
-            }
-            fresh
+            true
         } else {
             let misses = a.gear_misses.entry(key).or_default();
             *misses = misses.saturating_add(1);
@@ -183,6 +175,36 @@ pub(super) fn coefficient(rate: f64) -> f64 {
     (hi + lo) / 2.
 }
 
+impl Piece {
+    pub(in crate::survivors) fn duplicate_gold(self) -> u64 {
+        5 * self.tier.clamp(1, 6) as u64
+    }
+    pub(in crate::survivors) fn collect(self, a: &mut AccountSave) -> bool {
+        let fresh = a.heroes[self.class].collected_gear.insert(self.key());
+        if !fresh {
+            a.gold = a.gold.saturating_add(self.duplicate_gold());
+        }
+        fresh
+    }
+}
+
+pub(in crate::survivors) fn roll_items(
+    run: &Run,
+    a: &mut AccountSave,
+    rng: &mut Rng,
+    zone: usize,
+    boss: usize,
+) -> Vec<Piece> {
+    let mult = run.bonuses.nums.get("gear_drop").copied().unwrap_or(1.);
+    drops(a.active_class, zone, boss)
+        .filter(|&piece| {
+            let entry = Entry { piece, zone, boss };
+            let draw = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+            entry.success(a, mult, draw)
+        })
+        .collect()
+}
+
 pub(super) fn open(
     run: &mut Run,
     a: &mut AccountSave,
@@ -190,29 +212,26 @@ pub(super) fn open(
     event: &chest::BossChestOpened,
     found: &mut Vec<Piece>,
 ) {
-    let c = a.active_class;
     let Some(map) = data::MAPS.get(event.map) else {
         return;
     };
     let Some(zi) = zone(map.name) else { return };
-    let boss = ZONES[zi].bosses.iter().position(|p| p.0 == event.boss);
-    let Some(boss) = boss else { return };
-    let mult = run.bonuses.nums.get("gear_drop").copied().unwrap_or(1.);
-    for piece in drops(c, zi, boss) {
-        let entry = Entry {
-            piece,
-            zone: zi,
-            boss,
-        };
-        let draw = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
-        if entry.roll(a, mult, draw) {
+    let Some(boss) = ZONES[zi].bosses[..4].iter().position(|p| p.0 == event.boss) else {
+        return;
+    };
+    for piece in roll_items(run, a, rng, zi, boss) {
+        if piece.collect(a) {
             found.push(piece);
             run.announce(Notice::Gear(piece, run.race), 2.8);
         }
     }
 }
 
-pub(super) fn drops(class: usize, zone: usize, boss: usize) -> impl Iterator<Item = Piece> {
+pub(in crate::survivors) fn drops(
+    class: usize,
+    zone: usize,
+    boss: usize,
+) -> impl Iterator<Item = Piece> {
     slots(zone, boss)
         .map(move |slot| Piece {
             class,

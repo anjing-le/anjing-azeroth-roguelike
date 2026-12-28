@@ -10,8 +10,13 @@ use super::{
 };
 use bevy::prelude::*;
 
+mod loot;
+#[cfg(test)]
+pub(super) use loot::Prize;
 mod ritual;
+mod window;
 pub(super) use ritual::{advance, boss_drop, cast_bar, in_finale, loot_pose, lord, Finale};
+pub(super) use window::plugin;
 
 const OPEN_RANGE: f32 = 2.2;
 const DISPLAY: u32 = 259;
@@ -90,7 +95,7 @@ pub(super) fn spawn(commands: &mut Commands, run: &mut Run, pos: Vec3, boss: &'s
         let marker = units::spawn_object(commands, run.guid(), GOLD_BEAM, 0.56, pos);
         commands.entity(chest).insert(Gilded);
         commands.entity(marker).insert(Gilded);
-        if matches!(run.finale, Some(Finale::Opening(_))) {
+        if matches!(run.finale, Some(Finale::Opening(_) | Finale::Picking(_))) {
             commands
                 .entity(chest)
                 .insert(crate::go_anim::LocalLid::Opened);

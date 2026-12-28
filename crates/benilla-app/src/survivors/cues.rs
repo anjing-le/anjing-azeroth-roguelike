@@ -24,6 +24,11 @@ const ORANGE: Cue = Cue(
     "HolyImpactDDUber",
     r"Sound\Spells\DirectDamage\HolyImpactDDUber.wav",
 );
+const COINS: Cue = Cue("LOOTWINDOWCOINSOUND", r"Sound\Interface\LootCoinSmall.wav");
+const ARMOR: Cue = Cue(
+    "PickUpMetalSmall",
+    r"Sound\interface\PickUp\PickUpMetalSmall.wav",
+);
 const TREASURE: Cue = Cue("ArcaneCrystalOpen", r"Sound\Doodad\ArcaneCrystalOpen.wav");
 
 #[rustfmt::skip]
@@ -53,11 +58,20 @@ pub(super) struct Feedback {
     pub level: bool,
     pub chest: bool,
     pub unlocking: bool,
+    pickup: Option<Cue>,
     card: Option<Rarity>,
     gear: Vec<Piece>,
     necklace: bool,
 }
 impl Feedback {
+    pub fn pickup(&mut self, rank: Option<u8>) {
+        self.pickup = Some(match rank {
+            None => COINS,
+            Some(5) => ORANGE,
+            Some(3..=4) => EPIC,
+            Some(_) => ARMOR,
+        });
+    }
     pub fn arrival(&mut self, name: &str) {
         // The second lord on high floors cannot speak over the first.
         if self.boss.is_none() {
@@ -80,6 +94,7 @@ impl Feedback {
         !self.level
             && !self.chest
             && !self.unlocking
+            && self.pickup.is_none()
             && self.boss.is_none()
             && self.card.is_none()
             && self.gear.is_empty()
@@ -131,6 +146,7 @@ pub(super) fn drain(
     };
     for cue in [
         batch.boss,
+        batch.pickup,
         batch.level.then_some(LEVEL),
         batch.chest.then_some(OPEN),
         batch.unlocking.then_some(PICK_LOCK),
@@ -167,7 +183,7 @@ mod tests {
         let mut chain = benilla_formats::open_chain(&p).unwrap();
         let cat = benilla_formats::load_sound_kit_catalog(&mut chain).unwrap();
         let mut sources = std::collections::BTreeMap::new();
-        for cue @ Cue(name, path) in [LEVEL, OPEN, EPIC, ORANGE, TREASURE, PICK_LOCK]
+        for cue @ Cue(name, path) in [LEVEL, OPEN, EPIC, ORANGE, TREASURE, PICK_LOCK, COINS, ARMOR]
             .into_iter()
             .chain(VOICES.iter().map(|r| r.1))
         {
@@ -210,7 +226,7 @@ mod tests {
             .resolve(&chain)
             .is_none());
         eprintln!(
-            "survivors: decoded {} voices + 6 SFX kits from {sources:?}",
+            "survivors: decoded {} voices + 8 SFX kits from {sources:?}",
             VOICES.len()
         );
     }

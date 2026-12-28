@@ -231,13 +231,19 @@ fn click(
     }
 }
 
-struct Icons<'a> {
-    items: &'a benilla_formats::ItemDisplayCatalog,
-    assets: &'a mut benilla_assets::WorldAssets,
-    images: &'a mut Assets<Image>,
+pub(in crate::survivors) struct Icons<'a> {
+    pub(in crate::survivors) items: &'a benilla_formats::ItemDisplayCatalog,
+    pub(in crate::survivors) assets: &'a mut benilla_assets::WorldAssets,
+    pub(in crate::survivors) images: &'a mut Assets<Image>,
 }
 impl Icons<'_> {
-    fn item(&mut self, p: &mut ChildSpawnerCommands, node: Node, id: u32, bright: bool) {
+    pub(in crate::survivors) fn item(
+        &mut self,
+        p: &mut ChildSpawnerCommands,
+        node: Node,
+        id: u32,
+        bright: bool,
+    ) {
         if let Some(image) = self
             .items
             .get(id)

@@ -274,7 +274,7 @@ impl Relic {
     fn charm(self) -> Option<&'static Charm> {
         CHARMS.get(self.0.checked_sub(SIGILS.len())?)
     }
-    pub(super) fn display(self) -> Option<u32> {
+    pub(in crate::survivors) fn display(self) -> Option<u32> {
         self.charm().map(|c| c.0)
     }
     pub(in crate::survivors) fn skill(self) -> Option<&'static AbilityDef> {
@@ -375,15 +375,20 @@ impl Relic {
         run.version += 1;
         true
     }
+    pub(in crate::survivors) fn valid(self) -> bool {
+        self.0 < TOTAL
+    }
+    pub(in crate::survivors) fn collect(self, run: &mut Run, account: &mut AccountSave) -> bool {
+        if !self.valid() || !self.apply(run) {
+            return false;
+        }
+        account.codex_discovered.insert(self.key());
+        true
+    }
     pub(super) fn gain(self, run: &mut Run, account: &mut AccountSave) {
-        if !self.apply(run) {
-            return;
+        if self.collect(run, account) {
+            run.announce(Notice::Relic(self), 2.0);
         }
-        let key = self.key();
-        if !account.codex_discovered.contains(&key) {
-            account.codex_discovered.insert(key);
-        }
-        run.announce(Notice::Relic(self), 2.0);
     }
 }
 
@@ -395,7 +400,20 @@ pub(in crate::survivors) fn draw(
     rng: &mut Rng,
     necklace: bool,
 ) -> Option<Relic> {
-    let free = |r: &Relic| !run.bonuses.gear.relics.contains(r);
+    let relic = choose(run, a, rng, necklace, None)?;
+    relic.gain(run, a);
+    Some(relic)
+}
+
+/// Roll a pending row without applying its buff or recording a discovery.
+pub(in crate::survivors) fn choose(
+    run: &Run,
+    a: &AccountSave,
+    rng: &mut Rng,
+    necklace: bool,
+    exclude: Option<Relic>,
+) -> Option<Relic> {
+    let free = |r: &Relic| Some(*r) != exclude && !run.bonuses.gear.relics.contains(r);
     let mut pool = Vec::new();
     if necklace {
         pool = run
@@ -421,7 +439,5 @@ pub(in crate::survivors) fn draw(
             pool = unseen;
         }
     }
-    let relic = pool[rng.index(pool.len())];
-    relic.gain(run, a);
-    Some(relic)
+    Some(pool[rng.index(pool.len())])
 }

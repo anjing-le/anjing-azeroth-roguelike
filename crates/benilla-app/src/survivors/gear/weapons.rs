@@ -85,6 +85,9 @@ pub(super) fn pieces(class: usize) -> impl Iterator<Item = Piece> {
 }
 
 impl Piece {
+    pub(in crate::survivors) fn signature(self) -> bool {
+        self.weapon().is_some()
+    }
     pub(super) fn weapon(self) -> Option<&'static Artifact> {
         if self.slot != 9 || self.tier < TIERS || self.tier >= TIERS + 3 {
             return None;
