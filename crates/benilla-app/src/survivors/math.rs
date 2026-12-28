@@ -106,7 +106,12 @@ mod tests {
         let run = Run::default();
         for def in data::ABILITIES {
             for level in [1, data::MAX_ABILITY_LEVEL] {
-                let o = Owned { def, level, cd: 0. };
+                let o = Owned {
+                    affixes: Default::default(),
+                    def,
+                    level,
+                    cd: 0.,
+                };
                 let base = o.base_cooldown() * 0.9;
                 for haste in [0., 0.65, 1., 5., 100.] {
                     let mut s = run.stats();

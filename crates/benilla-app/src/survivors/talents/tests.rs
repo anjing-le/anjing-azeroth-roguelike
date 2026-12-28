@@ -22,6 +22,15 @@ fn floor_book(nodes: &[Talent], points: u32) -> Ranks {
     result
 }
 #[test]
+fn magnet_talent_grants_pickup_and_card_luck_per_rank() {
+    let mut b = RunBonuses::default();
+    let (_, boost) = nodes::node(1701).unwrap();
+    boost.apply(&mut b, Spec::Assassin, 2);
+    assert_eq!((b.magnet, b.luck), (0.16, 0.06));
+    assert!(boost.description(Locale::Zh, 2).contains("幸运 +6%"));
+}
+
+#[test]
 fn all_local_trees_are_complete_and_reachable() {
     let data = benilla_formats::wow_data_or_skip!();
     let mut chain = benilla_formats::open_chain(&data).unwrap();
@@ -208,6 +217,7 @@ fn run(s: Spec, level: u8) -> Run {
     r.bonuses.talents.points[s as usize] = level;
     effects::passives(&mut r.bonuses);
     r.abilities.push(Owned {
+        affixes: Default::default(),
         def: d,
         level: 1,
         cd: 8.,

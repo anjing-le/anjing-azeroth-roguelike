@@ -28,6 +28,19 @@ const DEAL_SECS: f32 = 0.38;
 
 pub(super) use super::draft::Rarity;
 
+pub(super) fn badge(stat: super::draft::Stat, n: u16, lang: Locale) -> (String, Color) {
+    use super::draft::Stat::*;
+    let (name, hex) = match stat {
+        Power => (lang.text("Power", "强度"), 0xff8155),
+        Targets => (lang.text("Foes", "目标"), 0x61cdfc),
+        Haste => (lang.text("Haste", "急速"), 0xffde58),
+        Area => (lang.text("Area", "范围"), 0x60e6a1),
+        Crit => (lang.text("Crit", "暴击"), 0xdc99ff),
+    };
+    let unit = if stat == Targets { "" } else { "%" };
+    (format!("{name}+{n}{unit}"), hud::rgb(hex))
+}
+
 impl Rarity {
     pub(super) fn color(self) -> Color {
         match self {
@@ -149,7 +162,8 @@ pub(super) fn deal_cards(
     commands.entity(row).with_children(|row| {
         for (i, &choice) in offer.choices().iter().enumerate() {
             let rarity = offer.grade(i);
-            let card = hud::describe_card(choice, rarity.factor(), &run, spells.as_deref(), *lang);
+            let roll = offer.rolled(i);
+            let card = hud::describe_card(choice, roll, &run, spells.as_deref(), *lang);
             let rc = rarity.color();
             row.spawn((
                 Card {
@@ -180,6 +194,13 @@ pub(super) fn deal_cards(
                     ..default()
                 },
                 BorderColor::all(rc),
+                BorderGradient::from(LinearGradient::to_right(vec![
+                    ColorStop::percent(rc, 0.),
+                    ColorStop::percent(rc.mix(&hud::GOLD_TONE, 0.3), 32.),
+                    ColorStop::percent(rc.mix(&Color::WHITE, 0.78), 49.),
+                    ColorStop::percent(rc, 66.),
+                    ColorStop::percent(rc.mix(&Color::BLACK, 0.38), 100.),
+                ])),
                 BoxShadow::new(
                     rc.with_alpha(0.0),
                     Val::Px(0.0),
@@ -283,10 +304,21 @@ pub(super) fn deal_cards(
                         SpellIcon(card.spell),
                     ));
                 });
+                let long = card.name.chars().count() > 11;
                 c.spawn(hud::centered_bundle(
                     f,
                     card.name,
-                    if phone { 25. } else { 21. },
+                    if long {
+                        if phone {
+                            19.
+                        } else {
+                            16.
+                        }
+                    } else if phone {
+                        25.
+                    } else {
+                        21.
+                    },
                     rc.mix(&Color::WHITE, 0.25),
                 ));
                 c.spawn(hud::centered_bundle(
@@ -323,23 +355,37 @@ pub(super) fn deal_cards(
                         }
                     });
                 }
-                c.spawn((
-                    Node {
-                        width: Val::Percent(80.0),
-                        height: Val::Px(1.0),
-                        margin: UiRect::vertical(Val::Px(4.0)),
+                if roll.affixes.entries().next().is_some() {
+                    c.spawn(Node {
+                        column_gap: px(3.),
+                        justify_content: JustifyContent::Center,
                         ..default()
-                    },
-                    BackgroundGradient::from(LinearGradient::to_right(vec![
-                        ColorStop::percent(rc.with_alpha(0.0), 0.0),
-                        ColorStop::percent(rc.with_alpha(0.8), 50.0),
-                        ColorStop::percent(rc.with_alpha(0.0), 100.0),
-                    ])),
-                ));
+                    })
+                    .with_children(|tags| {
+                        for (stat, n) in roll.affixes.entries() {
+                            let (label, ink) = badge(stat, n, *lang);
+                            tags.spawn((
+                                Node {
+                                    padding: UiRect::axes(px(3.), px(2.)),
+                                    border: UiRect::bottom(px(1.)),
+                                    ..default()
+                                },
+                                BackgroundColor(ink.with_alpha(0.13)),
+                                BorderColor::all(ink),
+                            ))
+                            .with_child(hud::text_bundle(
+                                f,
+                                label,
+                                if phone { 15. } else { 11.5 },
+                                ink,
+                            ));
+                        }
+                    });
+                }
                 c.spawn(hud::centered_bundle(
                     f,
                     card.desc,
-                    if phone { 18. } else { 14. },
+                    if phone { 16. } else { 14. },
                     Color::srgb(0.92, 0.9, 0.84),
                 ));
                 // The landing shine, a bright band that crosses once.
@@ -384,6 +430,7 @@ pub(super) fn animate_cards(
         &mut UiTransform,
         &mut BoxShadow,
         &mut Visibility,
+        &mut BorderGradient,
     )>,
     mut shines: Query<(&CardShine, &mut Node)>,
     mut rays: Query<(&mut UiTransform, &mut Visibility), (With<Rays>, Without<Card>)>,
@@ -411,8 +458,13 @@ pub(super) fn animate_cards(
     }
     let chosen = pending.0.map(|(i, _)| i);
     let mut shine_at = [None::<f32>; 4];
-    for (mut card, interaction, cursor, mut tf, mut shadow, mut vis) in &mut cards {
+    for (mut card, interaction, cursor, mut tf, mut shadow, mut vis, mut border) in &mut cards {
         let card = &mut *card;
+        if prefs.level_up_glow {
+            if let Some(bevy::ui::Gradient::Linear(g)) = border.0.first_mut() {
+                g.angle = now * 1.25 + card.index as f32;
+            }
+        }
         card.t += dt;
         if card.t < 0.0 {
             *vis = Visibility::Hidden;
@@ -777,6 +829,7 @@ mod tests {
         let def = data::ability("cleave");
         let mut run = Run::default();
         run.abilities.push(Owned {
+            affixes: Default::default(),
             def,
             level: 1,
             cd: 0.,
@@ -785,7 +838,8 @@ mod tests {
             (Locale::Zh, "通用强化", "职业技能"),
             (Locale::En, "Core Boon", "Class Spell"),
         ] {
-            let card = |choice, r: &Run| hud::describe_card(choice, 1., r, None, lang);
+            let card =
+                |choice, r: &Run| hud::describe_card(choice, Default::default(), r, None, lang);
             assert_eq!(card(hud::Choice::NewAbility(def), &run).tag, class);
             assert_eq!(
                 card(hud::Choice::Upgrade(0, 2), &run).tag,
@@ -815,6 +869,7 @@ mod tests {
                     ..default()
                 };
                 r.abilities.push(Owned {
+                    affixes: Default::default(),
                     def: data::ability(class.start),
                     level: 1,
                     cd: 0.,
@@ -895,7 +950,10 @@ mod tests {
                 .iter()
                 .position(|c| matches!(c, hud::Choice::NewAbility(_)))
                 .unwrap();
+            let before = o.rolled(first).affixes;
+            assert!(before.entries().count() > 0);
             hud::pick(first, &mut r, &mut o, &mut rng, &mut next);
+            assert_eq!(r.abilities[0].affixes, before);
             let key = r.abilities[0].def.key;
             assert_eq!(r.bonuses.extra(key), factor - 1.);
             let i = (0..96)
@@ -906,7 +964,9 @@ mod tests {
                         .position(|c| matches!(c, hud::Choice::Upgrade(0, 2)))
                 })
                 .unwrap();
+            let upgrade = o.rolled(i).affixes;
             hud::pick(i, &mut r, &mut o, &mut rng, &mut next);
+            assert_eq!(r.abilities[0].affixes, before.plus(upgrade));
             assert!((r.bonuses.extra(key) - (factor - 1.) * 1.3).abs() < 0.00001);
         }
     }
@@ -941,6 +1001,7 @@ mod tests {
                             .position(|c| c.power(&r) == Some(hud::Power::Ability(def.key)))
                     })
                     .unwrap();
+                duration += 4. * 0.01 * f32::from(o.rolled(i).affixes.power);
                 hud::pick(i, &mut r, &mut o, &mut rng, &mut next);
                 duration += if rank == 0 { 4. } else { 0.4 } * grade.factor();
                 let p = Params::for_owned(&r.abilities[0], &r.stats(), &r.bonuses);
@@ -960,6 +1021,7 @@ mod tests {
             ..default()
         };
         r.abilities.push(Owned {
+            affixes: Default::default(),
             def,
             level: 1,
             cd: 0.,
@@ -970,7 +1032,9 @@ mod tests {
         assert!(matches!(o.choices()[0], hud::Choice::Upgrade(0, 3)));
         hud::pick(0, &mut r, &mut o, &mut rng, &mut NextState::default());
         let p = Params::for_owned(&r.abilities[0], &r.stats(), &r.bonuses);
-        assert!((p.duration - 6.4).abs() < 1e-5);
+        // A paired chest awards 2 ranks and exactly one rolled set of affixes.
+        assert_eq!(r.abilities[0].affixes.power, 18);
+        assert!((p.duration - (6.4 + 4. * 0.18)).abs() < 1e-5);
     }
 
     #[test]
@@ -990,7 +1054,7 @@ mod tests {
         let mut o = Offer::default();
         o.roll(&mut r, &mut rng);
         let before: Vec<_> = o.choices().iter().map(|c| c.power(&r).unwrap()).collect();
-        let grades = (0..o.len()).map(|i| o.grade(i)).collect::<Vec<_>>();
+        let rolls = (0..o.len()).map(|i| o.rolled(i)).collect::<Vec<_>>();
         assert_eq!(before.len(), 4);
         act(
             Control::Banish(1),
@@ -1005,7 +1069,7 @@ mod tests {
             assert!(item.allowed(&r));
             if i != 1 {
                 assert_eq!(item.power(&r), Some(before[i]));
-                assert_eq!(o.grade(i), grades[i]);
+                assert_eq!(o.rolled(i), rolls[i]);
             } else {
                 assert_ne!(item.power(&r), Some(before[i]));
             }

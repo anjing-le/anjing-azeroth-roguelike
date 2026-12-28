@@ -280,6 +280,7 @@ pub(super) fn drive(
                     for key in run.class.pool {
                         if !run.abilities.iter().any(|o| o.def.key == *key) {
                             run.abilities.push(super::Owned {
+                                affixes: Default::default(),
                                 def: data::ability(key),
                                 level: 1,
                                 cd: 0.5,

@@ -166,9 +166,9 @@ impl Snapshot {
             && r.level > 0
             && r.elapsed >= 0.
             && (1..=data::MAX_ABILITIES).contains(&r.abilities.len())
-            && r.abilities
-                .iter()
-                .all(|o| (1..=data::MAX_ABILITY_LEVEL).contains(&o.level))
+            && r.abilities.iter().all(|o| {
+                (1..=data::MAX_ABILITY_LEVEL).contains(&o.level) && o.affixes.valid(o.level)
+            })
             && r.passives.len() <= data::MAX_PASSIVES
             && r.passives
                 .iter()
@@ -815,6 +815,48 @@ mod tests {
     }
 
     #[test]
+    fn saved_affixes_keep_cast_numbers_and_an_old_skill_defaults_to_zero() {
+        use crate::survivors::{abilities::Params, draft::Affixes, Owned};
+        let mut r = Run::default();
+        let affixes = Affixes {
+            power: 28,
+            targets: 3,
+            haste: 18,
+            area: 22,
+            crit: 10,
+        };
+        r.abilities.push(Owned {
+            def: data::ability("chain_lightning"),
+            level: 4,
+            cd: 0.17,
+            affixes,
+        });
+        let numbers = |r: &Run| {
+            let p = Params::for_owned(&r.abilities[0], &r.stats(), &r.bonuses);
+            (p.dmg, p.count, p.cooldown, p.radius)
+        };
+        let mut value = serde_json::to_value(&r).unwrap();
+        let saved: Run = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(numbers(&r), numbers(&saved));
+        assert_eq!(saved.abilities[0].affixes, affixes);
+        assert_eq!(saved.abilities[0].cd, 0.17);
+        value["abilities"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("affixes");
+        let legacy: Run = serde_json::from_value(value).unwrap();
+        assert_eq!(legacy.abilities[0].affixes, Affixes::default());
+        let (a, b, c, d) = numbers(&saved);
+        let (w, x, y, z) = numbers(&legacy);
+        assert!(a > w && b == x + 3 && c < y && d > z);
+        assert!(!Affixes {
+            targets: 20,
+            ..affixes
+        }
+        .valid(4));
+    }
+
+    #[test]
     fn run_roundtrip_keeps_stacks_draft_and_learned_ranks() {
         let mut run = Run::default();
         run.bonuses.dry_cards = 11;
@@ -823,6 +865,7 @@ mod tests {
             .banished
             .insert(hud::Power::Passive(data::PASSIVES[1].key));
         run.abilities.push(super::super::Owned {
+            affixes: Default::default(),
             def: data::ability(run.class.start),
             level: 4,
             cd: 0.27,
@@ -859,6 +902,7 @@ mod tests {
             ..default()
         };
         r.abilities.push(super::super::Owned {
+            affixes: Default::default(),
             def: data::ability(r.class.start),
             level: 1,
             cd: 0.,
@@ -916,6 +960,7 @@ mod tests {
                     run.journey.zone = zones::progress_zone(index).unwrap();
                     run.journey.hall = zones::hall(index).then_some(index);
                     run.abilities.push(super::super::Owned {
+                        affixes: Default::default(),
                         def: data::ability(run.class.start),
                         level: 3,
                         cd: 0.5,
@@ -969,6 +1014,7 @@ mod tests {
             ..default()
         };
         r.abilities.push(Owned {
+            affixes: Default::default(),
             def: data::ability(r.class.start),
             level: 1,
             cd: 1.,

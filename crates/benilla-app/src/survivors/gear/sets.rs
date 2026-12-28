@@ -330,7 +330,7 @@ pub(super) fn counts(class: usize, h: &HeroProfile) -> [usize; TIERS] {
 #[rustfmt::skip]
 pub(super) const BONUSES:[[Name;2];TIERS]=[
     [("Cooldown −10%","冷却时间 −10%"),("12–25% chance to cast again","12%–25% 几率再次施放")],
-    [("Speed +15%","移速 +15%"),("+1–2 targets, spare shots focus a lone boss for 45%","+1 至 2 目标，单首领多余弹道 45% 集火")],
+    [("Speed +15%, luck +8%","移速 +15%，幸运 +8%"),("+1–2 targets, spare shots focus a lone boss for 45%","+1 至 2 目标，单首领多余弹道 45% 集火")],
     [("Radius +20%","范围 +20%"),("+5–12% damage per second hit, 10 stacks","每秒叠加 5%–12% 易伤，最多 10 层")],
     [("Crit +10%","暴击 +10%"),("Critical damage +35–80%","暴击伤害 +35%–80%")],
     [("Health +25%","最大生命 +25%"),("15–30% mitigation, reflect and HP/armor to damage","15%–30% 减伤、反伤及血甲转基础伤")],
@@ -518,7 +518,10 @@ pub(super) fn apply(b: &mut RunBonuses, a: &AccountSave) {
         let m = &mut b.combat;
         match i {
             0 => m.cooldown_cut += 0.1,
-            1 => b.speed += 0.15,
+            1 => {
+                b.speed += 0.15;
+                b.luck += 0.08;
+            }
             2 => b.area += 0.2,
             3 => b.crit += 0.1,
             4 => b.max_hp += 0.25,

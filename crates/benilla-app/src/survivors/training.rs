@@ -175,6 +175,7 @@ fn configure(r: &mut Run, d: &mut Session) -> bool {
     r.training_quality = d.quality;
     for &key in &d.keys {
         let o = Owned {
+            affixes: Default::default(),
             def: data::ability(key),
             level: data::MAX_ABILITY_LEVEL,
             cd: 0.25,

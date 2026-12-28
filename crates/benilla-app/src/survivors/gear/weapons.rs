@@ -142,7 +142,10 @@ impl Artifact {
             Chain => ("Extra targets and repeat casts", "额外目标与二次释放"),
             Grace => ("Area and regeneration, then leech", "范围与秒回，终阶吸血"),
             Aegis => ("Mitigation and reflection", "减伤与反伤"),
-            Harvest => ("Elite damage, then leech", "精英与首领增伤，终阶吸血"),
+            Harvest => (
+                "Elite damage, +4% luck per tier, then leech",
+                "精英与首领增伤，每阶幸运 +4%，终阶吸血",
+            ),
             Pack => ("Faster, stronger summons", "召唤物攻速与伤害"),
             Snipe => ("Critical chance and damage", "暴击与暴击伤害"),
             Forked => ("Extra targets and area", "弹道分裂与范围"),
@@ -198,6 +201,7 @@ impl Artifact {
             }
             Harvest => {
                 m.elite_damage += 0.20 * rank;
+                b.luck += 0.04 * rank;
                 if ult {
                     m.leech += 0.012;
                 }

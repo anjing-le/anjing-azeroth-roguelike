@@ -366,6 +366,7 @@ mod tests {
     fn build() -> Run {
         let mut run = Run::default();
         run.abilities.push(Owned {
+            affixes: Default::default(),
             def: data::ability(run.class.start),
             level: 1,
             cd: 0.,
@@ -490,6 +491,7 @@ mod tests {
             .iter()
             .take(data::MAX_ABILITIES)
             .map(|key| Owned {
+                affixes: Default::default(),
                 def: data::ability(key),
                 level: 8,
                 cd: 0.,
@@ -616,7 +618,7 @@ mod tests {
         for gift in [Blessing::Lord, Blessing::Might, Blessing::Fortitude] {
             let card = describe_card(
                 Choice::Blessing(gift),
-                1.,
+                Default::default(),
                 &Run::default(),
                 None,
                 Locale::En,

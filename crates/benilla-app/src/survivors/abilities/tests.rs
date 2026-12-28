@@ -82,6 +82,7 @@ fn branch(spec: Spec, spells: &[&str]) -> Run {
         abilities: spells
             .iter()
             .map(|key| Owned {
+                affixes: Default::default(),
                 def: data::ability(key),
                 level: 1,
                 cd: 0.,
@@ -217,6 +218,32 @@ fn pain_crits_spawn_a_settled_player_clone_that_tracks_and_strikes_once() {
     let run = app.world().resource::<Run>();
     assert_eq!(run.by_spell[&SHADE].hits, 1);
     assert_eq!(run.by_spell[&SHADE].total, f64::from(released));
+}
+
+#[test]
+fn only_the_socketed_periodic_skill_gets_critical_ticks() {
+    let mut r = branch(Spec::Destruction, &["corruption"]);
+    r.bonuses.crit = 1.;
+    r.abilities[0].affixes.crit = 3;
+    let mut app = battle(r);
+    app.add_systems(Update, apply_hits);
+    let target = enemy(&mut app, Vec3::X, Rank::Normal);
+    for spell in [172, 8921] {
+        app.world_mut()
+            .get_mut::<Enemy>(target)
+            .unwrap()
+            .add_dot(enemies::Dot {
+                spell,
+                dps: 10.,
+                left: 4.,
+                tick: 0.04,
+                unit: 0.,
+            });
+    }
+    advance(&mut app, 0.05);
+    let r = app.world().resource::<Run>();
+    assert_eq!(r.by_spell[&172].crits, 1);
+    assert_eq!(r.by_spell[&8921].crits, 0);
 }
 
 #[test]

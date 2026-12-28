@@ -1,6 +1,10 @@
 //! The first five spells define a play style. The last three are flexible picks.
 //! Entry zero is always an attack so every specialty can earn its first level.
 use super::talents::Spec::{self, *};
+use super::{
+    data::{AbilityDef, Kind},
+    Rng,
+};
 
 pub(super) fn branches(class: u8) -> [Spec; 3] {
     match class {
@@ -80,6 +84,68 @@ impl Rarity {
     }
 }
 
+/// Percent points except for targets. Integer rolls have identical values
+/// on the card, in the checkpoint and when a skill is actually cast.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct Affixes {
+    pub power: u16,
+    pub targets: u16,
+    pub haste: u16,
+    pub area: u16,
+    pub crit: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stat {
+    Power,
+    Targets,
+    Haste,
+    Area,
+    Crit,
+}
+
+impl Affixes {
+    pub fn entries(self) -> impl Iterator<Item = (Stat, u16)> {
+        use Stat::*;
+        [
+            (Power, self.power),
+            (Targets, self.targets),
+            (Haste, self.haste),
+            (Area, self.area),
+            (Crit, self.crit),
+        ]
+        .into_iter()
+        .filter(|&(_, n)| n > 0)
+    }
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            power: self.power + other.power,
+            targets: self.targets + other.targets,
+            haste: self.haste + other.haste,
+            area: self.area + other.area,
+            crit: self.crit + other.crit,
+        }
+    }
+    pub fn valid(self, rank: u8) -> bool {
+        let n = u16::from(rank);
+        self.power <= n * 18
+            && self.targets <= n * 2
+            && self.haste <= n * 12
+            && self.area <= n * 15
+            && self.crit <= n * 9
+    }
+    pub fn percent(n: u16) -> f32 {
+        f32::from(n) * 0.01
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Roll {
+    pub grade: Rarity,
+    pub affixes: Affixes,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Luck {
     pub time: f32,
@@ -89,6 +155,49 @@ pub(super) struct Luck {
 }
 
 impl Luck {
+    pub fn total(self) -> f32 {
+        self.time + self.danger + self.bonus
+    }
+
+    /// Choose only effects this cast actually consumes. Support spells can
+    /// roll a critical heal/absorb/extension, never extra enemies or area.
+    pub fn affixes(self, def: &AbilityDef, grade: Rarity, rng: &mut Rng) -> Affixes {
+        use Rarity::*;
+        use Stat::*;
+        let luck = self.total().clamp(0., 2.);
+        let (count, tier) = match grade {
+            Common => (1, 0),
+            Uncommon if rng.f32() < 0.30 + 0.30 * luck => (2, 0),
+            Uncommon => (1, 1),
+            Rare => (2, 1),
+            Epic => (2 + usize::from(rng.f32() < 0.40 + 0.25 * luck), 2),
+            Legendary => (3, 3),
+        };
+        let mut eligible = vec![Power, Haste, Crit];
+        if matches!(
+            def.kind,
+            Kind::Bolt | Kind::Melee | Kind::Strike | Kind::Chain | Kind::Dot | Kind::Orbit
+        ) {
+            eligible.push(Targets);
+        }
+        if def.radius > 0. && !matches!(def.kind, Kind::Melee | Kind::Dot) {
+            eligible.push(Area);
+        }
+        let mut result = Affixes::default();
+        for _ in 0..count {
+            let stat = eligible.swap_remove(rng.index(eligible.len()));
+            let high = rng.f32() < 0.15 + 0.30 * luck;
+            let premium = u16::from(high || grade == Legendary);
+            match stat {
+                Power => result.power = [4, 7, 11, 16][tier] + 2 * premium,
+                Haste => result.haste = [3, 5, 8, 11][tier] + premium,
+                Crit => result.crit = [2, 3, 5, 8][tier] + premium,
+                Area => result.area = [4, 6, 10, 14][tier] + premium,
+                Targets => result.targets = 1 + u16::from(tier >= 2 && premium == 1),
+            }
+        }
+        result
+    }
     pub fn new(elapsed: f32, rank: u8, floor: u32, bonus: f32, chest: bool) -> Self {
         Self {
             time: (elapsed / 120.).floor().clamp(0., 5.) * 0.05,
@@ -101,7 +210,7 @@ impl Luck {
     // Count individual fresh cards. A retained card never consumes another roll.
     pub fn draw(self, failures: &mut u8, sample: f32) -> Rarity {
         use Rarity::*;
-        let luck = 1. + self.time + self.danger + self.bonus;
+        let luck = 1. + self.total();
         let high = (0.06 * luck * (1. + f32::from(*failures) * 0.18)).min(0.3)
             * if self.chest { 3. } else { 1. };
         let tier = if sample < high * 0.2 {
@@ -132,6 +241,52 @@ mod tests {
     };
     use super::*;
     use bevy::prelude::*;
+
+    #[test]
+    fn all_skills_roll_distinct_usable_affixes_and_luck_improves_count_and_power() {
+        use Rarity::*;
+        let ordinary = Luck::new(0., 0, 0, 0., false);
+        let lucky = Luck::new(600., 5, 10, 0.7, false);
+        let mut rng = Rng(0x514A832);
+        for d in data::ABILITIES {
+            for (grade, min, max) in [
+                (Common, 1, 1),
+                (Uncommon, 1, 2),
+                (Rare, 2, 2),
+                (Epic, 2, 3),
+                (Legendary, 3, 3),
+            ] {
+                for _ in 0..32 {
+                    let a = ordinary.affixes(d, grade, &mut rng);
+                    assert!((min..=max).contains(&a.entries().count()), "{}", d.key);
+                    assert!(a.valid(1));
+                    if d.radius == 0. {
+                        assert_eq!(a.area, 0);
+                    }
+                    if matches!(
+                        d.kind,
+                        Kind::Heal | Kind::Immune | Kind::Thorns | Kind::Shield
+                    ) {
+                        assert_eq!((a.targets, a.area), (0, 0));
+                    }
+                }
+            }
+        }
+        let samples = |luck: Luck, grade| {
+            let mut rng = Rng(0x100bc);
+            let mut stats = (0, 0);
+            for _ in 0..2000 {
+                let a = luck.affixes(data::ability("fireball"), grade, &mut rng);
+                stats.0 += a.entries().count();
+                stats.1 += a.entries().map(|(_, v)| u32::from(v)).sum::<u32>();
+            }
+            stats
+        };
+        for grade in [Uncommon, Epic] {
+            assert!(samples(lucky, grade).0 > samples(ordinary, grade).0 + 400);
+        }
+        assert!(samples(lucky, Rare).1 > samples(ordinary, Rare).1);
+    }
 
     #[test]
     fn live_luck_combines_time_rank_floor_sharp_eye_dwarf_charm_and_chest() {

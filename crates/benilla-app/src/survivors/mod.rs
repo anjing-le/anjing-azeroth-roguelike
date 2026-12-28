@@ -351,6 +351,8 @@ pub(super) struct Owned {
     pub def: &'static AbilityDef,
     pub level: u8,
     pub cd: f32,
+    #[serde(default)]
+    affixes: draft::Affixes,
 }
 
 impl Owned {
@@ -375,14 +377,18 @@ impl Owned {
         math::cadence(self.base_cooldown(), stats.haste).0
     }
     pub fn count(&self) -> u32 {
+        let n = self.def.count + u32::from(self.affixes.targets);
         if self.def.spell == styles::PAIN {
-            return self.def.count + u32::from(self.level.saturating_sub(1));
+            return n + u32::from(self.level.saturating_sub(1));
         }
         let extra = [3u8, 5, 7].iter().filter(|&&l| self.level >= l).count() as u32;
-        self.def.count + extra
+        n + extra
     }
     pub fn radius(&self, stats: &Stats) -> f32 {
-        self.def.radius * (1.0 + 0.08 * f32::from(self.level - 1)) * stats.area
+        self.def.radius
+            * (1.0 + 0.08 * f32::from(self.level - 1))
+            * stats.area
+            * (1. + draft::Affixes::percent(self.affixes.area))
     }
     pub fn duration(&self) -> f32 {
         self.def.duration * (1.0 + Self::DURATION_PER_RANK * f32::from(self.level - 1))
@@ -688,6 +694,18 @@ impl Run {
     }
     fn pool(&self) -> &'static [&'static str; 8] {
         draft::pool(self.primary())
+    }
+    fn affixes(&self, spell: u32) -> draft::Affixes {
+        let key = if spell == styles::TOUCH {
+            styles::PAIN
+        } else {
+            spell
+        };
+        self.abilities
+            .iter()
+            .find(|o| o.def.spell == key)
+            .map(|o| o.affixes)
+            .unwrap_or_default()
     }
     fn luck(&self, chest: bool) -> draft::Luck {
         let dwarf = if self.race == 3 { 0.10 } else { 0. };

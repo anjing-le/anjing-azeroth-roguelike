@@ -56,7 +56,15 @@ impl Boost {
         } else {
             format!("{:.1}%", n * 100.)
         };
-        format!("{} +{value}", lang.text(text.0, text.1))
+        let mut line = format!("{} +{value}", lang.text(text.0, text.1));
+        if self == Magnet {
+            line.push_str(&format!(
+                " · {} +{}%",
+                lang.text("Luck", "幸运"),
+                u16::from(rank) * 3
+            ));
+        }
+        line
     }
     pub fn apply(self, b: &mut RunBonuses, tree: Spec, ranks: u8) {
         use Boost::*;
@@ -71,7 +79,10 @@ impl Boost {
             Area => b.area += v,
             Speed => b.speed += v,
             Growth => b.growth += v,
-            Magnet => b.magnet += v,
+            Magnet => {
+                b.magnet += v;
+                b.luck += 0.03 * f32::from(ranks);
+            }
             Haste => b.haste += v,
         }
     }

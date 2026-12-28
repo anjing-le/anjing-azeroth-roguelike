@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 
 use super::data::{self, AbilityDef, Effect, Kind};
+use super::draft::Affixes;
 use super::enemies::{self, Enemy, Loot};
 use super::hero::{self, Hero};
 use super::units::{self, flat, Fx, Marks, UnitSpec, COLOR_HEAL, COLOR_MELEE, COLOR_SPELL};
@@ -224,7 +225,7 @@ impl Params {
         extra: f32,
     ) -> Self {
         let def = o.def;
-        let quality = bonuses.extra(def.key) + extra;
+        let quality = bonuses.extra(def.key) + extra + Affixes::percent(o.affixes.power);
         let mult = (o.damage_mult() + quality) * stats.might;
         let flat = if matches!(def.kind, Kind::Heal | Kind::Immune | Kind::Shield) {
             0.
@@ -255,8 +256,10 @@ impl Params {
             p.dot *= p.duration / 6.;
             p.duration = 6.;
         }
-        let (interval, power) =
-            super::math::cadence(p.cooldown * (1. - stats.combat.cooldown_cut), stats.haste);
+        let (interval, power) = super::math::cadence(
+            p.cooldown * (1. - stats.combat.cooldown_cut),
+            stats.haste + Affixes::percent(o.affixes.haste),
+        );
         p.cooldown = interval;
         p.dmg *= power;
         p.dot *= power;
@@ -312,6 +315,15 @@ fn schedule(
     } else {
         pending.0.push((now + delay, hit));
     }
+}
+
+// Use a copy so a critical roll never changes the next skill in the same frame.
+fn with_crit(mut stats: super::Stats, a: Affixes) -> super::Stats {
+    if a.crit > 0 {
+        stats.crit += Affixes::percent(a.crit);
+        stats.combat.periodic_crit = true;
+    }
+    stats
 }
 
 fn roll(rng: &mut Rng, stats: &super::Stats, dmg: f32) -> (f32, bool) {
@@ -426,6 +438,16 @@ pub(super) fn cast_abilities(
         }
         let o = &run.abilities[i];
         let def = o.def;
+        let stats = with_crit(stats, o.affixes);
+        let support = |rng: &mut Rng| {
+            // A support crit boosts this cast by 35%, including immunity's
+            // duration. Unmodified support casts preserve the old RNG stream.
+            if o.affixes.crit > 0 && rng.f32() < stats.crit {
+                1.35
+            } else {
+                1.
+            }
+        };
         let p = Params::for_owned(o, &stats, &run.bonuses);
         let speed = speed_of(def.spell);
         let fired = match def.kind {
@@ -636,14 +658,14 @@ pub(super) fn cast_abilities(
                 }
             }
             Kind::Shield => {
-                run.shield = p.dmg;
+                run.shield = p.dmg * support(&mut rng);
                 run.shield_t = p.duration;
                 fx.cast(me, def.spell, &[me], None);
                 true
             }
             Kind::Immune => {
                 if foes.first().is_some_and(|f| f.dist <= 5.0) {
-                    run.immune_t = p.duration;
+                    run.immune_t = p.duration * support(&mut rng);
                     fx.cast(me, def.spell, &[me], None);
                     true
                 } else {
@@ -652,7 +674,7 @@ pub(super) fn cast_abilities(
             }
             Kind::Thorns => {
                 if foes.first().is_some_and(|f| f.dist <= 8.0) {
-                    run.thorns = p.dmg;
+                    run.thorns = p.dmg * support(&mut rng);
                     run.thorns_t = p.duration;
                     run.thorns_spell = def.spell;
                     fx.cast(me, def.spell, &[me], None);
@@ -663,10 +685,12 @@ pub(super) fn cast_abilities(
             }
             Kind::Heal => {
                 if run.hp < stats.max_hp * 0.85 {
+                    let mult = support(&mut rng);
+                    let heal = p.dmg * mult;
                     run.heals
-                        .push((def.spell, p.dmg / p.duration.max(1.), p.duration));
+                        .push((def.spell, heal / p.duration.max(1.), p.duration));
                     fx.cast(me, def.spell, &[me], None);
-                    fx.number(me, p.dmg, false, COLOR_HEAL);
+                    fx.number(me, heal, mult > 1., COLOR_HEAL);
                     true
                 } else {
                     false
@@ -804,6 +828,7 @@ pub(super) fn tick_areas(
         area.left -= dt;
         area.next_tick -= dt;
         if area.next_tick <= 0.0 {
+            let stats = with_crit(stats, run.affixes(area.spell));
             // Zero is a single burst. Keep the timer finite for suspended runs.
             if area.every == 0. {
                 area.next_tick = area.left + 1.;
@@ -860,6 +885,7 @@ pub(super) fn tick_areas(
             continue;
         }
         let pos = tf.translation;
+        let stats = with_crit(stats, run.affixes(totem.spell));
         if totem.pulse {
             let targets = around(&live, pos, totem.radius);
             totem.tick = run.bonuses.talents.totem_period(2.0);
@@ -1181,7 +1207,7 @@ pub(super) fn apply_hits(
             while d.tick <= 0.0001 && dealt < hp {
                 d.tick += stats.combat.period() / if d.spell == styles::POISON { 3. } else { 1. };
                 let shadow = primary == Spec::Shadow && styles::shadow_dot(d.spell);
-                let mut tick_stats = stats;
+                let mut tick_stats = with_crit(stats, run.affixes(d.spell));
                 if shadow && empowered {
                     tick_stats.crit += 0.15;
                 }

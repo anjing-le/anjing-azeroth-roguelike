@@ -488,6 +488,7 @@ mod tests {
                 let foreign = data::ability(data::CLASSES[(c + 1) % 9].start);
                 for def in [foreign, learned] {
                     r.abilities.push(Owned {
+                        affixes: Default::default(),
                         def,
                         level: 1,
                         cd: 0.,

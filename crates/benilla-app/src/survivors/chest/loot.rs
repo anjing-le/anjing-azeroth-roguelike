@@ -124,6 +124,7 @@ mod tests {
     fn staged() -> (Run, AccountSave) {
         let mut r = Run::default();
         r.abilities.push(Owned {
+            affixes: Default::default(),
             def: data::ability(r.class.start),
             cd: 0.,
             level: 1,

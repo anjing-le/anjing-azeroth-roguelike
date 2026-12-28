@@ -388,6 +388,7 @@ mod tests {
         let mut app = app();
         let mut r = Run::default();
         r.abilities.push(Owned {
+            affixes: Default::default(),
             def: data::ability(r.class.start),
             level: 1,
             cd: 0.,

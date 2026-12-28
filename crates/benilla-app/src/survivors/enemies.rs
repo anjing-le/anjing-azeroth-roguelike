@@ -1180,6 +1180,7 @@ mod tests {
                     .find(|c| c.pool.contains(&key))
                     .unwrap(),
                 abilities: vec![Owned {
+                    affixes: Default::default(),
                     def,
                     level: 1,
                     cd: 0.,

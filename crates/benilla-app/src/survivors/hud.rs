@@ -12,6 +12,7 @@ use bevy::ui_render::ui_material::{MaterialNode, UiMaterial};
 use bevy::window::PrimaryWindow;
 
 use super::data::{self, AbilityDef, Effect, Kind, PassiveDef, Stat};
+use super::draft::{Affixes, Roll};
 use super::hero::{self, Hero};
 use super::minimap::{self, MiniMap};
 use super::{chest, Owned, Phase, Rng, Run, Selection, Stats};
@@ -255,7 +256,7 @@ pub(super) enum OfferKind {
 pub(super) struct Offer {
     pub kind: OfferKind,
     choices: Vec<Choice>,
-    grades: Vec<super::draft::Rarity>,
+    rolls: Vec<Roll>,
 }
 
 impl Offer {
@@ -264,7 +265,10 @@ impl Offer {
     }
 
     pub(super) fn grade(&self, i: usize) -> super::draft::Rarity {
-        self.grades.get(i).copied().unwrap_or_default()
+        self.rolled(i).grade
+    }
+    pub(super) fn rolled(&self, i: usize) -> Roll {
+        self.rolls.get(i).copied().unwrap_or_default()
     }
     pub(super) fn choices(&self) -> &[Choice] {
         &self.choices
@@ -1096,6 +1100,7 @@ pub(super) fn start_run(run: &mut Run, selection: &mut Selection) -> bool {
         ..Run::default()
     };
     run.abilities.push(Owned {
+        affixes: Default::default(),
         def: data::ability(class.start),
         level: 1,
         cd: 0.5,
@@ -1181,15 +1186,29 @@ impl Offer {
         r.bonuses.banishes -= 1;
         let old = self.choices.len();
         self.choices.remove(index);
-        self.grades.remove(index);
+        self.rolls.remove(index);
         self.choices = choices_for(r, rng, &self.choices);
         if old == self.choices.len() {
             self.choices[index..].rotate_right(1);
-            self.grades.insert(
-                index,
-                Self::draw_grade(self.kind, self.choices[index], r, rng),
-            );
+            self.rolls
+                .insert(index, Self::draw(self.kind, self.choices[index], r, rng));
         }
+    }
+
+    fn draw(kind: OfferKind, choice: Choice, run: &mut Run, rng: &mut Rng) -> Roll {
+        let grade = Self::draw_grade(kind, choice, run, rng);
+        let def = match choice {
+            Choice::NewAbility(d) => Some(d),
+            Choice::Upgrade(i, _) => Some(run.abilities[i].def),
+            _ => None,
+        };
+        let affixes = def
+            .map(|d| {
+                run.luck(kind == OfferKind::BossChest)
+                    .affixes(d, grade, rng)
+            })
+            .unwrap_or_default();
+        Roll { grade, affixes }
     }
 
     fn draw_grade(
@@ -1249,10 +1268,10 @@ impl Offer {
         } else {
             self.choices.clear();
         }
-        self.grades = self
+        self.rolls = self
             .choices
             .iter()
-            .map(|&c| Self::draw_grade(self.kind, c, run, rng))
+            .map(|&c| Self::draw(self.kind, c, run, rng))
             .collect();
     }
 }
@@ -1282,7 +1301,7 @@ pub(super) fn offer_title(
         let luck = run.luck(offer.kind == OfferKind::BossChest);
         let details = if lang.zh() {
             format!(
-                "幸运  时间 +{} · 难度/层数 +{} · 锐眼/矮人/饰品 +{} · 宝箱 ×{} · 保底 {}/5",
+                "幸运  时间 +{} · 难度/层数 +{} · 种族/特权/天赋/装备 +{} · 宝箱 ×{} · 保底 {}/5",
                 pct(luck.time),
                 pct(luck.danger),
                 pct(luck.bonus),
@@ -1291,7 +1310,7 @@ pub(super) fn offer_title(
             )
         } else {
             format!(
-                "Luck  Time +{} · Rank/floor +{} · Perks/race/gear +{} · Chest ×{} · Pity {}/5",
+                "Luck  Time +{} · Rank/floor +{} · Perks/race/talents/gear +{} · Chest ×{} · Pity {}/5",
                 pct(luck.time),
                 pct(luck.danger),
                 pct(luck.bonus),
@@ -1350,17 +1369,23 @@ pub(super) fn pick(
     let Some(&choice) = offer.choices.get(i) else {
         return;
     };
-    let bonus = choice.quality_gain(run, offer.grade(i).factor());
+    let roll = offer.rolled(i);
+    let bonus = choice.quality_gain(run, roll.grade.factor());
     if let Some(Power::Ability(key) | Power::Passive(key)) = choice.power(run) {
         *run.bonuses.enhancements.entry(key.to_owned()).or_default() += bonus;
     }
     match choice {
         Choice::NewAbility(def) => run.abilities.push(Owned {
+            affixes: roll.affixes,
             def,
             level: 1,
             cd: 0.3,
         }),
-        Choice::Upgrade(k, rank) => run.abilities[k].level = rank,
+        Choice::Upgrade(k, rank) => {
+            let o = &mut run.abilities[k];
+            o.level = rank;
+            o.affixes = o.affixes.plus(roll.affixes);
+        }
         Choice::NewPassive(p) => run.passives.push((p, 1)),
         Choice::UpPassive(k, rank) => run.passives[k].1 = rank,
         Choice::Blessing(gift) => chest::bless(run, gift),
@@ -1535,15 +1560,21 @@ pub(super) struct CardText {
 
 pub(super) fn describe_card(
     choice: Choice,
-    factor: f32,
+    roll: Roll,
     run: &Run,
     spells: Option<&crate::ui_action::Spells>,
     lang: Locale,
 ) -> CardText {
+    let factor = roll.grade.factor();
     let bonus = choice.quality_gain(run, factor);
-    let after = |def, level| {
+    let after = |def: &'static AbilityDef, level| {
         Cast::preview(
-            &Owned { def, level, cd: 0. },
+            &Owned {
+                affixes: run.affixes(def.spell).plus(roll.affixes),
+                def,
+                level,
+                cd: 0.,
+            },
             &run.stats(),
             &run.bonuses,
             bonus,
@@ -2391,7 +2422,16 @@ fn pct(v: f32) -> String {
 type Cast = super::abilities::Params;
 
 fn cast_at(def: &'static AbilityDef, level: u8, run: &Run) -> Cast {
-    Cast::for_owned(&Owned { def, level, cd: 0. }, &run.stats(), &run.bonuses)
+    Cast::for_owned(
+        &Owned {
+            affixes: run.affixes(def.spell),
+            def,
+            level,
+            cd: 0.,
+        },
+        &run.stats(),
+        &run.bonuses,
+    )
 }
 
 fn effect_text(effect: Effect) -> Option<String> {
@@ -2650,19 +2690,44 @@ fn ability_tip(
         };
         lines.push(TipLine::new(hint, rgb(0xCE98FF)));
     }
-    if !matches!(
+    let support = matches!(
         def.kind,
-        Kind::Shield | Kind::Immune | Kind::Heal | Kind::Dot
-    ) {
+        Kind::Shield | Kind::Immune | Kind::Heal | Kind::Thorns
+    );
+    let pain = def.spell == super::styles::PAIN && stats.combat.pain_crit;
+    let periodic = matches!(def.kind, Kind::Dot)
+        || (matches!(def.kind, Kind::Ground | Kind::GroundSelf) && def.duration > 0.);
+    if o.affixes.crit > 0 || !support && (!periodic || pain || stats.combat.periodic_crit) {
+        let chance = stats.crit
+            + Affixes::percent(o.affixes.crit)
+            + if pain
+                && run.primary() == super::talents::Spec::Shadow
+                && run.bonuses.talents.empowered_shades()
+            {
+                0.15
+            } else {
+                0.
+            };
+        let multiplier = if pain || support {
+            1.35
+        } else if periodic {
+            1.5
+        } else {
+            stats.combat.critical(chance)
+        };
         lines.push(TipLine::new(
             format!(
                 "{} {}  ×{:.2}",
                 lang.text("Critical strike", "暴击"),
-                pct(stats.crit.min(1.)),
-                stats.combat.critical(stats.crit)
+                pct(chance.min(1.)),
+                multiplier
             ),
             DIM,
         ));
+    }
+    for (stat, value) in o.affixes.entries() {
+        let (label, color) = super::cards::badge(stat, value, lang);
+        lines.push(TipLine::new(label, color));
     }
     if o.level < data::MAX_ABILITY_LEVEL {
         let next = cast_at(def, o.level + 1, run);

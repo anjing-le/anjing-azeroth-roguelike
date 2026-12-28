@@ -532,6 +532,20 @@ fn cast(r: Run) -> (Run, Vec<Hit>, usize) {
     (w.remove_resource::<Run>().unwrap(), hits, areas)
 }
 
+#[test]
+fn wilds_armor_and_harvest_artifact_contribute_to_card_luck() {
+    let mut run = wearing(0, &[1], 5);
+    let initial = run.luck(false).bonus;
+    assert!((initial - 0.08).abs() < 0.001);
+    let artifact = (0..data::CLASSES.len())
+        .flat_map(weapons::pieces)
+        .filter_map(Piece::weapon)
+        .find(|w| w.name.0 == "Kingsfall")
+        .unwrap();
+    artifact.apply(&mut run.bonuses, 5);
+    assert!((run.luck(false).bonus - initial - 0.12).abs() < 0.001);
+}
+
 fn wearing(class: usize, families: &[usize], rank: u8) -> Run {
     let mut a = AccountSave {
         active_class: class,
@@ -625,6 +639,7 @@ fn journey_repeats_a_blackwing_overcrit_without_resetting_the_timer() {
         let def = data::ability("arcane_shot");
         let damage = def.damage * r.stats().might * (2. + 0.25 + crit_bonus);
         r.abilities.push(Owned {
+            affixes: Default::default(),
             def,
             level: 1,
             cd: 0.,
@@ -663,6 +678,7 @@ fn wilds_spare_shots_hit_only_a_lone_boss_for_forty_five_percent() {
             let def = data::ability("multi_shot");
             let primary = def.damage * r.stats().might;
             r.abilities.push(Owned {
+                affixes: Default::default(),
                 def,
                 level: 1,
                 cd: 0.,
@@ -712,6 +728,7 @@ fn wilds_high_haste_dots_do_not_evict_each_other_before_the_first_tick() {
     r.bonuses.crit = 1.;
     for key in ["shadow_word_pain", "devouring_plague"] {
         let o = Owned {
+            affixes: Default::default(),
             def: data::ability(key),
             level: 8,
             cd: 0.,
@@ -797,6 +814,7 @@ fn warlord_converts_health_and_armor_and_recycles_only_excess_reduction() {
     for key in ["cleave", "corruption"] {
         let def = data::ability(key);
         let o = Owned {
+            affixes: Default::default(),
             def,
             level: 1,
             cd: 0.,
@@ -817,6 +835,7 @@ fn triggered_hunter_sting_and_necklace_wave_inherit_armor_sets_once() {
     talents::test_branch(&mut r.bonuses, talents::Spec::Survival);
     let def = data::ability("immolation_trap");
     r.abilities.push(Owned {
+        affixes: Default::default(),
         def,
         level: 1,
         cd: 0.,
@@ -851,6 +870,7 @@ fn dusk_and_naxx_boost_periodic_damage_and_leech_only_effective_hits() {
         r.hp = 15.;
         r.bonuses.crit = 1.;
         let o = Owned {
+            affixes: Default::default(),
             def: data::ability("corruption"),
             level: 1,
             cd: 0.,
@@ -975,6 +995,7 @@ fn each_of_102_necklaces_transforms_its_own_spell() {
                 ..default()
             };
             r.abilities.push(Owned {
+                affixes: Default::default(),
                 def: d,
                 level: 1,
                 cd: 0.,
@@ -1033,6 +1054,7 @@ fn necklaces_never_roll_unlearned_spells_and_fall_back_to_general_relics() {
             for key in &crate::survivors::draft::pool(spec)[..6] {
                 let def = data::ability(key);
                 r.abilities.push(Owned {
+                    affixes: Default::default(),
                     def,
                     level: 1,
                     cd: 0.,
@@ -1110,6 +1132,7 @@ fn one_open_event_rolls_only_once_and_prefers_a_learned_spell() {
     let mut r = Run::default();
     let def = data::ability(r.class.start);
     r.abilities.push(Owned {
+        affixes: Default::default(),
         def,
         level: 1,
         cd: 0.,
@@ -1150,6 +1173,7 @@ fn simultaneous_chests_show_each_receipt_once_and_in_order() {
         ..default()
     };
     r.abilities.push(Owned {
+        affixes: Default::default(),
         def: data::ability("cleave"),
         level: 1,
         cd: 0.,
