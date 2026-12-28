@@ -1126,9 +1126,7 @@ pub(super) fn apply_hits(
             if !run.training {
                 en.hp -= dmg;
             }
-            if feedback.show(en.boss || en.orb(), h.crit || dmg >= 450.) {
-                fx.number(e, dmg, h.crit, h.color);
-            }
+            fx.number(e, effective, h.crit, h.color);
             if let Effect::Drain(frac) = h.effect {
                 let max = run.stats().max_hp;
                 run.hp = (run.hp + effective * frac).min(max);
@@ -1189,14 +1187,11 @@ pub(super) fn apply_hits(
             continue;
         }
         let mut dealt = 0.0;
-        let mut ordinary = 0.;
-        let important = en.boss || en.orb();
         let hp = en.hp;
         let mut elite = stats.combat.against(en.elite || en.boss);
         if en.dots.iter().any(|d| d.tick - dt.min(d.left) <= 0.0001) {
             elite *= en.vulnerability.hit(now, stats.combat.vulnerability);
         }
-        let mut critical = false;
         let eclipse = primary == Spec::Balance
             && en.dots.iter().any(|d| d.spell == 5570)
             && en.dots.iter().any(|d| d.spell == 8921);
@@ -1221,22 +1216,8 @@ pub(super) fn apply_hits(
                     if let Some(power) = run.shadow.release(d.spell, crit, empowered) {
                         run.projections.push((e, power));
                     }
-                    if feedback.show(important, crit || power >= 450.) {
-                        fx.number(
-                            e,
-                            power,
-                            crit,
-                            if d.spell == styles::PAIN {
-                                styles::SHADOW_COLOR
-                            } else {
-                                0xFFE7_ACFF
-                            },
-                        );
-                    }
-                } else {
-                    ordinary += power;
-                    critical |= crit;
                 }
+                fx.number(e, effective, crit, COLOR_SPELL);
                 if eclipse && !star && d.spell == 8921 {
                     star = true;
                     fx.impact(e, 2912);
@@ -1255,9 +1236,6 @@ pub(super) fn apply_hits(
             }
             if !run.training {
                 en.hp -= dealt;
-            }
-            if ordinary > 0. && feedback.show(important, critical || ordinary >= 450.) {
-                fx.number(e, ordinary, critical, COLOR_SPELL);
             }
             if en.hp <= 0.0 {
                 kill(&mut commands, &mut run, e, tf.translation, &mut en);
@@ -1292,9 +1270,6 @@ pub(super) fn apply_hits(
 #[derive(Default)]
 pub(super) struct Feedback {
     beat: f32,
-    regular: u8,
-    bosses: u8,
-    critical: u8,
     marks: u8,
 }
 impl Feedback {
@@ -1305,22 +1280,6 @@ impl Feedback {
                 ..default()
             };
         }
-    }
-    fn show(&mut self, boss: bool, priority: bool) -> bool {
-        if priority && self.critical < 2 {
-            self.critical += 1;
-            return true;
-        }
-        let (used, limit) = if boss {
-            (&mut self.bosses, 2)
-        } else {
-            (&mut self.regular, 3)
-        };
-        if *used >= limit {
-            return false;
-        }
-        *used += 1;
-        true
     }
     fn mark(&mut self) -> bool {
         if self.marks >= 5 {

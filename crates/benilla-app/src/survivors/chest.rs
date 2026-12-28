@@ -555,8 +555,7 @@ mod tests {
             .add_message::<CastEvent>()
             .add_message::<SpellGoTargets>()
             .add_message::<SwingMessage>()
-            .add_message::<crate::combat_text::CombatTextSpawn>()
-            .add_message::<units::SideNumber>()
+            .add_message::<crate::survivors::combat_text::Number>()
             .add_message::<BossChestOpened>()
             .add_systems(Update, open_nearby);
         let player = app

@@ -3,7 +3,7 @@ use super::*;
 use crate::survivors::{
     abilities::{GroundArea, Hit, Params, PendingHits},
     enemies::{Dot, Enemy},
-    units, Owned, Rng,
+    Owned, Rng,
 };
 
 fn floor_book(nodes: &[Talent], points: u32) -> Ranks {
@@ -266,8 +266,7 @@ fn pulse_once(r: Run) -> (Run, Vec<Hit>, usize, usize) {
         .add_message::<CastEvent>()
         .add_message::<SpellGoTargets>()
         .add_message::<SwingMessage>()
-        .add_message::<crate::combat_text::CombatTextSpawn>()
-        .add_message::<units::SideNumber>()
+        .add_message::<crate::survivors::combat_text::Number>()
         .add_message::<Hit>()
         .insert_resource(r)
         .add_systems(Update, pulse);

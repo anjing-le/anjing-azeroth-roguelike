@@ -10,6 +10,7 @@ mod apparitions;
 mod auto;
 mod cards;
 mod chest;
+mod combat_text;
 mod companion;
 mod cues;
 mod daily;
@@ -137,8 +138,13 @@ impl Plugin for SurvivorsPlugin {
             .init_resource::<hud::Offer>()
             .init_resource::<cards::PendingPick>()
             .add_message::<abilities::Hit>()
-            .add_message::<units::SideNumber>()
-            .add_systems(Update, units::side_numbers.after(hero::hero_vitals))
+            .add_message::<combat_text::Number>()
+            .add_systems(
+                Update,
+                combat_text::draw
+                    .after(hero::hero_vitals)
+                    .after(hud::apply_ui_scale),
+            )
             .add_message::<enemies::Loot>()
             .add_plugins(bevy::ui_render::UiMaterialPlugin::<hud::SweepUiMaterial>::default())
             .add_plugins(bevy::ui_render::UiMaterialPlugin::<fill::FillMaterial>::default())

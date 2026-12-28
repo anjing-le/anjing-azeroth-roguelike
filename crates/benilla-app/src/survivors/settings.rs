@@ -116,6 +116,37 @@ pub(super) enum TextMode {
     Right,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum NumberMode {
+    Compact,
+    Standard,
+    Off,
+}
+impl Default for NumberMode {
+    fn default() -> Self {
+        if super::touch::mobile_default() {
+            Self::Compact
+        } else {
+            Self::Standard
+        }
+    }
+}
+impl NumberMode {
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Value {
+            Mode(NumberMode),
+            Legacy(bool),
+        }
+        Ok(match Value::deserialize(d)? {
+            Value::Mode(m) => m,
+            Value::Legacy(true) => Self::default(),
+            Value::Legacy(false) => Self::Off,
+        })
+    }
+}
+
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct SurvivorsSettings {
@@ -142,7 +173,8 @@ pub(super) struct SurvivorsSettings {
     pub hud_scale: f32,
     pub show_timer: bool,
     pub detailed_tooltips: bool,
-    pub floating_combat_text: bool,
+    #[serde(deserialize_with = "NumberMode::read")]
+    pub floating_combat_text: NumberMode,
     pub combat_text_mode: TextMode,
     pub show_auras: bool,
     pub disable_spell_fx: bool,
@@ -185,7 +217,7 @@ impl Default for SurvivorsSettings {
             hud_scale: 1.0,
             show_timer: true,
             detailed_tooltips: true,
-            floating_combat_text: true,
+            floating_combat_text: default(),
             combat_text_mode: TextMode::Rising,
             show_auras: true,
             disable_spell_fx: false,

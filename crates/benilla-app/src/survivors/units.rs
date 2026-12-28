@@ -6,9 +6,9 @@ use benilla_protocol::messages::{ItemInfo, ObjectFields, ObjectType};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use super::combat_text::Number;
 use super::data::Weapon;
 use super::RunEntity;
-use crate::combat_text::CombatTextSpawn;
 use crate::creature_anim::{CastEvent, CastEventKind, PlaySeq, SpellGoTargets, SwingMessage};
 use crate::net::{FieldChanged, Guid, NetEntity, ObjectStore};
 
@@ -327,8 +327,7 @@ pub(super) struct Fx<'w> {
     casts: MessageWriter<'w, CastEvent>,
     gos: MessageWriter<'w, SpellGoTargets>,
     swings: MessageWriter<'w, SwingMessage>,
-    text: MessageWriter<'w, CombatTextSpawn>,
-    side: MessageWriter<'w, SideNumber>,
+    text: MessageWriter<'w, Number>,
     prefs: Res<'w, super::settings::SurvivorsSettings>,
 }
 
@@ -397,31 +396,14 @@ impl Fx<'_> {
 
     /// A floating number over `anchor`, 0xAARRGGBB.
     pub fn number(&mut self, anchor: Entity, amount: f32, crit: bool, color: u32) {
-        if !self.prefs.floating_combat_text {
-            return;
-        }
-        let shown = amount.round().max(1.0) as i64;
-        let direction = match self.prefs.combat_text_mode {
-            super::settings::TextMode::Rising => 0.,
-            super::settings::TextMode::Left => -1.,
-            super::settings::TextMode::Right => 1.,
-        };
-        if direction != 0. {
-            self.side.write(SideNumber {
+        if self.prefs.floating_combat_text != super::settings::NumberMode::Off && amount > 0. {
+            self.text.write(Number {
                 anchor,
-                shown,
+                amount,
                 crit,
                 color,
-                direction,
             });
-            return;
         }
-        self.text.write(CombatTextSpawn {
-            anchor,
-            text: shown.to_string(),
-            category: if crit { 2 } else { 0 },
-            color: Some(color),
-        });
     }
 }
 
@@ -710,85 +692,6 @@ fn local_template(item: GearVisual) -> ItemInfo {
         area: 0,
         map: 0,
         bag_family: 0,
-    }
-}
-
-// Side-scrolling damage uses the same numbers as the default, anchored at the impact point.
-#[derive(Message)]
-pub(super) struct SideNumber {
-    anchor: Entity,
-    shown: i64,
-    crit: bool,
-    color: u32,
-    direction: f32,
-}
-
-#[derive(Component)]
-pub(super) struct Floating {
-    pos: Vec3,
-    age: f32,
-    direction: f32,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn side_numbers(
-    mut commands: Commands,
-    mut events: MessageReader<SideNumber>,
-    time: Res<Time>,
-    camera: Query<(&Camera, &GlobalTransform), With<benilla_world::view::WorldCamera>>,
-    positions: Query<&Transform>,
-    scale: Res<UiScale>,
-    font: Res<super::i18n::HudFont>,
-    lang: Res<super::i18n::Locale>,
-    mut floats: Query<(Entity, &mut Floating, &mut Node, &mut TextColor)>,
-) {
-    let Ok((cam, tf)) = camera.single() else {
-        return;
-    };
-    for (e, mut f, mut n, mut c) in &mut floats {
-        f.age += time.delta_secs();
-        let age = f.age / 1.15;
-        if age >= 1. {
-            commands.entity(e).despawn();
-            continue;
-        }
-        if let Ok(p) = cam.world_to_viewport(tf, f.pos) {
-            n.display = Display::Flex;
-            n.left = Val::Px(p.x / scale.0 + f.direction * (10. + 90. * age) - 15.);
-            n.top = Val::Px(p.y / scale.0 - 52. * age);
-            c.0.set_alpha(((1. - age) * 3.).min(1.));
-        } else {
-            n.display = Display::None;
-        }
-    }
-    for ev in events
-        .read()
-        .take(100usize.saturating_sub(floats.iter().len()))
-    {
-        let Ok(at) = positions.get(ev.anchor) else {
-            continue;
-        };
-        commands.spawn((
-            RunEntity,
-            Floating {
-                pos: at.translation + Vec3::Y * 2.,
-                age: 0.,
-                direction: ev.direction,
-            },
-            Node {
-                position_type: PositionType::Absolute,
-                display: Display::None,
-                ..default()
-            },
-            super::hud::text_bundle(
-                font.get(*lang),
-                ev.shown.to_string(),
-                if ev.crit { 27. } else { 18. },
-                super::hud::rgb(ev.color & 0xffffff),
-            ),
-            GlobalZIndex(101),
-            bevy::ui::FocusPolicy::Pass,
-        ));
     }
 }
 

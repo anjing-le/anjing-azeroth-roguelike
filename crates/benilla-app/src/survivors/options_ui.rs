@@ -3,7 +3,7 @@
 use super::super::{
     chest,
     profile::{save_code, BACKUPS, EXCHANGE},
-    settings::{self, CameraMode, MobilePerf, StickMode, TextMode, TouchMode},
+    settings::{self, CameraMode, MobilePerf, NumberMode, StickMode, TextMode, TouchMode},
     touch,
 };
 use super::*;
@@ -100,6 +100,7 @@ enum Field {
     Camera,
     TouchMode,
     StickMode,
+    Numbers,
     Scroll,
     Background,
 }
@@ -322,11 +323,7 @@ impl Page {
             Self::Combat => {
                 const {
                     &[
-                        (
-                            "Floating combat text",
-                            "浮动战斗信息",
-                            Switch(|s| &mut s.floating_combat_text),
-                        ),
+                        ("Floating combat text", "浮动战斗信息", Field::Numbers),
                         ("Scroll direction", "战斗信息滚动方式", Field::Scroll),
                         ("Show auras", "显示光环", Switch(|s| &mut s.show_auras)),
                         (
@@ -432,8 +429,8 @@ impl Page {
                 "无论是否置顶，结算时都会显示本局伤害统计。",
             ),
             Self::Combat => t.t(
-                "Choose how damage and healing numbers travel.",
-                "选择伤害与治疗数字的滚动方向。",
+                "Compact shows heavy, critical and combined hits, healing and incoming damage.",
+                "精简模式仅显示重击、暴击、合并的大额伤害及自身治疗和受伤。",
             ),
             Self::Graphics => t.t(
                 "Power saver caps terrain at 180 yd and particles at 30%. Balanced uses 220 yd and 50%. High restores your settings.",
@@ -578,6 +575,13 @@ impl Options {
                     CameraMode::Fixed => CameraMode::Follow,
                     CameraMode::Follow => CameraMode::Orbit,
                     CameraMode::Orbit => CameraMode::Fixed,
+                }
+            }
+            Field::Numbers => {
+                s.floating_combat_text = match s.floating_combat_text {
+                    NumberMode::Compact => NumberMode::Standard,
+                    NumberMode::Standard => NumberMode::Off,
+                    NumberMode::Off => NumberMode::Compact,
                 }
             }
             Field::Scroll => {
@@ -1254,6 +1258,15 @@ fn preferences(
                 }
                 .into(),
                 false,
+            ),
+            Field::Numbers => (
+                match s.floating_combat_text {
+                    NumberMode::Compact => t.t("Compact", "精简"),
+                    NumberMode::Standard => t.t("Standard", "标准"),
+                    NumberMode::Off => t.t("Off", "关闭"),
+                }
+                .into(),
+                s.floating_combat_text != NumberMode::Off,
             ),
             Field::Scroll => (
                 match s.combat_text_mode {
