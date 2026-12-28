@@ -375,7 +375,10 @@ fn collection(
             t.center(l,at(8.,533.,left-16.,42.),t.t("Drag the character to rotate.","拖动角色旋转模型"),14.,MUTE);
             return;
         }
-        t.center(l,at(169.,6.,left-416.,34.),if touch {t.t("Tap an item, then equip or change its look","点按装备查看详情，再选穿戴或幻化")} else {t.t("Left: inspect    Right: equip","左键看详情    右键直接穿戴")},14.,MUTE);
+        quartermaster::open_button(l,t,171.,5.,154.);
+        if left>=744. {
+            t.center(l,at(328.,6.,left-578.,35.),if touch {t.t("Tap for details","点按查看详情")}else{t.t("Right-click to equip","右键直接穿戴")},14.,MUTE);
+        }
         t.button(l,at(left-248.,6.,122.,34.),Action::Track,format!("{} {unowned}",t.t("Missing","追踪缺件")),false);
         for (i,label) in SLOT_NAMES.into_iter().enumerate(){
             t.center(l,at(90.+i as f32*46.,44.,46.,24.),text(t.lang,label),12.,GOLD);

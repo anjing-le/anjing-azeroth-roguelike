@@ -774,7 +774,7 @@ fn stick_art(
         &mut GlobalZIndex,
     )>,
 ) {
-    let preview = focus.modal && !focus.planning && options.layout_preview();
+    let preview = focus.modal && !focus.armory_popup() && options.layout_preview();
     let visible = pad.enabled
         && !focus.modal
         && matches!(phase.get(), Phase::Playing | Phase::Portal)

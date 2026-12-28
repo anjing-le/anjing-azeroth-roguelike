@@ -68,10 +68,10 @@ const PERKS:[Perk;9]=[
 
 pub(super) struct Look {
     pub key: &'static str,
-    name: Name,
+    pub name: Name,
     pub display: u32,
     pub slot: usize,
-    marks: u64,
+    pub marks: u64,
 }
 #[rustfmt::skip]
 pub(super) const LOOKS:[Look;6]=[

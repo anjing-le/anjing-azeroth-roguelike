@@ -143,6 +143,12 @@ pub(super) fn spell(i: usize) -> u32 {
     RIDES[i].spell
 }
 
+pub(super) fn available(class: u8) -> impl Iterator<Item = usize> {
+    (0..RIDES.len()).filter(move |&i| RIDES[i].allows(class))
+}
+pub(super) fn source(i: usize, l: Locale) -> String {
+    RIDES[i].source(l)
+}
 pub(super) fn for_boss(zone: usize, class: u8) -> impl Iterator<Item = usize> {
     (0..RIDES.len()).filter(move |&i| RIDES[i].awarded(zone, class))
 }

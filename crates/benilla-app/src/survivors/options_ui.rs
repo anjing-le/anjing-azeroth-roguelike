@@ -813,7 +813,7 @@ fn save_actions(
     windows: Query<(Entity, Option<&RawHandleWrapper>), With<PrimaryWindow>>,
 ) {
     if !focus.modal
-        || focus.planning
+        || focus.armory_popup()
         || focus.typing
         || state.page != Page::Account
         || state.confirm.is_some()
@@ -977,7 +977,7 @@ fn handle(
         }
         return;
     }
-    if focus.typing || focus.planning {
+    if focus.typing || focus.armory_popup() {
         return;
     }
     let action = actions
@@ -1157,7 +1157,7 @@ fn sliders(
     values: Query<&Children, With<Value>>,
     mut text: Query<&mut Text>,
 ) {
-    if !focus.modal || focus.planning {
+    if !focus.modal || focus.armory_popup() {
         return;
     }
     for (Slider(bar), pressed, pos, kids) in &bars {
@@ -1732,7 +1732,7 @@ fn draw(
     art: Res<GlueArt>,
     s: Res<SurvivorsSettings>,
 ) {
-    if !focus.modal || focus.planning {
+    if !focus.modal || focus.armory_popup() {
         for e in &roots {
             commands.entity(e).despawn();
         }

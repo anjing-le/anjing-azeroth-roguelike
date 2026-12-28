@@ -13,7 +13,13 @@ const FILE: &str = "survivors-settings.json";
 pub(super) struct UiFocus {
     pub modal: bool,
     pub planning: bool,
+    pub shopping: bool,
     pub typing: bool,
+}
+impl UiFocus {
+    pub(super) fn armory_popup(&self) -> bool {
+        self.planning || self.shopping
+    }
 }
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

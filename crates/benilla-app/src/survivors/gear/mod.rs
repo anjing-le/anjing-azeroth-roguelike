@@ -3,6 +3,7 @@
 mod codex;
 pub(super) mod loot_table;
 mod planner;
+mod quartermaster;
 mod sets;
 mod solver;
 #[cfg(test)]
@@ -98,7 +99,7 @@ struct Receipt {
 
 pub(super) fn plugin(app: &mut App) {
     app.insert_resource(sets::catalog())
-        .add_plugins((ui::plugin, planner::plugin))
+        .add_plugins((ui::plugin, planner::plugin, quartermaster::plugin))
         .add_systems(OnEnter(Phase::Playing), equip.in_set(RunSetup))
         .add_systems(
             Update,

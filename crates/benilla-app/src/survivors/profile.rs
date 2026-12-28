@@ -280,7 +280,7 @@ impl AccountSave {
         Ok(serde_json::to_string_pretty(self)?)
     }
 
-    fn read(dir: &Path) -> io::Result<Self> {
+    pub(super) fn read(dir: &Path) -> io::Result<Self> {
         let main = dir.join(FILE);
         match local_state::read_to_string(&main).and_then(|s| Self::from_json(&s)) {
             Ok(a) => Ok(a),
@@ -334,7 +334,7 @@ impl AccountSave {
         }
     }
 
-    fn store(&self, dir: &Path) -> io::Result<()> {
+    pub(super) fn store(&self, dir: &Path) -> io::Result<()> {
         let main = dir.join(FILE);
         let text = self.to_json()?;
         match local_state::read_to_string(&main) {
