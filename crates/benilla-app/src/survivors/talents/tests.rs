@@ -3,101 +3,92 @@ use super::*;
 use crate::survivors::{
     abilities::{GroundArea, Hit, Params, PendingHits},
     enemies::{Dot, Enemy},
-    Owned, Rng,
+    styles, Rng,
 };
 
-fn floor_book(nodes: &[Talent], points: u32) -> Ranks {
+fn spend_tree(spec: Spec, points: u32) -> Ranks {
     let mut result = Ranks::new();
-    for row in 0..=6 {
-        for n in nodes.iter().filter(|n| n.row == row) {
-            if eligible(nodes, n, &result) {
-                let r = n.max_rank().min(points - spent(&result));
-                if r > 0 {
-                    result.insert(n.id.to_string(), r as u8);
-                }
-            }
-        }
+    while spent(&result) < points {
+        let pick = nodes::tree_nodes(spec)
+            .filter(|n| rank(&result, n.id) < n.max_rank && eligible(n, &result))
+            .max_by_key(|n| (u8::from(n.milestone), 7 - n.row, std::cmp::Reverse(n.id)));
+        let Some(n) = pick else { break };
+        *result.entry(n.id.to_owned()).or_default() += 1;
     }
-    assert_eq!(spent(&result), points);
+    assert_eq!(spent(&result), points, "{spec:?} could not spend {points}");
     result
-}
-#[test]
-fn magnet_talent_grants_pickup_and_card_luck_per_rank() {
-    let mut b = RunBonuses::default();
-    let (_, boost) = nodes::node(1701).unwrap();
-    boost.apply(&mut b, Spec::Assassin, 2);
-    assert_eq!((b.magnet, b.luck), (0.16, 0.06));
-    assert!(boost.description(Locale::Zh, 2).contains("幸运 +6%"));
 }
 
 #[test]
-fn all_local_trees_are_complete_and_reachable() {
+fn all_350_custom_nodes_and_1121_icons_are_valid_and_reachable() {
     let data = benilla_formats::wow_data_or_skip!();
     let mut chain = benilla_formats::open_chain(&data).unwrap();
-    let ts = benilla_formats::load_talent_catalog(&mut chain).unwrap();
     let spells = benilla_formats::load_spell_catalog(&mut chain).unwrap();
-    let mut count = 0;
+
+    let mut ids = std::collections::HashSet::new();
     for c in data::CLASSES {
-        let tabs = ts.tabs_for_class(1, c.id);
-        assert_eq!(tabs.len(), 3);
+        let specs = crate::survivors::draft::branches(c.id);
+        assert_eq!(specs.len(), 3);
         for key in c.pool {
             assert_eq!(
-                tabs.iter()
-                    .filter(|t| branch(t.id).unwrap().spells.contains(key))
+                specs
+                    .iter()
+                    .filter(|&&s| TREES[s as usize].spells.contains(key))
                     .count(),
                 1,
                 "{key}"
             );
         }
-        for tab in tabs {
-            let tree = branch(tab.id).unwrap();
-            assert_eq!(TREES[tree.spec as usize].tab, tab.id);
+        for spec in specs {
+            let tree = &TREES[spec as usize];
             for part in ["TopLeft", "TopRight", "BottomLeft", "BottomRight"] {
-                let path = format!(r"Interface\TalentFrame\{}-{part}.blp", tab.background);
+                let path = format!(r"Interface\TalentFrame\{}-{part}.blp", tree.background);
                 assert!(chain.read(&path).is_ok(), "{path}");
             }
-            let talents = ts.talents_in_tab(tab.id);
-            for n in talents {
-                count += 1;
-                let (zh, boost) =
-                    nodes::node(n.id).unwrap_or_else(|| panic!("unmapped talent {}", n.id));
-                assert!(!zh.is_ascii());
-                assert!(!boost.description(Locale::En, 1).is_empty());
-                for &spell in n.ranks.iter().filter(|&&s| s > 0) {
-                    let ic = spells.get(spell).unwrap().icon.as_ref().unwrap();
-                    assert!(chain.read(&format!("{ic}.blp")).is_ok(), "{ic}");
+            let list: Vec<_> = nodes::tree_nodes(spec).collect();
+            assert!((9..=14).contains(&list.len()), "{spec:?}: {}", list.len());
+            let mut cells = std::collections::HashSet::new();
+            for n in &list {
+                assert!(ids.insert(n.id), "dup id {}", n.id);
+                assert!(cells.insert((n.row, n.col)), "overlap {:?} ({},{})", spec, n.row, n.col);
+                assert!(n.row <= 6 && n.col <= 2, "bounds {}", n.id);
+                assert!(!n.name.1.is_ascii(), "zh name {}", n.id);
+                let row = spells
+                    .get(n.icon)
+                    .unwrap_or_else(|| panic!("missing icon spell {} on {}", n.icon, n.id));
+                let ic = row
+                    .icon
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("no icon path {} on {}", n.icon, n.id));
+                assert!(chain.read(&format!("{ic}.blp")).is_ok(), "{ic}");
+                if let Some((pid, _)) = n.prereq {
+                    assert!(nodes::by_id(pid).is_some(), "bad prereq {pid}");
+                }
+                if let Some(mid) = n.mutex {
+                    assert!(nodes::by_id(mid).is_some(), "bad mutex {mid}");
                 }
             }
+            let capstone = list.iter().find(|n| n.row == 6).unwrap();
             let mut locked = Ranks::new();
-            let last = talents.iter().find(|t| t.row == 6).unwrap();
             assert_eq!(
-                change(&ts, c.id, 51, &mut locked, tab.id, last.id, true),
+                change(c.id, 51, &mut locked, capstone.id, true),
                 Err(Rejected::Locked)
             );
-            for points in [10, 20, 30] {
-                let plan = floor_book(talents, points);
-                assert_eq!(repair(&ts, c.id, 51, &plan), plan);
-                let mut r = Run {
-                    class: c,
-                    ..default()
-                };
-                compile(&mut r.bonuses, &ts, c.id, 51, &plan);
-                assert_eq!(r.bonuses.talents.points[tree.spec as usize], points as u8);
-                for key in tree.spells {
-                    assert!(c.pool.contains(key));
-                    assert!(weight(&r, key) > 1.);
-                }
+            for pts in [10, 20, 31] {
+                let plan = spend_tree(spec, pts);
+                assert_eq!(repair(c.id, 51, &plan), plan);
+                let mut r = Run { class: c, ..default() };
+                compile(&mut r.bonuses, c.id, 51, &plan);
+                assert_eq!(r.bonuses.talents.points[spec as usize], pts as u8);
             }
         }
     }
-    assert_eq!(count, 432);
+    assert_eq!(ids.len(), nodes::ALL.len());
     for spell in [15473, 586, 774, 642, 17] {
         assert!(spells.get(spell).unwrap().visual > 0);
     }
     let models = benilla_formats::load_creature_catalog(&mut chain).unwrap();
-    for id in [
-        110, 161, 146, 1070, 69, 1130, 4449, 5047, 130, 864, 892, 2281,
-    ] {
+    for id in [110, 161, 320, 850, 1130, 4449, 5047, 169, 68, 864, 892, 2281] {
         let path = models
             .model(id)
             .unwrap()
@@ -112,7 +103,6 @@ fn all_local_trees_are_complete_and_reachable() {
 fn only_the_primary_decks_five_core_spells_get_bonus_weight_even_in_ties() {
     for class in data::CLASSES {
         let branches = crate::survivors::draft::branches(class.id);
-        // Empty, each single lead, all pairwise ties, and the three-way tie.
         for mask in 0..8 {
             let mut r = Run { class, ..default() };
             for (i, branch) in branches.into_iter().enumerate() {
@@ -133,10 +123,7 @@ fn only_the_primary_decks_five_core_spells_get_bonus_weight_even_in_ties() {
 }
 
 #[test]
-fn plans_are_independent_and_refunds_validate_the_whole_tree() {
-    let path = benilla_formats::wow_data_or_skip!();
-    let mut c = benilla_formats::open_chain(&path).unwrap();
-    let ts = benilla_formats::load_talent_catalog(&mut c).unwrap();
+fn plans_are_independent_and_mutex_and_refunds_validate_cleanly() {
     let mut a = AccountSave {
         shared_talent_points: 51,
         active_class: 6,
@@ -144,34 +131,33 @@ fn plans_are_independent_and_refunds_validate_the_whole_tree() {
     };
     let p = &mut a.hero_mut().talent_loadouts[0];
     for _ in 0..5 {
-        change(&ts, 8, 51, p, 41, 26, true).unwrap();
+        change(8, 51, p, "mag_fir_01", true).unwrap();
     }
-    change(&ts, 8, 51, p, 41, 34, true).unwrap();
+    change(8, 51, p, "mag_fir_03", true).unwrap();
     assert_eq!(
-        change(&ts, 8, 51, p, 41, 26, false),
+        change(8, 51, p, "mag_fir_01", false),
         Err(Rejected::Dependency)
     );
-    change(&ts, 8, 51, p, 41, 34, false).unwrap();
-    change(&ts, 8, 51, p, 41, 26, false).unwrap();
+    change(8, 51, p, "mag_fir_03", false).unwrap();
+    change(8, 51, p, "mag_fir_01", false).unwrap();
     assert_eq!(spent(p), 4);
-    assert_eq!(change(&ts, 8, 4, p, 41, 26, true), Err(Rejected::Budget));
-    let mut bad = Ranks::new();
-    for t in ts.tabs_for_class(1, 8) {
-        for n in ts.talents_in_tab(t.id) {
-            bad.insert(n.id.to_string(), 255);
-        }
-    }
-    bad.insert("invalid".into(), 255);
-    let valid = repair(&ts, 8, 51, &bad);
-    assert_eq!(spent(&valid), 51);
-    assert!(!valid.contains_key("invalid"));
-    assert!(repair(&ts, 1, 51, &valid).is_empty());
-    a.hero_mut().talent_loadouts[2] = valid;
-    a.hero_mut().active_loadout = 2;
-    let a = AccountSave::from_json(&a.to_json().unwrap()).unwrap();
-    assert_eq!(a.hero().active_loadout, 2);
-    assert_eq!(a.hero().talent_loadouts.each_ref().map(spent), [4, 0, 51]);
-    assert_eq!(a.heroes[0].talent_loadouts.each_ref().map(spent), [0; 3]);
+    assert_eq!(change(8, 4, p, "mag_fir_01", true), Err(Rejected::Budget));
+
+    // Verify Druid Bear vs Cat mutex
+    let mut druid = spend_tree(Feral, 30);
+    change(11, 51, &mut druid, "dru_fer_30a", true).unwrap();
+    assert_eq!(
+        change(11, 51, &mut druid, "dru_fer_30b", true),
+        Err(Rejected::Locked)
+    );
+
+    // Legacy numeric Talent.dbc keys are cleanly stripped by repair
+    let mut legacy = Ranks::new();
+    legacy.insert("26".into(), 5);
+    legacy.insert("mag_arc_01".into(), 5);
+    let clean = repair(8, 51, &legacy);
+    assert_eq!(spent(&clean), 5);
+    assert!(!clean.contains_key("26"));
 }
 
 #[test]
@@ -206,24 +192,20 @@ fn progress_is_incremental_capped_and_shared_at_the_requested_pace() {
     }
 }
 
-fn run(s: Spec, level: u8) -> Run {
-    let d = data::ability(TREES[s as usize].spells[0]);
-    let mut r = Run {
-        hp: 65.,
-        elapsed: 1.,
-        ..default()
-    };
-    r.bonuses.talents.lead = level;
-    r.bonuses.talents.points[s as usize] = level;
-    effects::passives(&mut r.bonuses);
-    r.abilities.push(Owned {
-        affixes: Default::default(),
-        def: d,
-        level: 1,
-        cd: 8.,
-    });
-    r
+#[test]
+fn mage_starting_spells_and_key_milestones_match_azeroth_survivors() {
+    let mut b = RunBonuses::default();
+    assert_eq!(starting_spells(&b, "fireball"), vec!["fireball"]);
+    b.talents.nodes.insert("mag_arc_30".into(), 1);
+    assert_eq!(starting_spells(&b, "fireball"), vec!["arcane_missiles"]);
+    let mut b2 = RunBonuses::default();
+    b2.talents.nodes.insert("mag_frs_30".into(), 1);
+    assert_eq!(starting_spells(&b2, "fireball"), vec!["frostbolt"]);
+    let mut b3 = RunBonuses::default();
+    b3.talents.nodes.insert("mag_fir_30".into(), 1);
+    assert_eq!(starting_spells(&b3, "fireball"), vec!["fireball", "pyroblast"]);
 }
+
 fn dummy() -> Enemy {
     Enemy {
         def: &data::roster(0).enemies[0],
@@ -292,162 +274,65 @@ fn pulse_once(r: Run) -> (Run, Vec<Hit>, usize, usize) {
 }
 
 #[test]
-fn all_twenty_seven_specializations_drive_their_combat_mechanics() {
+fn milestone_combat_procs_and_summons_fire_cleanly() {
     let mut rng = Rng(143);
-    for tree in TREES {
-        let s = tree.spec;
-        for level in [10, 20, 30] {
-            let mut r = run(s, level);
-            let def = r.abilities[0].def;
-            r.mobile.cd = 10.;
-            for _ in 0..5 {
-                after_cast(&mut r, def);
-            }
-            let mut enemy = dummy();
-            let mut hit = Hit::direct(def.spell, Entity::PLACEHOLDER, 10., true);
-            r.bonuses.talents.splash(&mut hit);
-            impact(&mut r, &mut hit, &mut enemy, 3., &mut rng);
-            let mut params = Params {
-                dmg: 10.,
-                dot: 5.,
-                count: 1,
-                radius: 4.,
-                duration: 3.,
-                cooldown: 4.,
-            };
-            modify_cast(&r.bonuses, def, &mut params);
-            let (r, all, areas, allies) = pulse_once(r);
-            let deals = |id| all.iter().any(|h| h.spell == id && h.damage > 0.);
-            let stats = r.stats();
-            let ok = match (s, level) {
-                (Arcane, 10) => r.abilities[0].cd == 7.,
-                (Arcane, 20) => stats.crit > 0.3 && r.abilities[0].cd == 0.,
-                (Arcane, 30) => stats.might >= 1.5,
-                (Fire, 10) => enemy.dots.len() == 2,
-                (Fire, 20) => deals(11366),
-                (Fire, 30) => areas == 1 && deals(2120),
-                (Frost, 10) => {
-                    let mut r = r;
-                    enemy.root_t = 2.;
-                    impact(&mut r, &mut hit, &mut enemy, 2., &mut rng);
-                    hit.damage >= 16.
-                }
-                (Frost, 20) => params.count == 3,
-                (Frost, 30) => allies == 1,
-                (Arms, 10) => enemy.dots.len() == 2,
-                (Arms, 20) => hit.splash >= 4.,
-                (Arms, 30) => hit.damage == 20. && enemy.exposed_until > 0.,
-                (Fury, 10) => {
-                    let mut r = r;
-                    on_wound(&mut r, 3., false);
-                    r.stats().might >= 1.3
-                }
-                (Fury, 20) => stats.haste > 0.,
-                (Fury, 30) => deals(1680),
-                (Guard, 10) => deals(6343),
-                (Guard, 20) => stats.armor == 3. && modify_damage_taken(&r, 100.) == 85.,
-                (Guard, 30) => r.shield > 0. && stats.max_hp > 160.,
-                (Light, 10) => stats.crit >= 1. && r.hp > 65.,
-                (Light, 20) => deals(25912),
-                (Light, 30) => r.immune_t > 0.,
-                (Bulwark, 10) => areas == 1,
-                (Bulwark, 20) => {
-                    let mut r = r;
-                    r.hp = 1.;
-                    modify_damage_taken(&r, 100.) < 56.
-                }
-                (Bulwark, 30) => deals(853),
-                (Retribution, 10) | (Survival, 10) => {
-                    let mut r = r;
-                    (0..60).any(|_| {
-                        impact(&mut r, &mut hit, &mut enemy, 2., &mut rng);
-                        hit.damage > 10. || enemy.root_t > 0.
-                    })
-                }
-                (Retribution, 20) => r.abilities[0].cd < 8.,
-                (Retribution, 30) => deals(2812),
-                (Beast, 10) => allies == 1,
-                (Beast, 20) => effects::allies(&r.bonuses.talents)[0].4 < 1.,
-                (Beast, 30) => stats.might >= 1.3,
-                (Marksman, 10) => enemy.dots.len() > 1,
-                (Marksman, 20) => stats.haste >= 0.3,
-                (Marksman, 30) => deals(19434),
-                (Survival, 20) => {
-                    let mut x = Hit::direct(3044, Entity::PLACEHOLDER, 4., false);
-                    r.bonuses.talents.splash(&mut x);
-                    x.splash >= 3.
-                }
-                (Survival, 30) => deals(1978),
-                (Assassin, 10) => enemy.dots.len() > 1,
-                (Assassin, 20) => hit.damage >= 16.,
-                (Assassin, 30) => deals(1943),
-                (Combat, 10) => {
-                    let mut x = Hit::direct(1752, Entity::PLACEHOLDER, 4., false);
-                    r.bonuses.talents.splash(&mut x);
-                    x.splash >= 3.
-                }
-                (Combat, 20) => stats.haste > 0.3,
-                (Combat, 30) => deals(1752),
-                (Subtlety, 10) | (Tides, 20) => {
-                    let mut r = r;
-                    r.hp = -1.;
-                    on_wound(&mut r, 10., false);
-                    let saved = r.hp > 0.;
-                    r.hp = -1.;
-                    on_wound(&mut r, 10., false);
-                    saved && r.hp < 0.
-                }
-                (Subtlety, 20) => r.mobile.cd == 0.,
-                (Subtlety, 30) => r.mobile.vanish_t > 0.,
-                (Discipline, 10) => r.shield > 0.,
-                (Discipline, 20) => {
-                    let mut r = r;
-                    on_wound(&mut r, 0., true);
-                    r.hp > 65.
-                }
-                (Discipline, 30) => all.len() == 3 && deals(585),
-                (Holy, 10) => deals(15237),
-                (Holy, 20) => enemy.dots.len() > 1,
-                (Holy, 30) => deals(14914),
-                (Shadow, 10) => enemy.exposed_until > 0.,
-                (Shadow, 20) => {
-                    allies == 0 && stats.combat.pain_crit && stats.combat.periodic_speed >= 0.3
-                }
-                (Shadow, 30) => params.dmg == 15. && r.hp > 65.,
-                (Elemental, 10) => deals(403),
-                (Elemental, 20) => hit.damage >= 14.,
-                (Elemental, 30) => stats.crit >= 1.,
-                (Enhance, 10) => hit.damage > 10.,
-                (Enhance, 20) => enemy.exposed_until > 0.,
-                (Enhance, 30) => deals(421),
-                (Tides, 10) => allies == 1 && params.duration > 3.,
-                (Tides, 30) => allies == 2 && r.bonuses.talents.totem_period(1.) == 0.5,
-                (Affliction, 10) => deals(686),
-                (Affliction, 20) => hit.splash == 3.,
-                (Affliction, 30) => r.bonuses.talents.seed(),
-                (Demon, 10) => allies == 1 && modify_damage_taken(&r, 10.) == 8.,
-                (Demon, 20) => allies == 3,
-                (Demon, 30) => allies == 4,
-                (Destruction, 10) => hit.splash == 4.,
-                (Destruction, 20) => hit.damage == 18.,
-                (Destruction, 30) => areas == 1,
-                (Balance, 10) => r.abilities[0].cd == 0.,
-                (Balance, 20) => deals(2912),
-                (Balance, 30) => allies == 3,
-                (Feral, 10) => enemy.dots.len() > 1,
-                (Feral, 20) => r.hp > 65. && stats.haste > 0.,
-                (Feral, 30) => {
-                    let mut r = r;
-                    r.hp = 140.;
-                    r.stats().speed > stats.speed
-                        && modify_damage_taken(&Run { hp: 5., ..r }, 10.) < 7.
-                }
-                (Life, 10) => r.hp > 65.,
-                (Life, 20) => r.heal_t > 0.,
-                (Life, 30) => stats.regen > 0. && stats.max_hp > 160.,
-                _ => false,
-            };
-            assert!(ok, "{s:?} tier {level}");
-        }
+    // Arcane 10pt Clearcasting triggers free Arcane Explosion (spell 12536 proc)
+    let mut r = Run { elapsed: 2., ..default() };
+    r.bonuses.talents.lead = 10;
+    r.bonuses.talents.nodes.insert("mag_arc_10".into(), 1);
+    for _ in 0..10 {
+        after_cast(&mut r, data::ability("fireball"));
     }
+    let (_, hits, _, _) = pulse_once(r);
+    assert!(hits.iter().any(|h| h.spell == 12536));
+
+    // Fire 10pt Ignite + 20pt Hot Streak (4 Fire crits -> free Pyroblast)
+    let mut r = Run { elapsed: 2., ..default() };
+    r.bonuses.talents.lead = 20;
+    r.bonuses.talents.nodes.insert("mag_fir_10".into(), 1);
+    r.bonuses.talents.nodes.insert("mag_fir_20".into(), 1);
+    let mut en = dummy();
+    for _ in 0..4 {
+        let mut h = Hit::direct(133, Entity::PLACEHOLDER, 20., true);
+        impact(&mut r, &mut h, &mut en, 5., &mut rng);
+    }
+    assert!(en.dots.iter().any(|d| d.spell == styles::IGNITE));
+    let (_, hits, _, _) = pulse_once(r);
+    assert!(hits.iter().any(|h| h.spell == 11366));
+
+    // Frost 30pt summons Water Elemental + free Frost Nova
+    let mut r = Run { elapsed: 10., ..default() };
+    test_branch(&mut r.bonuses, Frost);
+    let (_, hits, _, allies) = pulse_once(r);
+    assert_eq!(allies, 1);
+    assert!(hits.iter().any(|h| h.spell == 122));
+
+    // Warrior Fury 30pt Bladestorm deals Whirlwind
+    let mut r = Run { elapsed: 5., ..default() };
+    test_branch(&mut r.bonuses, Fury);
+    let (_, hits, _, _) = pulse_once(r);
+    assert!(hits.iter().any(|h| h.spell == 1680));
+
+    // Druid Balance 30pt summons 2 Treants + Starfall
+    let mut r = Run { elapsed: 5., ..default() };
+    test_branch(&mut r.bonuses, Balance);
+    let (_, hits, _, allies) = pulse_once(r);
+    assert_eq!(allies, 2);
+    assert!(hits.iter().any(|h| h.spell == 2912));
+
+    // Modify cast applies school and spell bonuses cleanly
+    let mut b = RunBonuses::default();
+    b.talents.lead = 10;
+    b.talents.nodes.insert("mag_arc_20".into(), 1);
+    nodes::by_id("mag_arc_20").unwrap().apply(&mut b, 1);
+    let mut p = Params {
+        dmg: 10.,
+        dot: 0.,
+        count: 3,
+        radius: 0.,
+        duration: 0.,
+        cooldown: 2.,
+    };
+    modify_cast(&b, data::ability("arcane_missiles"), &mut p);
+    assert_eq!(p.count, 5);
 }

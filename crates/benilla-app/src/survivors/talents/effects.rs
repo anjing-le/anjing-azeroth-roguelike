@@ -1,5 +1,5 @@
-//! Milestone hooks share the normal missile, damage, control, aura and death paths.
-//! All clocks use run time, so a menu or a card deal cannot advance a proc.
+//! Milestone and node combat hooks matching Azeroth Survivors across all 9 classes.
+//! All clocks use run time so menus or level-up pauses never advance procs.
 use super::{
     trees::{
         Spec::{self, *},
@@ -19,261 +19,474 @@ use crate::survivors::{
     units::{self, flat, Fx, UnitSpec},
     Rng, Stats,
 };
+use std::collections::HashMap;
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::survivors) struct Build {
     pub(in crate::survivors) points: [u8; 27],
     pub(super) lead: u8,
     pub(super) paid: u32,
+    #[serde(default)]
+    pub(in crate::survivors) nodes: HashMap<String, u8>,
+    #[serde(default)]
+    pub(super) spell_dmg: HashMap<String, f32>,
+    #[serde(default)]
+    pub(super) spell_cd: HashMap<String, f32>,
+    #[serde(default)]
+    pub(super) spell_area: HashMap<String, f32>,
+    #[serde(default)]
+    pub(super) spell_targets: HashMap<String, usize>,
+    #[serde(default)]
+    pub(super) spell_hp_dmg: HashMap<String, f32>,
+    #[serde(default)]
+    pub(super) regen_pct: f32,
+    #[serde(default)]
+    pub(super) execute_bonus: f32,
+    #[serde(default)]
+    pub(super) cc_bonus: f32,
+    #[serde(default)]
+    pub(super) heal_bonus: f32,
+    #[serde(default)]
+    pub(super) shield_bonus: f32,
+    #[serde(default)]
+    pub(super) hp_dmg_pct: f32,
     school: [f32; 27],
-    /// One timer per threshold, for the three branches of the active class.
-    next: [f32; 9],
+    /// Timers for periodic milestones and rate-limited procs.
+    next: [f32; 16],
     casts: u32,
-    themed: u32,
-    streak: u8,
-    pyro: bool,
-    discharge: bool,
-    rage: f32,
-    flurry: f32,
-    haste_until: f32,
-    haste_amount: f32,
-    focused: f32,
-    divine: f32,
-    mighty: f32,
-    art: f32,
-    saved: bool,
+    kills_acc: u32,
+    fire_crits: u8,
+    shots: u8,
+    /// Queued free proc casts to fire on next `pulse`.
+    #[serde(skip)]
+    queued_procs: Vec<QueuedProc>,
+    saved_until: f32,
+    rapture_until: f32,
     summoned: bool,
-    storm_left: u8,
-    storm_next: f32,
+    pub(super) shield_last_max: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum QueuedProc {
+    ArcaneExplosion,
+    Pyroblast,
+    Whirlwind,
+    HolyWrath,
+    Consecration,
+    Exorcism,
+    MultiShot,
+    AimedShot,
+    ImmolationTrap,
+    HolyNova,
+    MindBlast,
+    ShadowBolt,
+    Starfire,
+    Swipe,
+    GhostlyStrike,
+    EntanglingRoots,
+    ShieldBurst(f32),
+    HealNova(f32),
+    KillBlast(Vec3, f32, f32, u32),
 }
 
 fn belongs(spec: Spec, key: &str) -> bool {
     TREES[spec as usize].spells.contains(&key)
 }
+
 impl Build {
     pub(super) fn empower(&mut self, spec: Spec, n: f32) {
         self.school[spec as usize] += n;
+    }
+    pub(super) fn node(&self, id: &str) -> u8 {
+        self.nodes.get(id).copied().unwrap_or(0)
+    }
+    pub(in crate::survivors) fn has_node(&self, id: &str) -> bool {
+        self.node(id) > 0
     }
     fn has(&self, spec: Spec, threshold: u8) -> bool {
         self.points[spec as usize] >= threshold
     }
     pub(in crate::survivors) fn empowered_shades(&self) -> bool {
-        self.has(Shadow, 20)
+        self.has_node("pri_sha_20") || self.has(Shadow, 20)
     }
-    fn due(&mut self, s: Spec, n: u8, now: f32, cooldown: f32) -> bool {
-        if !self.has(s, n) {
+    fn due_slot(&mut self, slot: usize, now: f32, cooldown: f32) -> bool {
+        if self.next[slot] > now {
             return false;
         }
-        let index = (s as usize % 3) * 3 + usize::from(n / 10 - 1);
-        if self.next[index] > now {
-            return false;
-        }
-        self.next[index] = now + cooldown;
+        self.next[slot] = now + cooldown;
         true
     }
     fn periodic(&self, combat: &mut CombatStats) {
         combat.pain_crit |= self.has(Shadow, 1);
-        combat.periodic_crit |= self.has(Affliction, 30);
-        if self.has(Shadow, 20) {
-            combat.periodic_speed += 0.3;
+        combat.periodic_crit |= self.has_node("wlk_aff_30") || self.has(Affliction, 30);
+        if self.has_node("pri_sha_20") || self.has(Shadow, 20) {
+            combat.periodic_speed += 0.25;
         }
         if styles::frostfire(&self.points) {
             combat.periodic_crit = true;
             combat.periodic_speed += 0.25;
         }
     }
-    pub(in crate::survivors) fn stats(&self, s: &mut Stats, now: f32, hp: f32) {
+    pub(in crate::survivors) fn stats(&self, s: &mut Stats, _now: f32, _hp: f32) {
         self.periodic(&mut s.combat);
-        if self.has(Shadow, 20) {
-            s.crit += 0.15;
+        if self.regen_pct > 0. {
+            s.regen += s.max_hp * self.regen_pct;
         }
-        if self.rage > now {
-            s.might *= 1.30;
+        if self.hp_dmg_pct > 0. {
+            s.combat.flat += s.max_hp * self.hp_dmg_pct;
         }
-        if self.flurry > now {
-            s.haste += 0.20;
+        if self.has_node("dru_fer_30b") {
+            s.might *= 1.10;
+            s.crit += 0.10;
+            s.speed *= 1.15;
         }
-        if self.haste_until > now {
-            s.haste += self.haste_amount;
-        }
-        if self.focused > now {
-            s.crit += 0.35;
-        }
-        if self.divine > now {
-            s.crit = s.crit.max(1.);
-        }
-        if self.mighty > now {
-            s.might *= 1.5;
-            if self.has(Arcane, 30) {
-                s.haste += 0.15;
-            }
-        }
-        if self.has(Feral, 30) && hp >= s.max_hp * 0.5 {
-            s.might *= 1.25;
-            s.speed *= 1.25;
-        }
-        if self.has(Life, 30) {
-            s.regen += s.max_hp * 0.02;
+        if self.has_node("dru_res_30") {
+            s.regen += s.max_hp * 0.015;
         }
     }
     pub(in crate::survivors) fn auras(&self, spells: &mut Vec<u32>) {
-        if self.has(Shadow, 30) {
+        if self.has_node("pri_sha_30") || self.has(Shadow, 30) {
             spells.push(15473);
         }
     }
     pub(in crate::survivors) fn seed(&self) -> bool {
-        self.has(Affliction, 30)
+        self.has_node("wlk_aff_30") || self.has(Affliction, 30)
     }
     pub(in crate::survivors) fn totem_period(&self, t: f32) -> f32 {
-        if self.has(Tides, 30) {
-            t * 0.5
+        if self.has_node("sha_res_30") || self.has(Tides, 30) {
+            t * 0.7
         } else {
             t
         }
     }
     pub(in crate::survivors) fn splash(&self, h: &mut Hit) {
-        if self.lead < 10 || h.secondary {
+        if h.secondary {
             return;
         }
         let Some(d) = data::ABILITIES.iter().find(|a| a.spell == h.spell) else {
             return;
         };
-        let radius: f32 = match d.kind {
-            Kind::Melee if self.has(Arms, 20) => 4.,
-            Kind::Melee if self.has(Combat, 10) => 3.,
-            Kind::Bolt if self.has(Survival, 20) => 3.,
-            Kind::Bolt | Kind::Strike
-                if self.has(Destruction, 10)
-                    && (d.key == "shadow_bolt" || belongs(Destruction, d.key)) =>
-            {
-                4.
-            }
-            _ if self.has(Affliction, 20) && belongs(Affliction, d.key) => 3.,
+        let radius: f32 = match d.key {
+            "frostbolt" if self.has_node("mag_frs_20") => 5.,
+            "cleave" | "mortal_strike" | "execute" if self.has_node("war_arm_20") => 4.5,
+            "shield_slam" if self.has_node("war_prt_10") => 8.,
+            "judgement" if self.has_node("pal_ret_10") => 5.,
+            "exorcism" if self.has_node("pal_ret_30") => 5.,
+            "auto_shot" if self.has_node("hun_mm_10") => 4.,
+            "sinister_strike" | "eviscerate" if self.has_node("rog_cmb_10") => 4.,
+            "backstab" | "eviscerate" if self.has_node("rog_sub_30") => 5.,
+            "shadow_bolt" if self.has_node("wlk_dst_10") => 4.5,
             _ => 0.,
         };
         h.splash = h.splash.max(radius);
     }
 }
 
+/// Returns the starting spell(s) for a new run based on learned Azeroth Survivors milestones.
+pub(in crate::survivors) fn starting_spells(
+    b: &RunBonuses,
+    base_start: &'static str,
+) -> Vec<&'static str> {
+    let t = &b.talents;
+    let mut primary = base_start;
+    let mut extras: Vec<&'static str> = Vec::new();
+    // Replacement overrides
+    if t.has_node("mag_arc_30") {
+        primary = "arcane_missiles";
+    } else if t.has_node("mag_frs_30") {
+        primary = "frostbolt";
+    }
+    if t.has_node("rog_sub_30") {
+        primary = "backstab";
+    }
+    if t.has_node("pri_sha_20") {
+        primary = "shadow_word_pain";
+    }
+    if t.has_node("sha_enh_10") {
+        primary = "rockbiter_weapon";
+    }
+    if t.has_node("dru_fer_30a") || t.has_node("dru_fer_30b") {
+        primary = "shred";
+    }
+    // Bonus starting spells granted alongside primary
+    for (node, spell) in [
+        ("mag_fir_30", "pyroblast"),
+        ("war_arm_30", "mortal_strike"),
+        ("war_fur_30", "whirlwind"),
+        ("war_prt_30", "shield_slam"),
+        ("pal_hol_10", "holy_shock"),
+        ("pal_prt_20", "hammer_of_justice"),
+        ("pal_ret_10", "judgement"),
+        ("pal_ret_30", "exorcism"),
+        ("hun_mm_30", "aimed_shot"),
+        ("hun_sv_30", "frost_trap"),
+        ("pri_dis_10", "power_word_shield"),
+        ("sha_ele_30", "chain_lightning"),
+        ("sha_enh_30", "stormstrike"),
+        ("sha_res_10", "searing_totem"),
+        ("sha_res_30", "magma_totem"),
+        ("wlk_aff_30", "corruption"),
+        ("wlk_dst_20", "immolate"),
+        ("dru_bal_30", "moonfire"),
+        ("dru_fer_10", "swipe"),
+        ("dru_fer_10", "shred"),
+    ] {
+        if t.has_node(node) && spell != primary && !extras.contains(&spell) {
+            extras.push(spell);
+        }
+    }
+    let mut out = vec![primary];
+    out.extend(extras);
+    out
+}
+
 pub(super) fn passives(b: &mut RunBonuses) {
     let t = &mut b.talents;
-    if t.has(Guard, 20) {
-        b.armor += 3.;
+    if t.has_node("war_prt_30") {
+        b.combat.reduction += 0.10;
     }
-    if t.has(Guard, 30) {
-        b.max_hp += 0.35;
+    if t.has_node("pal_prt_30") {
+        t.hp_dmg_pct += 0.01;
     }
-    if t.has(Enhance, 10) {
-        b.armor += 2.;
+    if t.has_node("dru_fer_10") {
+        b.combat.reduction += 0.08;
     }
-    if t.has(Shadow, 30) {
-        t.empower(Shadow, 0.5);
+    if t.has_node("dru_fer_30a") {
+        b.combat.reduction += 0.10;
     }
-    if t.has(Life, 30) {
-        b.max_hp += 0.25;
+    if t.has_node("pri_sha_30") {
+        t.empower(Shadow, 0.25);
+    }
+    if t.has_node("wlk_dem_10b") {
+        b.combat.reduction += 0.05;
     }
 }
 
 pub(in crate::survivors) fn modify_cast(b: &RunBonuses, d: &AbilityDef, p: &mut Params) {
     let t = &b.talents;
-    if t.lead == 0 {
+    if t.lead == 0 && t.nodes.is_empty() {
         return;
     }
     if let Some(tree) = TREES.iter().find(|s| s.spells.contains(&d.key)) {
         let k = 1. + t.school[tree.spec as usize];
         p.dmg *= k;
         p.dot *= k;
-        if matches!(d.kind, Kind::Immune) {
-            p.duration *= k;
-        }
-        if tree.spec == Frost && t.has(Frost, 20) {
-            if d.key == "frostbolt" {
-                p.count += 2;
-            }
-            p.radius *= 1.25;
-        }
     }
-    if t.has(Tides, 10) && d.kind == Kind::Totem {
-        p.duration *= 1.35;
+    if let Some(&bonus) = t.spell_dmg.get(d.key) {
+        p.dmg *= 1. + bonus;
+        p.dot *= 1. + bonus;
+    }
+    if let Some(&cut) = t.spell_cd.get(d.key) {
+        p.cooldown *= (1. - cut.min(0.65)).max(0.35);
+    }
+    if let Some(&area) = t.spell_area.get(d.key) {
+        p.radius *= 1. + area;
+    }
+    if let Some(&extra) = t.spell_targets.get(d.key) {
+        p.count += extra;
+    }
+    if d.kind == Kind::Heal && t.heal_bonus > 0. {
+        p.dmg *= 1. + t.heal_bonus;
+    }
+    if d.kind == Kind::Shield && t.shield_bonus > 0. {
+        p.dmg *= 1. + t.shield_bonus;
+    }
+    // Paladin Holy 10pt: Holy Shock chains to 2 more foes
+    if d.key == "holy_shock" && t.has_node("pal_hol_10") {
+        p.count += 2;
+    }
+    // Shaman Resto 10pt: totems drop twins (doubles effective output)
+    if d.kind == Kind::Totem && t.has_node("sha_res_10") {
+        p.dmg *= 1.65;
     }
 }
 
-fn reduce_cd(r: &mut Run, secs: f32, longest: bool) {
-    if longest {
-        if let Some(o) = r.abilities.iter_mut().max_by(|a, b| a.cd.total_cmp(&b.cd)) {
-            o.cd = (o.cd - secs).max(0.);
-        }
-    } else {
-        for o in &mut r.abilities {
-            o.cd = (o.cd - secs).max(0.);
-        }
+fn reset_spell_cd(r: &mut Run, key: &str) {
+    if let Some(o) = r.abilities.iter_mut().find(|o| o.def.key == key) {
+        o.cd = 0.;
     }
 }
+
 pub(in crate::survivors) fn after_cast(r: &mut Run, d: &AbilityDef) {
+    let now = r.elapsed;
+    let max_hp = r.stats().max_hp;
     let t = &mut r.bonuses.talents;
-    if t.lead < 10 {
+    if t.lead == 0 && t.nodes.is_empty() {
         return;
     }
     t.casts = t.casts.wrapping_add(1);
-    if t.has(Fire, 20) && belongs(Fire, d.key) {
-        t.themed += 1;
-        if t.themed >= 5 {
-            t.pyro = true;
-            t.themed = 0;
+
+    // Mage Arcane 10pt (Clearcasting): 30% chance on any cast for free Arcane Explosion
+    if t.has_node("mag_arc_10") && (t.casts * 37 % 100) < 30 && t.due_slot(0, now, 0.35) {
+        t.queued_procs.push(QueuedProc::ArcaneExplosion);
+    }
+    // Mage Arcane 30pt (Arcane Power): echoes can chain up to 3 extra times
+    if t.has_node("mag_arc_30") && r.bonuses.echoes.contains_key(&d.spell) && t.due_slot(1, now, 0.25) {
+        if d.key == "arcane_missiles" {
+            t.queued_procs.push(QueuedProc::ArcaneExplosion);
         }
     }
-    if (t.has(Elemental, 10) && belongs(Elemental, d.key))
-        || (t.has(Affliction, 10) && belongs(Affliction, d.key))
+    // Hunter MM 20pt (Rapid Fire): every 6 shots triggers free Aimed Shot (max 2/s)
+    if t.has_node("hun_mm_20") && matches!(d.key, "auto_shot" | "arcane_shot" | "multi_shot") {
+        t.shots += 1;
+        if t.shots >= 6 && t.due_slot(2, now, 0.5) {
+            t.shots = 0;
+            t.queued_procs.push(QueuedProc::AimedShot);
+        }
+    }
+    // Shaman Elemental 10pt (Lightning Overload): 40% free recast on Lightning Bolt / Chain Lightning
+    if t.has_node("sha_ele_10")
+        && matches!(d.key, "lightning_bolt" | "chain_lightning")
+        && (t.casts * 41 % 100) < 40
     {
-        t.themed += 1;
-        if t.themed >= 3 {
-            t.discharge = true;
-            t.themed = 0;
+        r.bonuses.echoes.entry(d.spell).or_insert(now + 0.14);
+    }
+    // Druid Balance 10pt (Omen of Clarity): 18% chance on cast for free Starfire
+    if t.has_node("dru_bal_10") && (t.casts * 53 % 100) < 18 && t.due_slot(3, now, 0.45) {
+        t.queued_procs.push(QueuedProc::Starfire);
+    }
+    // Druid Resto 20pt (Tranquility): every heal deals 300% of heal as Nature AoE within 12 yd
+    if d.kind == Kind::Heal && t.has_node("dru_res_20") {
+        t.queued_procs.push(QueuedProc::HealNova(max_hp * 0.45));
+    }
+    // Paladin Prot 20pt (Ardent Defender): Consecration grants 8% max HP shield (up to 30% + Blessed Body)
+    if d.key == "consecration" && t.has_node("pal_prt_20") {
+        let cap = max_hp * (0.30 + 0.03 * f32::from(t.node("pal_prt_11")));
+        let add = max_hp * (0.08 + 0.03 * f32::from(t.node("pal_prt_11")));
+        r.shield = (r.shield + add).min(cap);
+        r.shield_t = r.shield_t.max(10.);
+        r.bonuses.talents.shield_last_max = r.shield;
+    }
+    // Warrior Prot 20pt (Fortification): Shield Slam grants 10% max HP shield (up to 30% + Shield Mastery)
+    if d.key == "shield_slam" && r.bonuses.talents.has_node("war_prt_20") {
+        let m = f32::from(r.bonuses.talents.node("war_prt_11"));
+        let cap = max_hp * (0.30 + 0.04 * m);
+        let add = max_hp * (0.10 + 0.04 * m);
+        r.shield = (r.shield + add).min(cap);
+        r.shield_t = r.shield_t.max(10.);
+        r.bonuses.talents.shield_last_max = r.shield;
+    }
+    // Druid Resto 30pt (Tree of Life): overhealing converts into shield up to 20% max HP
+    if d.kind == Kind::Heal && r.bonuses.talents.has_node("dru_res_30") && r.hp >= max_hp * 0.9 {
+        let cap = max_hp * 0.20;
+        r.shield = (r.shield + max_hp * 0.10).min(cap);
+        r.shield_t = r.shield_t.max(8.);
+    }
+}
+
+pub(in crate::survivors) fn modify_damage_taken(_r: &Run, dmg: f32) -> f32 {
+    dmg
+}
+
+pub(in crate::survivors) fn on_wound(r: &mut Run, dmg: f32, broken: bool) {
+    let now = r.elapsed;
+    let max = r.stats().max_hp;
+    // Shield-break procs (Priest Disc 10/20, Paladin Prot 30)
+    if broken {
+        let burst = r.bonuses.talents.shield_last_max.max(max * 0.25);
+        if r.bonuses.talents.has_node("pri_dis_10") {
+            r.bonuses.talents.queued_procs.push(QueuedProc::ShieldBurst(burst * 0.5));
+        }
+        if r.bonuses.talents.has_node("pal_prt_30") {
+            r.bonuses.talents.queued_procs.push(QueuedProc::ShieldBurst(burst * 0.5));
+        }
+        if r.bonuses.talents.has_node("pri_dis_20") && now >= r.bonuses.talents.rapture_until {
+            r.bonuses.talents.rapture_until = now + 15.;
+            r.shield = max * 0.45;
+            r.shield_t = 12.;
+            r.bonuses.talents.shield_last_max = r.shield;
         }
     }
-    if t.casts.is_multiple_of(4) {
-        if t.has(Enhance, 30) {
-            t.discharge = true;
+    // Reactive melee counter procs (Hunter Counterattack, Rogue Riposte, Druid Furor & Nature's Grasp)
+    if dmg > 0. {
+        let t = &mut r.bonuses.talents;
+        if t.node("hun_sv_13") > 0 && t.due_slot(4, now, 3.5) {
+            t.queued_procs.push(QueuedProc::ImmolationTrap);
         }
-        if t.has(Arcane, 10) {
-            reduce_cd(r, 1., false);
-        } else if t.has(Balance, 10) {
-            reduce_cd(r, f32::INFINITY, true);
+        if t.node("rog_cmb_13") > 0 && t.due_slot(5, now, 2.5) {
+            t.queued_procs.push(QueuedProc::GhostlyStrike);
+        }
+        if t.node("dru_fer_04") > 0 && t.due_slot(6, now, 2.0) {
+            t.queued_procs.push(QueuedProc::Swipe);
+        }
+        if t.node("dru_bal_02") > 0 && t.due_slot(7, now, 4.0) {
+            t.queued_procs.push(QueuedProc::EntanglingRoots);
+        }
+    }
+    // Cheat Death / Last Stand / Divine Intervention / Reincarnation
+    if r.hp <= 0. && now >= r.bonuses.talents.saved_until {
+        if r.bonuses.talents.has_node("war_prt_12") {
+            r.bonuses.talents.saved_until = now + 90.;
+            r.hp = max * 0.40;
+            r.shield = max * 0.10;
+            r.shield_t = 8.;
+        } else if r.bonuses.talents.has_node("pal_prt_12") {
+            r.bonuses.talents.saved_until = now + 90.;
+            r.hp = max * 0.30;
+            r.immune_t = 4.;
+            r.bonuses.talents.queued_procs.push(QueuedProc::Consecration);
+        } else if r.bonuses.talents.has_node("rog_sub_10") {
+            r.bonuses.talents.saved_until = now + 150.;
+            r.hp = max * 0.25;
+            r.immune_t = 3.;
+        } else if r.bonuses.talents.has_node("sha_res_20") {
+            r.bonuses.talents.saved_until = now + 120.;
+            r.hp = max * 0.50;
+            r.immune_t = 2.;
         }
     }
 }
 
-pub(in crate::survivors) fn modify_damage_taken(r: &Run, mut dmg: f32) -> f32 {
-    let t = &r.bonuses.talents;
-    if t.has(Guard, 20) {
-        dmg *= 0.85;
-    }
-    if t.has(Bulwark, 20) && r.hp < r.stats().max_hp * 0.4 {
-        dmg *= 0.55;
-    }
-    if t.has(Feral, 30) && r.hp < r.stats().max_hp * 0.5 {
-        dmg *= 0.6;
-    }
-    if t.has(Demon, 10) {
-        dmg *= 0.8;
-    }
-    dmg
-}
-pub(in crate::survivors) fn on_wound(r: &mut Run, dmg: f32, broken: bool) {
-    if broken && r.bonuses.talents.has(Discipline, 20) {
-        let max = r.stats().max_hp;
-        r.hp = (r.hp + 0.08 * max).min(max);
-        reduce_cd(r, 2., false);
-    }
+/// Called on every DoT tick for tick-triggered milestones (Shadowy Apparitions & Nightfall).
+pub(in crate::survivors) fn on_dot_tick(r: &mut Run, spell: u32, rng: &mut Rng) {
+    let now = r.elapsed;
     let t = &mut r.bonuses.talents;
-    if dmg > 0. && t.has(Fury, 10) {
-        t.rage = r.elapsed + 4.;
+    if spell == styles::PAIN
+        && t.has_node("pri_sha_20")
+        && rng.f32() < 0.04
+        && t.due_slot(12, now, 0.5)
+    {
+        t.queued_procs.push(QueuedProc::MindBlast);
     }
-    if r.hp <= 0. && !t.saved && (t.has(Subtlety, 10) || t.has(Tides, 20)) {
-        t.saved = true;
-        let ratio = if t.has(Tides, 20) { 0.5 } else { 0.2 };
-        r.hp = r.stats().max_hp * ratio;
-        r.immune_t = 3.;
+    if spell == 172
+        && t.has_node("wlk_aff_10")
+        && rng.f32() < 0.02
+        && t.due_slot(13, now, 0.5)
+    {
+        t.queued_procs.push(QueuedProc::ShadowBolt);
+    }
+}
+
+/// Called when an enemy dies so kill-triggered milestones fire cleanly.
+pub(in crate::survivors) fn on_kill(r: &mut Run, pos: Vec3, victim_max_hp: f32, had_dot: bool) {
+    let now = r.elapsed;
+    let t = &mut r.bonuses.talents;
+    t.kills_acc = t.kills_acc.wrapping_add(1);
+
+    // Warrior Fury 10pt (Enrage): every 7 kills free Whirlwind
+    if t.has_node("war_fur_10") && t.kills_acc.is_multiple_of(7) && t.due_slot(8, now, 0.4) {
+        t.queued_procs.push(QueuedProc::Whirlwind);
+    }
+    // Rogue Combat 20pt (Adrenaline Rush): every 20 kills free Adrenaline Rush
+    if t.has_node("rog_cmb_20") && t.kills_acc.is_multiple_of(20) {
+        r.buff_haste = (0.60, now + 11.);
+    }
+    // Kill-explosion capstones (rate-limited for performance and balance)
+    if t.has_node("mag_fir_30") && t.due_slot(9, now, 0.34) {
+        t.queued_procs
+            .push(QueuedProc::KillBlast(pos, 6., victim_max_hp * 0.25, 11103));
+    } else if t.has_node("hun_sv_20") && t.due_slot(9, now, 0.4) {
+        t.queued_procs
+            .push(QueuedProc::KillBlast(pos, 6., victim_max_hp * 0.20, 13795));
+    } else if t.has_node("rog_ass_30") && had_dot && t.due_slot(9, now, 0.4) {
+        t.queued_procs
+            .push(QueuedProc::KillBlast(pos, 7., victim_max_hp * 0.15, 2818));
+    } else if t.has_node("pri_sha_30") && had_dot && t.due_slot(9, now, 0.4) {
+        t.queued_procs
+            .push(QueuedProc::KillBlast(pos, 6., victim_max_hp * 0.04, 15473));
+    } else if t.has_node("wlk_aff_30") && had_dot && t.due_slot(9, now, 0.4) {
+        t.queued_procs
+            .push(QueuedProc::KillBlast(pos, 6., victim_max_hp * 0.03, 172));
     }
 }
 
@@ -281,128 +494,161 @@ pub(in crate::survivors) fn impact(
     r: &mut Run,
     h: &mut Hit,
     e: &mut Enemy,
-    distance: f32,
+    _distance: f32,
     rng: &mut Rng,
 ) {
     let now = r.elapsed;
-    let t = &mut r.bonuses.talents;
     if e.exposed_until > now {
-        h.damage *= 1.2;
-        h.dot *= 1.2;
-    }
-    if t.lead < 10 {
-        return;
+        h.damage *= 1.15;
+        h.dot *= 1.15;
     }
     let key = data::ABILITIES
         .iter()
         .find(|d| d.spell == h.spell)
         .map_or("", |d| d.key);
-    let bleeding = !e.dots.is_empty();
-    if t.has(Arms, 30) && e.hp < e.max_hp * 0.35 {
-        h.damage *= 2.;
+    let max_hp = r.stats().max_hp;
+    let has_shield = r.shield > 0. && r.shield_t > 0.;
+    let t = &mut r.bonuses.talents;
+    if t.lead == 0 && t.nodes.is_empty() {
+        return;
     }
-    if t.has(Enhance, 10) && distance <= 8. {
-        h.damage *= 1.25;
+    // Small-node conditional damage multipliers
+    if has_shield && (t.has_node("war_prt_20") || t.has_node("pal_prt_20")) {
+        h.damage *= 1.20;
     }
-    if t.has(Assassin, 20) && bleeding {
-        h.damage *= 1.6;
+    if t.execute_bonus > 0. && e.hp < e.max_hp * 0.30 {
+        h.damage *= 1. + t.execute_bonus;
     }
-    if t.has(Destruction, 20) && bleeding {
-        h.damage *= 1.8;
-    }
-    if t.has(Retribution, 10) && h.damage > 0. && rng.f32() < 0.30 {
-        h.damage *= 1.7;
-    }
-    if t.has(Elemental, 20) && h.crit {
-        h.damage *= 1.4;
-    }
-    if t.has(Frost, 10) && belongs(Frost, key) {
-        if e.root_t > 0. {
-            h.damage *= 1.6;
-        }
-        if rng.f32() < 0.25 {
-            e.root_t = e.root_t.max(if e.boss { 0.6 } else { 2. });
-            h.mark = 122;
-            h.mark_dur = e.root_t;
-        }
-    }
-    if t.has(Survival, 10) && rng.f32() < 0.18 {
-        e.root_t = e.root_t.max(if e.boss { 0.6 } else { 2. });
-    }
-    if t.has(Arms, 30)
-        || (t.has(Shadow, 10) && belongs(Shadow, key))
-        || (t.has(Enhance, 20) && (key.ends_with("_shock") || key == "lightning_shield"))
-    {
-        e.exposed_until = now + 5.;
+    if t.cc_bonus > 0. && (e.root_t > 0. || e.stun_t > 0. || e.slow_t > 0. || e.fear_t > 0.) {
+        h.damage *= 1. + t.cc_bonus;
     }
     if h.damage > 0. {
-        let (frac, secs) = if t.has(Fire, 10) && belongs(Fire, key) {
-            (if h.crit { 0.35 } else { 0.15 }, 4.)
-        } else if t.has(Arms, 10) && h.crit {
-            (0.20, 4.)
-        } else if t.has(Marksman, 10) && h.crit {
-            (0.25, 4.)
-        } else if t.has(Assassin, 10) {
-            (0.22, 4.)
-        } else if t.has(Holy, 20) && belongs(Holy, key) {
-            (0.25, 4.)
-        } else if t.has(Feral, 10) && distance <= 8. {
-            (0.3, 4.)
-        } else {
-            (0., 0.)
-        };
-        let poison = t.has(Assassin, 10);
-        if frac > 0. && !(poison && h.secondary) {
-            // The first tick uses the same period as subsequent ticks. Proc durations
-            // originate here, outside Params::for_owned, and receive Dusk once.
+        if let Some(&pct) = t.spell_hp_dmg.get(key) {
+            h.damage += max_hp * pct;
+        }
+        // Target max-HP bonus hits (Warrior Titan, Paladin Prot 30, Priest Shadow Weaving)
+        if key == "shield_slam" && t.has_node("war_prt_30") {
+            h.damage += (e.max_hp * 0.02).min(max_hp * 4.);
+        }
+        if key == "hammer_of_justice" && t.has_node("pal_prt_30") {
+            h.damage += (e.max_hp * 0.015).min(max_hp * 3.);
+        }
+        if t.has_node("pri_sha_10") && belongs(Shadow, key) {
+            h.damage += (e.max_hp * 0.005).min(max_hp * 2.);
+        }
+    }
+    // Instant double-strike milestones (Warrior Flurry +40%, Rogue Mutilate +50%)
+    if t.has_node("war_fur_20") && matches!(key, "whirlwind" | "bloodthirst") {
+        h.damage *= 1.40;
+    }
+    if t.has_node("rog_ass_20") && matches!(key, "sinister_strike" | "backstab") {
+        h.damage *= 1.50;
+    }
+    // Mage Frost 10pt (Frostbite): 40% freeze 1.5s
+    if t.has_node("mag_frs_10") && belongs(Frost, key) && rng.f32() < 0.40 {
+        e.root_t = e.root_t.max(if e.boss { 0.4 } else { 1.5 });
+        h.mark = 122;
+        h.mark_dur = e.root_t;
+    }
+    // Mage Fire small node Impact (2%/rank stun 1s) & Priest Shadow Blackout (2%/rank stun 1.5s)
+    let fire_stun = f32::from(t.node("mag_fir_02")) * 0.02;
+    if fire_stun > 0. && belongs(Fire, key) && rng.f32() < fire_stun {
+        e.stun_t = e.stun_t.max(if e.boss { 0.25 } else { 1.0 });
+    }
+    let sha_stun = f32::from(t.node("pri_sha_02")) * 0.02;
+    if sha_stun > 0. && belongs(Shadow, key) && rng.f32() < sha_stun {
+        e.stun_t = e.stun_t.max(if e.boss { 0.3 } else { 1.5 });
+    }
+    // Hunter Survival 10pt (Entrapment): traps 50% root 2s
+    if t.has_node("hun_sv_10") && matches!(key, "frost_trap" | "immolation_trap") && rng.f32() < 0.50 {
+        e.root_t = e.root_t.max(if e.boss { 0.5 } else { 2.0 });
+    }
+    // Shaman Enhancement 20pt (Elemental Rend): expose target +10% for 4s
+    if t.has_node("sha_enh_20") && matches!(key, "rockbiter_weapon" | "stormstrike") {
+        e.exposed_until = e.exposed_until.max(now + 4.);
+    }
+    // Hunter's Mark exposes target
+    if key == "hunters_mark" {
+        e.exposed_until = e.exposed_until.max(now + 8.);
+    }
+
+    // DoT-applying milestones (Ignite, Deep Wounds, Deadly Poison, Purifying Fire, Nightfall, Rake, Blood Frenzy)
+    if h.damage > 0. && !h.secondary {
+        let mut add_bleed = |spell: u32, total_frac: f32, secs: f32| {
             let mut combat = r.bonuses.combat;
-            t.periodic(&mut combat);
-            let (spell, factor) = if t.has(Fire, 10) && belongs(Fire, key) {
-                (styles::IGNITE, if h.spell == 11366 { 2. } else { 1. })
-            } else if poison {
-                (styles::POISON, 1. / 3.)
-            } else {
-                (h.spell, 1.)
-            };
+            r.bonuses.talents.periodic(&mut combat);
+            let freq = if spell == styles::POISON { 3. } else { 1. };
+            let dur = secs * (1. + combat.duration);
             e.add_dot(enemies::Dot {
                 spell,
                 unit: 0.,
-                dps: h.damage * frac * factor,
-                left: secs * (1. + combat.duration),
-                tick: combat.period() / if poison { 3. } else { 1. },
+                dps: (h.damage * total_frac) / secs.max(1.) / freq,
+                left: dur,
+                tick: combat.period() / freq,
             });
-        }
-        if h.crit && (t.has(Fury, 20) || t.has(Feral, 20)) {
-            t.flurry = now + 4.;
-        }
-        if t.has(Fire, 20) && !h.secondary {
-            t.streak = if h.crit { t.streak + 1 } else { 0 };
-            if t.streak >= 2 {
-                t.pyro = true;
-                t.streak = 0;
-            }
-        }
-        let ward = t.has(Discipline, 10) && h.crit;
-        let drain = if t.has(Shadow, 30) {
-            0.04
-        } else if t.has(Feral, 20) && bleeding {
-            0.08
-        } else {
-            0.
         };
-        if t.has(Retribution, 20) && h.crit && t.art <= now {
-            t.art = now + 1.;
-            reduce_cd(r, 2., true);
+        if r.bonuses.talents.has_node("mag_fir_10") && belongs(Fire, key) && h.crit {
+            add_bleed(styles::IGNITE, 0.80, 4.);
         }
-        if ward || drain > 0. {
-            let cap = r.stats().max_hp;
-            if ward {
-                r.shield = (r.shield + 0.2 * h.damage.min(e.hp))
-                    .min(0.3 * cap)
-                    .max(r.shield);
-                r.shield_t = r.shield_t.max(6.);
+        if r.bonuses.talents.has_node("war_arm_10") && h.crit {
+            add_bleed(12721, 0.80, 4.);
+        }
+        if r.bonuses.talents.has_node("rog_ass_10") {
+            add_bleed(styles::POISON, 0.40, 4.);
+        }
+        if r.bonuses.talents.has_node("pri_hol_20") && matches!(key, "smite" | "holy_fire") && h.crit {
+            add_bleed(14914, 0.30, 6.);
+        }
+        if r.bonuses.talents.has_node("wlk_aff_10") && key == "shadow_bolt" {
+            add_bleed(172, 0.40, 8.);
+        }
+        if r.bonuses.talents.has_node("dru_fer_10") && matches!(key, "swipe" | "shred") {
+            add_bleed(779, 1.0, 6.);
+        }
+        if r.bonuses.talents.has_node("dru_fer_20") && h.crit {
+            add_bleed(5221, 1.0, 6.);
+        }
+    }
+
+    // Crit-triggered & hit-triggered proc queues
+    if h.damage > 0. && !h.secondary {
+        let t = &mut r.bonuses.talents;
+        // Mage Fire 20pt (Hot Streak): every 4th Fire crit casts free Pyroblast (max 2/s)
+        if h.crit && t.has_node("mag_fir_20") && belongs(Fire, key) {
+            t.fire_crits += 1;
+            if t.fire_crits >= 4 && t.due_slot(10, now, 0.5) {
+                t.fire_crits = 0;
+                t.queued_procs.push(QueuedProc::Pyroblast);
             }
-            r.hp = (r.hp + drain * h.damage.min(e.hp)).min(cap);
+        }
+        // Paladin Holy 20pt (Daybreak): Holy Shock crit triggers free Holy Wrath (3s CD)
+        if h.crit && t.has_node("pal_hol_20") && key == "holy_shock" && t.due_slot(11, now, 3.) {
+            t.queued_procs.push(QueuedProc::HolyWrath);
+        }
+        // Paladin Prot 10pt (Hallowed Ground): Hammer of Justice drops free Consecration (4s CD)
+        if t.has_node("pal_prt_10") && key == "hammer_of_justice" && t.due_slot(12, now, 4.) {
+            t.queued_procs.push(QueuedProc::Consecration);
+        }
+        // Paladin Ret 20pt (Art of War): 15% on crit for free Exorcism (1s CD)
+        if h.crit && t.has_node("pal_ret_20") && rng.f32() < 0.15 && t.due_slot(13, now, 1.) {
+            t.queued_procs.push(QueuedProc::Exorcism);
+        }
+        // Priest Holy 30pt (Chastise): Smite crit triggers free Holy Nova
+        if h.crit && t.has_node("pri_hol_30") && key == "smite" && t.due_slot(14, now, 0.5) {
+            t.queued_procs.push(QueuedProc::HolyNova);
+        }
+        // Warrior Arms 30pt (Mortal Wounds): MS/Execute crit resets CD (1s CD)
+        let reset_war = h.crit
+            && t.has_node("war_arm_30")
+            && matches!(key, "mortal_strike" | "execute")
+            && t.due_slot(15, now, 1.);
+        // Hunter MM 30pt (Kill Shot): Aimed Shot crit resets CD (2s CD)
+        let reset_hun = h.crit
+            && t.has_node("hun_mm_30")
+            && key == "aimed_shot"
+            && t.due_slot(15, now, 2.);
+        if reset_war || reset_hun {
+            reset_spell_cd(r, key);
         }
     }
 }
@@ -447,11 +693,7 @@ impl SavedAlly {
             &UnitSpec {
                 serial: r.guid(),
                 display,
-                scale: if matches!(display, 68 | 169) {
-                    1.15
-                } else {
-                    0.75
-                },
+                scale: if matches!(display, 68 | 169) { 1.15 } else { 0.75 },
                 level: 60,
                 faction: units::FACTION_FRIENDLY,
                 bytes0: 0,
@@ -472,42 +714,39 @@ impl SavedAlly {
         });
     }
 }
-/// Follower models are real local CreatureDisplayInfo records. Use the scripted unit path,
-/// keeping their attacks separate from the cosmetic pickup pets.
+
+/// Follower models are real local 1.12.1 CreatureDisplayInfo records.
 pub(super) fn allies(t: &Build) -> Vec<(Spec, u32, u32, f32, f32)> {
     let mut group = Vec::new();
-    if t.has(Frost, 30) {
+    if t.has_node("mag_frs_30") {
         group.push((Frost, 110, 116, 26., 1.4));
     }
-    if t.has(Beast, 10) {
-        group.push((
-            Beast,
-            161,
-            78,
-            18.,
-            if t.has(Beast, 20) { 0.7 } else { 1.4 },
-        ));
+    if t.has_node("hun_bm_10") {
+        group.push((Beast, 161, 1515, 20., 1.2));
     }
-    if t.has(Beast, 20) {
-        group.push((Beast, 320, 78, 22., 0.86));
+    if t.has_node("hun_bm_30") {
+        group.push((Beast, 320, 1515, 26., 1.0));
     }
-    if t.has(Tides, 10) {
-        group.push((Tides, 1070, 133, 19., 1.7));
+    if t.node("wlk_dem_01") > 0 {
+        group.push((Demon, 4449, 133, 14., 1.4));
     }
-    if t.has(Tides, 30) {
-        group.push((Tides, 69, 8042, 29., 1.3));
+    if t.has_node("wlk_dem_10a") {
+        group.push((Demon, 850, 6789, 24., 1.2));
     }
-    if t.has(Demon, 10) {
-        group.push((Demon, 1130, 6789, 15., 1.5));
+    if t.has_node("wlk_dem_10b") {
+        group.push((Demon, 1130, 6789, 20., 1.4));
     }
-    if t.has(Demon, 20) {
-        group.extend([(Demon, 169, 78, 35., 1.4), (Demon, 5047, 78, 14., 1.4)]);
+    if t.has_node("wlk_dem_20") {
+        group.push((Demon, 5047, 6789, 22., 1.3));
     }
-    if t.has(Demon, 30) {
-        group.push((Demon, 68, 686, 48., 1.6));
+    if t.has_node("wlk_dem_12") {
+        group.push((Demon, 169, 23056, 36., 1.5));
     }
-    if t.has(Balance, 30) {
-        group.extend([(Balance, 864, 5176, 15., 1.5); 3]);
+    if t.has_node("wlk_dem_30a") || t.has_node("wlk_dem_30b") {
+        group.push((Demon, 68, 686, 48., 1.5));
+    }
+    if t.has_node("dru_bal_30") {
+        group.extend([(Balance, 864, 5176, 18., 1.5); 2]);
     }
     group
 }
@@ -522,7 +761,10 @@ pub(in crate::survivors) fn pulse(
     mut hits: MessageWriter<Hit>,
     mut pending: ResMut<PendingHits>,
 ) {
-    if r.bonuses.talents.lead < 10 || r.dead_t.is_some() || r.hp <= 0. {
+    if (r.bonuses.talents.lead == 0 && r.bonuses.talents.nodes.is_empty())
+        || r.dead_t.is_some()
+        || r.hp <= 0.
+    {
         return;
     }
     let Ok((me, tf)) = hero.single() else { return };
@@ -560,288 +802,266 @@ pub(in crate::survivors) fn pulse(
             });
         }
     }
+
     let stats = r.stats();
     let cap = stats.max_hp;
     let mut heal = 0.;
-    let mut reset = false;
-    let mut prep = false;
-    let hp = r.hp;
-    let t = &mut r.bonuses.talents;
-    if t.due(Arcane, 20, now, 14.) {
-        reset = true;
-        t.focused = now + 4.;
+
+    // Periodic self-heals & defensive milestones
+    if r.hp < cap * 0.40 && r.bonuses.talents.has_node("dru_res_10") && r.bonuses.talents.due_slot(0, now, 8.) {
+        heal += 0.35;
+        fx.cast(me, 8936, &[me], None);
     }
-    if t.due(Arcane, 30, now, 16.) {
-        t.mighty = now + 6.;
-    }
-    if t.due(Beast, 30, now, 15.) {
-        t.rage = now + 6.;
-    }
-    if t.due(Light, 10, now, 10.) {
-        t.divine = now + 3.;
-        heal += 0.1;
-    }
-    if t.due(Elemental, 30, now, 10.) {
-        reset = true;
-        t.divine = now + 3.;
-    }
-    if t.due(Marksman, 20, now, 12.) {
-        t.haste_until = now + 5.;
-        t.haste_amount = 0.30;
-    }
-    if t.due(Combat, 20, now, 14.) {
-        t.haste_until = now + 6.;
-        t.haste_amount = 0.35;
-    }
-    if t.due(Subtlety, 20, now, 12.) {
-        prep = true;
-    }
-    if hp < cap * 0.6 && t.due(Life, 10, now, 10.) {
-        heal += 0.20;
-    }
-    let ward = t.due(Guard, 30, now, 12.);
-    let light = t.due(Light, 30, now, 16.);
-    let dance = t.due(Subtlety, 30, now, 12.);
-    if dance {
-        t.mighty = now + 5.;
-    }
-    let tranquility = t.due(Life, 20, now, 14.);
-    if reset {
-        reduce_cd(&mut r, f32::INFINITY, true);
-    }
-    if prep {
-        r.mobile.cd = 0.;
-        reduce_cd(&mut r, 2., false);
-    }
-    if dance {
-        r.vanish(3.);
-        fx.cast(me, 1856, &[me], None);
-    }
-    if ward {
-        r.shield = r.shield.max(cap * 0.2);
-        r.shield_t = r.shield_t.max(12.);
-        fx.impact(me, 17);
-    }
-    if light {
-        heal += 0.25;
-        r.immune_t = r.immune_t.max(2.);
-        fx.impact(me, 642);
-    }
-    if tranquility {
-        r.heal_rate = r.heal_rate.max(cap * 0.05);
-        r.heal_t = r.heal_t.max(5.);
+    if r.bonuses.talents.has_node("dru_res_30") && r.bonuses.talents.due_slot(1, now, 6.) {
+        r.heals.push((774, cap * 0.04, 6.));
+        if r.bonuses.talents.has_node("dru_res_20") {
+            r.bonuses.talents.queued_procs.push(QueuedProc::HealNova(cap * 0.35));
+        }
         fx.impact(me, 774);
     }
 
-    // Periodic offense waits for a target, unlike self buffs.
+    // Gather nearby foes for offensive procs and periodic capstones
     let mut foes: Vec<_> = enemies
         .iter()
         .filter(|(_, _, e)| !e.dead)
         .map(|(e, tf, foe)| (e, tf.translation, foe, hero::reach(pos, tf.translation)))
-        .filter(|(_, _, _, dist)| *dist <= 30.)
+        .filter(|(_, _, _, dist)| *dist <= 32.)
         .collect();
     foes.sort_unstable_by(|a, b| a.3.total_cmp(&b.3));
+
+    let procs = std::mem::take(&mut r.bonuses.talents.queued_procs);
     if !foes.is_empty() {
         let strongest = *foes
             .iter()
             .max_by(|a, b| a.2.hp.total_cmp(&b.2.hp))
             .unwrap();
-        let weakest = *foes
-            .iter()
-            .min_by(|a, b| (a.2.hp / a.2.max_hp).total_cmp(&(b.2.hp / b.2.max_hp)))
-            .unwrap();
-        let t = &mut r.bonuses.talents;
         let mut fire =
-            |spell: u32, target: Entity, base: f32, effect: Effect, splash: f32, delay: f32| {
-                let mut h = Hit::direct(spell, target, stats.skill_damage(base), false);
+            |spell: u32, target: Entity, dmg: f32, effect: Effect, splash: f32, delay: f32| {
+                let mut h = Hit::direct(spell, target, dmg, false);
                 h.secondary = true;
                 h.effect = effect;
                 h.splash = splash;
                 h.color = units::COLOR_SPELL;
-                if spell == 1978 {
-                    h.dot = stats.skill_damage(12.);
-                    h.dot_dur = 6. * (1. + stats.combat.duration);
-                }
-                if delay == 0. {
+                if delay <= 0. {
                     hits.write(h);
                 } else {
                     pending.0.push((now + delay, h));
                 }
             };
-        if t.pyro {
-            t.pyro = false;
-            fx.cast(me, 11366, &[strongest.0], None);
-            fire(11366, strongest.0, 100., Effect::None, 3., 0.25);
-        }
-        let near = foes[0].3;
-        if t.discharge {
-            t.discharge = false;
-            if t.has(Affliction, 10) {
-                fx.cast(me, 686, &[strongest.0], None);
-                fire(686, strongest.0, 55., Effect::None, 0., 0.2);
-            } else if t.has(Elemental, 10) {
-                for f in foes.iter().take(3) {
-                    fx.cast(me, 403, &[f.0], None);
-                    fire(403, f.0, 26., Effect::None, 0., 0.2);
+
+        for proc in procs {
+            match proc {
+                QueuedProc::ArcaneExplosion => {
+                    fx.cast(me, 1449, &[], None);
+                    for f in foes.iter().take_while(|f| f.3 <= 9. * stats.area) {
+                        fire(12536, f.0, stats.skill_damage(16.), Effect::None, 0., 0.);
+                    }
                 }
-            } else if t.has(Enhance, 30) {
-                for f in foes.iter().take_while(|f| f.3 <= 13.).take(12) {
-                    fx.impact(f.0, 421);
-                    fire(421, f.0, 46., Effect::Stun(1.), 0., 0.);
+                QueuedProc::Pyroblast => {
+                    fx.cast(me, 11366, &[strongest.0], None);
+                    fire(11366, strongest.0, stats.skill_damage(85.), Effect::None, 3., 0.22);
+                }
+                QueuedProc::Whirlwind => {
+                    fx.cast(me, 1680, &[], None);
+                    for f in foes.iter().take_while(|f| f.3 <= 8. * stats.area) {
+                        fire(1680, f.0, stats.skill_damage(26.), Effect::None, 0., 0.);
+                    }
+                }
+                QueuedProc::HolyWrath => {
+                    fx.cast(me, 2812, &[], None);
+                    for f in foes.iter().take_while(|f| f.3 <= 12. * stats.area) {
+                        fire(2812, f.0, stats.skill_damage(28.), Effect::None, 0., 0.);
+                    }
+                }
+                QueuedProc::Consecration => {
+                    crate::survivors::abilities::trigger_area(
+                        &mut cmds,
+                        &mut r,
+                        &mut fx,
+                        me,
+                        "consecration",
+                        pos,
+                        6.,
+                    );
+                }
+                QueuedProc::Exorcism => {
+                    fx.cast(me, 879, &[strongest.0], None);
+                    fire(879, strongest.0, stats.skill_damage(52.), Effect::None, 3., 0.1);
+                }
+                QueuedProc::MultiShot => {
+                    for f in foes.iter().take(3) {
+                        fx.cast(me, 2643, &[f.0], None);
+                        fire(2643, f.0, stats.skill_damage(18.), Effect::None, 0., 0.12);
+                    }
+                }
+                QueuedProc::AimedShot => {
+                    fx.cast(me, 19434, &[strongest.0], None);
+                    fire(19434, strongest.0, stats.skill_damage(78.), Effect::None, 0., 0.12);
+                }
+                QueuedProc::ImmolationTrap => {
+                    crate::survivors::abilities::trigger_area(
+                        &mut cmds,
+                        &mut r,
+                        &mut fx,
+                        me,
+                        "immolation_trap",
+                        pos,
+                        6.,
+                    );
+                }
+                QueuedProc::HolyNova => {
+                    fx.cast(me, 15237, &[], None);
+                    for f in foes.iter().take_while(|f| f.3 <= 10. * stats.area) {
+                        fire(15237, f.0, stats.skill_damage(22.), Effect::Drain(0.1), 0., 0.);
+                    }
+                }
+                QueuedProc::MindBlast => {
+                    fx.cast(me, 8092, &[strongest.0], None);
+                    fire(15473, strongest.0, stats.skill_damage(42.), Effect::None, 3., 0.1);
+                }
+                QueuedProc::ShadowBolt => {
+                    fx.cast(me, 686, &[strongest.0], None);
+                    fire(686, strongest.0, stats.skill_damage(38.), Effect::None, 0., 0.15);
+                }
+                QueuedProc::Starfire => {
+                    fx.cast(me, 2912, &[strongest.0], None);
+                    fire(2912, strongest.0, stats.skill_damage(58.), Effect::None, 0., 0.05);
+                }
+                QueuedProc::Swipe => {
+                    fx.cast(me, 779, &[], None);
+                    for f in foes.iter().take_while(|f| f.3 <= 7. * stats.area) {
+                        fire(779, f.0, stats.skill_damage(24.), Effect::None, 0., 0.);
+                    }
+                }
+                QueuedProc::GhostlyStrike => {
+                    fx.impact(foes[0].0, 14278);
+                    fire(14278, foes[0].0, stats.skill_damage(34.), Effect::Drain(0.15), 0., 0.);
+                }
+                QueuedProc::EntanglingRoots => {
+                    for f in foes.iter().take(2) {
+                        fx.impact(f.0, 339);
+                        fire(339, f.0, stats.skill_damage(16.), Effect::Root(2.5), 0., 0.);
+                    }
+                }
+                QueuedProc::ShieldBurst(dmg) => {
+                    fx.cast(me, 15237, &[], None);
+                    for f in foes.iter().take_while(|f| f.3 <= 10.) {
+                        fire(15237, f.0, dmg, Effect::None, 0., 0.);
+                    }
+                }
+                QueuedProc::HealNova(dmg) => {
+                    fx.cast(me, 774, &[], None);
+                    for f in foes.iter().take_while(|f| f.3 <= 12.) {
+                        fire(774, f.0, dmg * 3., Effect::None, 0., 0.);
+                    }
+                }
+                QueuedProc::KillBlast(at, radius, dmg, spell) => {
+                    for f in &foes {
+                        if flat(f.1 - at).length() <= radius {
+                            fx.impact(f.0, spell);
+                            fire(spell, f.0, dmg.min(cap * 8.), Effect::None, 0., 0.);
+                        }
+                    }
                 }
             }
         }
-        if near < 9. && t.due(Fury, 30, now, 10.) {
-            t.storm_left = 6;
-            t.storm_next = now;
-        }
-        if t.storm_left > 0 && t.storm_next <= now {
-            t.storm_next = now + 0.5;
-            t.storm_left -= 1;
+
+        // Periodic offensive milestones (always run on clean timers)
+        let mut drop_immo = false;
+        let mut drop_rain = false;
+        let t = &mut r.bonuses.talents;
+        // Warrior Fury 30pt (Bladestorm): free Whirlwind every 3s
+        if t.has_node("war_fur_30") && t.due_slot(2, now, 3.) {
             fx.cast(me, 1680, &[], None);
-            for f in foes.iter().take_while(|f| f.3 <= 9.) {
-                fire(1680, f.0, 26., Effect::None, 0., 0.);
+            for f in foes.iter().take_while(|f| f.3 <= 8. * stats.area) {
+                fire(1680, f.0, stats.skill_damage(26.), Effect::None, 0., 0.);
             }
         }
-        if near <= 10. && t.due(Guard, 10, now, 7.) {
-            fx.cast(me, 6343, &[], None);
-            for f in foes.iter().take_while(|f| f.3 <= 10.) {
-                fire(6343, f.0, 32., Effect::Stun(1.5), 0., 0.);
-            }
-        }
-        if t.due(Light, 20, now, 6.) {
-            heal += 0.05;
-            for f in foes.iter().take(3) {
-                fx.impact(f.0, 25912);
-                fire(25912, f.0, 30., Effect::None, 0., 0.);
-            }
-        }
-        if t.due(Bulwark, 30, now, 4.) {
-            for f in foes.iter().take(4) {
-                fx.impact(f.0, 853);
-                fire(853, f.0, 38., Effect::Weaken(0.65, 3.), 0., 0.);
-            }
-        }
-        if near <= 10. && t.due(Retribution, 30, now, 5.) {
+        // Paladin Holy 30pt (Gift of Light): free Holy Wrath every 14s
+        if t.has_node("pal_hol_30") && t.due_slot(2, now, 14.) {
             fx.cast(me, 2812, &[], None);
-            for (i, f) in foes.iter().take(3).enumerate() {
-                fx.cast(me, 24275, &[f.0], None);
-                fire(24275, f.0, 38., Effect::None, 2., 0.12 * (i + 1) as f32);
-            }
-            for f in foes.iter().take_while(|f| f.3 <= 10.) {
-                fire(2812, f.0, 54., Effect::Drain(0.08), 0., 0.);
+            for f in foes.iter().take_while(|f| f.3 <= 12. * stats.area) {
+                fire(2812, f.0, stats.skill_damage(38.), Effect::None, 0., 0.);
             }
         }
-        if t.due(Marksman, 30, now, 3.) {
-            fx.cast(me, 19434, &[weakest.0], None);
-            fire(
-                19434,
-                weakest.0,
-                if weakest.2.hp < weakest.2.max_hp * 0.3 {
-                    260.
-                } else {
-                    65.
-                },
-                Effect::None,
-                0.,
-                0.1,
-            );
+        // Hunter Survival 30pt (Wyvern Sting): auto Immolation Trap every 5s
+        if t.has_node("hun_sv_30") && t.due_slot(2, now, 5.) {
+            drop_immo = true;
         }
-        if t.due(Survival, 30, now, 6.) {
-            for f in foes.iter().take(3) {
-                fx.impact(f.0, 1978);
-                fire(1978, f.0, 18., Effect::Stun(3.), 0., 0.);
-            }
-        }
-        if t.has(Assassin, 30)
-            && foes.iter().any(|f| !f.2.dots.is_empty())
-            && t.due(Assassin, 30, now, 4.)
-        {
-            for f in foes.iter().filter(|f| !f.2.dots.is_empty()).take(12) {
-                fx.impact(f.0, 1943);
-                fire(1943, f.0, 36., Effect::None, 3., 0.);
-            }
-        }
-        let spree = near < 12. && t.due(Combat, 30, now, 8.);
-        if spree {
-            let line = flat(strongest.1 - pos).normalize_or(Vec3::X);
-            fx.cast(me, 13877, &[strongest.0], None);
-            for f in &foes {
-                let off = flat(f.1 - pos);
-                let along = off.dot(line);
-                if (0.0..=20.).contains(&along) && (off - line * along).length() < 2.2 {
-                    fire(13877, f.0, 55., Effect::None, 0., along / 36.);
-                }
-            }
-            for (i, f) in foes.iter().take_while(|f| f.3 <= 12.).take(5).enumerate() {
+        // Rogue Combat 30pt (Killing Spree): free Sinister Strike every 3s
+        if t.has_node("rog_cmb_30") && t.due_slot(2, now, 3.) {
+            for f in foes.iter().take_while(|f| f.3 <= 9.).take(3) {
                 fx.impact(f.0, 1752);
-                fire(1752, f.0, 85., Effect::None, 0., i as f32 * 0.07);
+                fire(1752, f.0, stats.skill_damage(32.), Effect::None, 0., 0.);
             }
         }
-        if t.due(Discipline, 30, now, 5.) {
-            fx.cast(me, 585, &[strongest.0], None);
+        // Rogue Subtlety 20pt (Preparation): free Gouge every 6s
+        if t.has_node("rog_sub_20") && t.due_slot(3, now, 6.) {
+            for f in foes.iter().take_while(|f| f.3 <= 8.).take(3) {
+                fx.impact(f.0, 1776);
+                fire(1776, f.0, stats.skill_damage(22.), Effect::Stun(1.5), 0., 0.);
+            }
+        }
+        // Priest Disc 30pt (Penance): 3-bolt Penance every 3s
+        if t.has_node("pri_dis_30") && t.due_slot(2, now, 3.) {
+            fx.cast(me, 585, &[foes[0].0], None);
             for i in 0..3 {
-                fire(
-                    585,
-                    strongest.0,
-                    35.,
-                    Effect::Drain(0.15),
-                    0.,
-                    i as f32 * 0.35,
-                );
+                fire(585, foes[0].0, stats.skill_damage(28.), Effect::Drain(0.1), 0., i as f32 * 0.22);
             }
         }
-        if t.due(Holy, 10, now, 6.) {
-            heal += 0.06;
+        // Priest Holy 10pt (Radiance): free Holy Nova every 24s
+        if t.has_node("pri_hol_10") && t.due_slot(3, now, 24.) {
             fx.cast(me, 15237, &[], None);
-            for f in foes.iter().take_while(|f| f.3 <= 9.) {
-                fire(15237, f.0, 27., Effect::None, 0., 0.);
+            for f in foes.iter().take_while(|f| f.3 <= 10. * stats.area) {
+                fire(15237, f.0, stats.skill_damage(28.), Effect::Drain(0.15), 0., 0.);
             }
         }
-        if t.due(Holy, 30, now, 5.) {
-            let mut high = foes.clone();
-            high.sort_unstable_by(|a, b| b.2.hp.total_cmp(&a.2.hp));
-            for f in high.iter().take(3) {
-                fx.impact(f.0, 14914);
-                fire(14914, f.0, 51., Effect::Stun(2.), 0., 0.);
+        // Shaman Elemental 30pt (Elemental Mastery): free Chain Lightning every 3s
+        if t.has_node("sha_ele_30") && t.due_slot(2, now, 3.) {
+            for (k, f) in foes.iter().take(5).enumerate() {
+                fx.cast(me, 421, &[f.0], None);
+                fire(421, f.0, stats.skill_damage(32.), Effect::None, 0., 0.06 * k as f32);
             }
         }
-        if t.due(Balance, 20, now, 6.) {
-            for f in foes.iter().take(8) {
-                fx.impact(f.0, 2912);
-                fire(2912, f.0, 36., Effect::None, 0., 0.);
+        // Mage Frost 30pt (Water Elemental): free Frost Nova every 8s
+        if t.has_node("mag_frs_30") && t.due_slot(2, now, 8.) {
+            fx.cast(me, 122, &[], None);
+            for f in foes.iter().take_while(|f| f.3 <= 10. * stats.area) {
+                fire(122, f.0, stats.skill_damage(18.), Effect::Root(2.0), 0., 0.);
             }
         }
-        let flames = t.due(Fire, 30, now, 8.);
-        let consecrate = near <= 10. && t.due(Bulwark, 10, now, 8.);
-        let rain = t.due(Destruction, 30, now, 9.);
-        if spree {
-            r.immune_t = r.immune_t.max(1.);
+        // Warlock Destro 30pt (Rain of Chaos): free slowing Rain of Fire every 13s
+        if t.has_node("wlk_dst_30") && t.due_slot(2, now, 13.) {
+            drop_rain = true;
         }
-        if flames {
-            fire(2120, foes[0].0, 45., Effect::Stun(2.), 5., 0.);
+        // Druid Balance 20pt (Starfall): free Starfire every 4s
+        if t.has_node("dru_bal_20") && t.due_slot(2, now, 4.) {
+            fx.cast(me, 2912, &[strongest.0], None);
+            fire(2912, strongest.0, stats.skill_damage(56.), Effect::None, 0., 0.);
+        }
+        // Druid Feral 30pt Bear Form: free Swipe every 3s healing 0.3%/hit
+        if t.has_node("dru_fer_30a") && t.due_slot(2, now, 3.) {
+            fx.cast(me, 779, &[], None);
+            let mut hit_count = 0u32;
+            for f in foes.iter().take_while(|f| f.3 <= 7. * stats.area) {
+                fire(779, f.0, stats.skill_damage(26.), Effect::None, 0., 0.);
+                hit_count += 1;
+            }
+            heal += 0.003 * (hit_count.min(12) as f32);
+        }
+
+        if drop_immo {
             crate::survivors::abilities::trigger_area(
                 &mut cmds,
                 &mut r,
                 &mut fx,
                 me,
-                "flamestrike",
-                foes[0].1,
-                4.,
-            );
-        }
-        if consecrate {
-            crate::survivors::abilities::trigger_area(
-                &mut cmds,
-                &mut r,
-                &mut fx,
-                me,
-                "consecration",
+                "immolation_trap",
                 pos,
-                5.,
+                8.,
             );
         }
-        if rain {
+        if drop_rain {
             crate::survivors::abilities::trigger_area(
                 &mut cmds,
                 &mut r,
@@ -853,6 +1073,7 @@ pub(in crate::survivors) fn pulse(
             );
         }
     }
+
     if heal > 0. {
         let amount = (cap - r.hp).min(heal * cap);
         if amount > 0. {
@@ -865,12 +1086,11 @@ pub(in crate::survivors) fn pulse(
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(in crate::survivors) fn summon_tick(
     time: Res<Time>,
-    r: Res<Run>,
+    mut r: ResMut<Run>,
     world: Ground,
     hero: Query<&Transform, (With<Hero>, Without<Ally>)>,
     enemies: Query<(Entity, &Transform, &Enemy), Without<Ally>>,
     mut allies: Query<(Entity, &mut Ally, &mut Transform, &mut MovementState)>,
-    mut pending: ResMut<PendingHits>,
     mut fx: Fx,
     mut hits: MessageWriter<Hit>,
 ) {
@@ -879,16 +1099,20 @@ pub(in crate::survivors) fn summon_tick(
     }
     let Ok(tf) = hero.single() else { return };
     let pos = tf.translation;
-    let t = &r.bonuses.talents;
     let stats = r.stats();
     let power = |base| stats.skill_damage(base) * (1. + stats.combat.summon);
-    let active_totems = allies.iter().filter(|(_, a, ..)| a.spec == Tides).count();
+    let bm_frenzy = r.bonuses.talents.has_node("hun_bm_20");
+    let bm_cleave = r.bonuses.talents.has_node("hun_bm_30");
+    let dem_shield = r.bonuses.talents.has_node("wlk_dem_10b");
+    let mut trigger_multi = false;
+    let mut void_shield = 0.0f32;
+
     for (e, mut a, mut body, mut movement) in &mut allies {
         let target = enemies
             .iter()
             .filter(|(_, _, n)| !n.dead)
             .map(|(id, p, _)| (id, p.translation, hero::reach(p.translation, pos)))
-            .filter(|f| f.2 <= 24.)
+            .filter(|f| f.2 <= 26.)
             .min_by(|a, b| a.2.total_cmp(&b.2));
         if let Some(land) = a.landing {
             let at = target.map_or(pos, |f| f.1);
@@ -908,16 +1132,10 @@ pub(in crate::survivors) fn summon_tick(
                 hits.write(meteor);
             }
         }
-        let melee = a.spell == 78 || a.spec == Balance;
+        let melee = a.spec == Beast || a.spec == Balance;
         let angle = 2.4 * a.slot as f32;
         let anchor = pos + Vec3::new(angle.cos(), 0., angle.sin()) * 3.1;
-        let goal = if a.spec == Tides {
-            if hero::reach(body.translation, pos) > 12. || body.translation == pos {
-                anchor
-            } else {
-                body.translation
-            }
-        } else if melee {
+        let goal = if melee {
             target.map_or(anchor, |f| f.1)
         } else {
             anchor
@@ -925,16 +1143,12 @@ pub(in crate::survivors) fn summon_tick(
         let d = flat(goal - body.translation);
         let follow_gap = if melee && target.is_some() { 1.4 } else { 0.35 };
         let speed = if d.length() > follow_gap {
-            if a.spec == Beast && d.length() > 4. {
-                33.
-            } else {
-                12.
-            }
+            if a.spec == Beast && d.length() > 4. { 30. } else { 12. }
         } else {
             0.
         };
-        if d.length() > 38. || a.spec == Tides {
-            body.translation = if a.spec == Tides { goal } else { anchor };
+        if d.length() > 38. {
+            body.translation = anchor;
         } else {
             body.translation += d.normalize_or_zero() * (time.delta_secs() * speed).min(d.length());
         }
@@ -955,75 +1169,57 @@ pub(in crate::survivors) fn summon_tick(
         let (interval, scale) = crate::survivors::math::cadence(a.delay, stats.haste);
         a.next = r.elapsed + interval;
         body.rotation = Quat::from_rotation_y(units::yaw_toward(p - body.translation));
-        let damage = power(a.damage)
-            * scale
-            * if a.spec == Demon && t.has(Demon, 30) {
-                1.6
-            } else {
-                1.
-            };
+        let damage = power(a.damage) * scale;
         let mut h = Hit::direct(a.spell, victim, damage, false);
         h.secondary = true;
         match a.spec {
             Frost => {
-                h.effect = Effect::Root(1.);
-                h.splash = 4.;
-                h.mark = 116;
-                h.mark_dur = 1.;
-                // The first bolt freezes. The second lands during the freeze and shatters it.
-                let mut shatter = h.clone();
-                shatter.effect = Effect::None;
-                shatter.mark = 0;
-                shatter.damage *= 1.15;
-                pending.0.push((r.elapsed + 0.18, shatter));
+                h.effect = Effect::Slow(0.5, 2.);
                 fx.cast(e, 116, &[victim], None);
             }
-            Tides if active_totems >= 2 => {
-                h.splash = 5.;
-                let mut blast = Hit::direct(1535, victim, damage * 0.7, false);
-                blast.splash = 5.;
-                blast.secondary = true;
-                pending.0.push((r.elapsed + 0.15, blast));
-                fx.cast(e, 1535, &[], Some(p));
-            }
             Beast => {
-                if t.has(Beast, 20) {
-                    h.dot = damage * 0.25;
-                    h.dot_dur = 4. * (1. + stats.combat.duration);
+                if bm_cleave {
+                    h.splash = 5.;
                 }
-                if t.has(Beast, 30) {
-                    h.splash = 4.;
+                if bm_frenzy {
+                    trigger_multi = true;
                 }
+                fx.swing(e, victim, damage);
             }
-            Demon if a.spell == 6789 => h.effect = Effect::Drain(0.12),
-            Demon if t.has(Demon, 20) => {
-                h.splash = 4.;
-                h.effect = Effect::Drain(0.03);
+            Demon => {
+                if dem_shield {
+                    void_shield += damage * 0.05;
+                }
+                fx.cast(e, a.spell, &[victim], None);
             }
-            _ => {}
-        }
-        if melee {
-            fx.swing(e, victim, damage);
-        } else {
-            fx.cast(e, a.spell, &[victim], None);
+            _ => {
+                fx.swing(e, victim, damage);
+            }
         }
         hits.write(h);
     }
+    let now = r.elapsed;
+    if trigger_multi && r.bonuses.talents.due_slot(11, now, 1.2) {
+        r.bonuses.talents.queued_procs.push(QueuedProc::MultiShot);
+    }
+    if void_shield > 0. {
+        let cap = stats.max_hp * 0.10;
+        r.shield = (r.shield + void_shield).min(cap).max(r.shield);
+        r.shield_t = r.shield_t.max(6.);
+    }
 }
 
-/// UNIT_FIELD_DISPLAYID is watched by the ordinary model/animation swap system.
+/// Druid Bear / Cat / Tree of Life shapeshift via UNIT_FIELD_DISPLAYID.
 pub(in crate::survivors) fn shape(
     r: Res<Run>,
     mut heroes: Query<&mut crate::net::ObjectStore, With<Hero>>,
 ) {
     let t = &r.bonuses.talents;
-    let display = if t.has(Feral, 30) || r.primary() == Feral {
-        if r.hp >= r.stats().max_hp * 0.5 {
-            892
-        } else {
-            2281
-        }
-    } else if t.has(Life, 30) {
+    let display = if t.has_node("dru_fer_30a") {
+        2281
+    } else if t.has_node("dru_fer_30b") {
+        892
+    } else if t.has_node("dru_res_30") {
         864
     } else {
         return;

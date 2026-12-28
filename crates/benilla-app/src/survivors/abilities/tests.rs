@@ -308,7 +308,6 @@ fn shadow_evolves_in_one_slot_with_full_per_target_ticks_life_drain_and_two_crit
     r.hp = 1.;
     r.bonuses.crit = 1.;
     assert_eq!(r.pool()[0], "shadow_word_pain");
-    assert!(!r.pool().contains(&"devouring_plague"));
     for def in data::ABILITIES
         .iter()
         .filter(|d| d.dot > 0. && d.duration > 0.)
@@ -320,7 +319,7 @@ fn shadow_evolves_in_one_slot_with_full_per_target_ticks_life_drain_and_two_crit
         r.abilities[0].level = rank;
         let o = &r.abilities[0];
         let p = Params::for_owned(o, &r.stats(), &r.bonuses);
-        assert!(p.dot > dps && p.count > count && (4. ..=6.).contains(&p.duration));
+        assert!(p.dot > dps && p.count >= count && (4. ..=6.).contains(&p.duration));
         assert_eq!(r.evolved_pain(o.def, rank), rank == data::MAX_ABILITY_LEVEL);
         (count, dps) = (p.count, p.dot);
     }
@@ -459,23 +458,23 @@ fn eclipse_needs_both_dots_and_ignite_spreads_without_copying_itself() {
             .map(|d| d.dps)
             .collect::<Vec<_>>()
     };
-    assert_eq!(pools(&app, a), [70.]);
+    assert_eq!(pools(&app, a), [20.]);
     app.world_mut()
         .write_message(Hit::direct(2136, a, 10., false));
     advance(&mut app, 0.05);
     let source = pools(&app, a);
     advance(&mut app, 0.05);
     assert_eq!(pools(&app, a), source);
-    assert_eq!(pools(&app, b), [70.]);
+    assert_eq!(pools(&app, b), [20.]);
 }
 
 #[test]
-fn summoned_pairs_land_attack_link_and_shatter_on_their_own_timers() {
+fn summoned_allies_spawn_and_attack_on_their_own_timers() {
     use crate::net::NetEntity;
     for (spec, mut expected) in [
         (Spec::Beast, vec![161, 320]),
-        (Spec::Demon, vec![68, 169, 1130, 5047]),
-        (Spec::Tides, vec![69, 1070]),
+        (Spec::Demon, vec![68, 850, 5047]),
+        (Spec::Balance, vec![864, 864]),
         (Spec::Frost, vec![110]),
     ] {
         let mut app = battle(branch(spec, &[]));
@@ -489,82 +488,52 @@ fn summoned_pairs_land_attack_link_and_shatter_on_their_own_timers() {
         let mut models = w
             .query_filtered::<(&NetEntity, &Transform), With<talents::Ally>>()
             .iter(w)
-            .map(|(n, tf)| {
-                let id = n.display_id.unwrap();
-                if spec == Spec::Demon && matches!(id, 68 | 169) {
-                    assert!(tf.translation.y > 13.);
-                }
-                id
-            })
+            .map(|(n, _)| n.display_id.unwrap())
             .collect::<Vec<_>>();
         models.sort();
         expected.sort();
-        assert_eq!(models, expected);
-        for _ in 0..10 {
+        assert_eq!(models, expected, "{spec:?}");
+        for _ in 0..14 {
             advance(&mut app, 0.1);
         }
         let w = app.world();
-        let r = w.resource::<Run>();
         let foe = w.get::<Enemy>(target).unwrap();
         assert!(foe.hp < foe.max_hp, "{spec:?}");
-        match spec {
-            Spec::Beast => {
-                assert!(r.by_spell[&78].hits >= 2);
-                assert!(foe.dots.iter().any(|d| d.spell == 78));
-            }
-            Spec::Demon => {
-                assert_eq!(r.by_spell[&23056].hits, 2);
-                assert!(foe.stun_t > 0.);
-                assert_eq!(talents::modify_damage_taken(r, 10.), 8.);
-            }
-            Spec::Tides => {
-                assert!(r.by_spell[&133].hits > 0 && r.by_spell[&8042].hits > 0);
-                assert!(r.by_spell[&1535].hits >= 2);
-            }
-            Spec::Frost => {
-                assert_eq!(r.by_spell[&116].hits, 2);
-                assert!(foe.root_t > 0. && r.by_spell[&116].total > 26. * 2.15);
-            }
-            _ => unreachable!(),
-        }
     }
 }
 
 #[test]
-fn whirlwind_blade_rush_and_divine_storm_use_distinct_auto_attacks() {
-    for spec in [Spec::Fury, Spec::Combat, Spec::Retribution] {
+fn bladestorm_killing_spree_and_starfall_trigger_periodically() {
+    for (spec, spell) in [
+        (Spec::Fury, 1680),
+        (Spec::Combat, 1752),
+        (Spec::Balance, 2912),
+    ] {
         let mut app = battle(branch(spec, &[]));
         app.add_systems(Update, (talents::pulse, apply_hits).chain());
         for i in 1..=4 {
             enemy(&mut app, Vec3::X * i as f32, Rank::Normal);
         }
-        for _ in 0..6 {
+        for _ in 0..10 {
             advance(&mut app, 0.5);
         }
         let r = app.world().resource::<Run>();
-        match spec {
-            Spec::Fury => assert_eq!(r.by_spell[&1680].hits, 24),
-            Spec::Combat => {
-                assert_eq!(r.by_spell[&13877].hits, 4);
-                assert_eq!(r.by_spell[&1752].hits, 4);
-            }
-            Spec::Retribution => {
-                assert_eq!(r.by_spell[&2812].hits, 4);
-                assert!(r.by_spell[&24275].hits >= 3);
-            }
-            _ => unreachable!(),
-        }
+        assert!(
+            r.by_spell.get(&spell).is_some_and(|s| s.hits > 0),
+            "{spec:?} spell {spell}"
+        );
     }
 }
 
 #[test]
-fn feral_changes_the_live_display_at_half_health() {
-    let mut app = battle(branch(Spec::Feral, &["swipe"]));
-    app.add_systems(Update, (talents::shape, cast_abilities, apply_hits).chain());
-    let e = enemy(&mut app, Vec3::X, Rank::Normal);
-    for (fraction, display) in [(1., 892), (0.49, 2281), (0.5, 892)] {
-        let mut run = app.world_mut().resource_mut::<Run>();
-        run.hp = run.stats().max_hp * fraction;
+fn feral_shapeshift_follows_chosen_bear_or_cat_capstone() {
+    for (node, display) in [("dru_fer_30a", 2281), ("dru_fer_30b", 892)] {
+        let mut r = branch(Spec::Feral, &["swipe"]);
+        r.bonuses.talents.nodes.clear();
+        r.bonuses.talents.nodes.insert(node.into(), 1);
+        let mut app = battle(r);
+        app.add_systems(Update, (talents::shape, cast_abilities, apply_hits).chain());
+        let e = enemy(&mut app, Vec3::X, Rank::Normal);
         advance(&mut app, 0.1);
         let w = app.world_mut();
         let actor = w

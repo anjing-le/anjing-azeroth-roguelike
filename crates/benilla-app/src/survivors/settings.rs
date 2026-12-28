@@ -467,7 +467,7 @@ mod tests {
                 p.touch_sensitivity,
                 p.pinch_sensitivity
             ),
-            (18., 1., 1.)
+            (20., 1., 1.)
         );
         assert_eq!(
             p,

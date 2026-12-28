@@ -42,16 +42,16 @@ pub(super) enum Mutation {
 
 struct Sigil(&'static str, Name, Mutation);
 #[rustfmt::skip]
-static SIGILS:[Sigil;102]=[
+static SIGILS:[Sigil;104]=[
     Sigil("cleave", ("Twin Edges", "双刃"), Fork),
-    Sigil("heroic_strike", ("Lion's Heart", "狮心"), Echo),
     Sigil("whirlwind", ("Eye of the Storm", "风暴之眼"), Storm),
     Sigil("thunder_clap", ("Earthshaker", "裂地"), Ice),
-    Sigil("sweeping_strikes", ("Endless Assault", "无休攻势"), Rapid),
     Sigil("demoralizing_shout", ("Broken Will", "意志崩解"), Hex),
     Sigil("execute", ("Headsman", "刽子手"), Reap),
     Sigil("mortal_strike", ("Blood Oath", "血誓"), Brand),
-    Sigil("retaliation", ("Iron Reckoning", "钢铁清算"), Guard),
+    Sigil("battle_shout", ("War Cry", "战吼之印"), Rapid),
+    Sigil("rend", ("Deep Gash", "撕裂之痕"), Brand),
+    Sigil("bloodrage", ("Blood Fury", "血性狂怒"), Wave),
     Sigil("shield_slam", ("Siegebreaker", "破城者"), Wave),
     Sigil("bloodthirst", ("Scarlet Hunger", "猩红饥渴"), Leech),
     Sigil("hammer_of_wrath", ("Falling Stars", "坠星"), Fork),
@@ -64,18 +64,18 @@ static SIGILS:[Sigil;102]=[
     Sigil("judgement", ("Final Verdict", "终末审判"), Brand),
     Sigil("holy_light", ("Daybreak", "破晓"), Grace),
     Sigil("holy_shield", ("Bulwark of Dawn", "晨曦壁垒"), Radiance),
-    Sigil("retribution_aura", ("Martyr's Fire", "殉道之火"), Rapid),
+    Sigil("redemption", ("Martyr's Light", "救赎之光"), Fire),
+    Sigil("auto_shot", ("Steady Aim", "稳固射击"), Echo),
     Sigil("arcane_shot", ("Moonlit Arrows", "月光箭矢"), Echo),
     Sigil("multi_shot", ("Arrow Storm", "箭雨"), Fork),
     Sigil("serpent_sting", ("Viper's Kiss", "蝮蛇之吻"), Brand),
     Sigil("volley", ("Sky Hunter", "天穹猎手"), Storm),
-    Sigil("explosive_trap", ("Wildfire", "燎原"), Fire),
+    Sigil("kill_command", ("Apex Command", "野兽号令"), Reap),
     Sigil("concussive_shot", ("Permafrost", "永冻"), Ice),
     Sigil("aimed_shot", ("Deadeye", "致命瞄准"), Reap),
-    Sigil("raptor_strike", ("Raptor Talon", "猛禽利爪"), Leech),
     Sigil("frost_trap", ("Whiteout", "白霜"), Blizzard),
     Sigil("immolation_trap", ("Infernal Snare", "炼狱陷阱"), Wave),
-    Sigil("wyvern_sting", ("Night Stalker", "暗夜追猎"), Hex),
+    Sigil("hunters_mark", ("Marked Prey", "猎手印记"), Hex),
     Sigil("sinister_strike", ("Shadow Twin", "暗影双生"), Echo),
     Sigil("eviscerate", ("Merciless", "冷酷无情"), Reap),
     Sigil("blade_flurry", ("Dance of Knives", "飞刀之舞"), Rapid),
@@ -83,10 +83,10 @@ static SIGILS:[Sigil;102]=[
     Sigil("gouge", ("Blackout", "暗幕降临"), Ice),
     Sigil("kidney_shot", ("Silent Bell", "无声丧钟"), Wave),
     Sigil("backstab", ("Hidden Daggers", "藏锋"), Fork),
-    Sigil("garrote", ("Silken Noose", "丝绸绞索"), Leech),
-    Sigil("ambush", ("Night Terror", "夜魇"), Hex),
-    Sigil("hemorrhage", ("Crimson Tide", "血潮"), Fire),
-    Sigil("kick", ("Cut Short", "断流"), Storm),
+    Sigil("ghostly_strike", ("Phantom Edge", "鬼魅之刃"), Leech),
+    Sigil("adrenaline_rush", ("Overdrive", "肾上腺激涌"), Rapid),
+    Sigil("slice_and_dice", ("Relentless Tempo", "疾风切割"), Rapid),
+    Sigil("seal_fate", ("Fated Strike", "命运封印"), Reap),
     Sigil("smite", ("Dawn Chorus", "晨祷"), Echo),
     Sigil("shadow_word_pain", ("Agony's End", "痛苦终结"), Brand),
     Sigil("holy_fire", ("Cleansing Flame", "净化烈焰"), Fire),
@@ -96,7 +96,7 @@ static SIGILS:[Sigil;102]=[
     Sigil("power_word_shield", ("Spirit Shell", "灵魂之壳"), Guard),
     Sigil("mind_flay", ("Chilling Thought", "寒意侵心"), Ice),
     Sigil("renew", ("Benediction", "福佑"), Grace),
-    Sigil("flash_heal", ("Divine Response", "神圣回应"), Radiance),
+    Sigil("lightwell", ("Beacon of Hope", "光束圣泉"), Radiance),
     Sigil("devouring_plague", ("Black Death", "黑死病"), Reap),
     Sigil("lightning_bolt", ("Stormcaller", "唤雷者"), Echo),
     Sigil("chain_lightning", ("Living Current", "奔流"), Fork),
@@ -107,7 +107,8 @@ static SIGILS:[Sigil;102]=[
     Sigil("magma_totem", ("Volcanic Heart", "火山之心"), Rapid),
     Sigil("lightning_shield", ("Ball Lightning", "球状闪电"), Storm),
     Sigil("stormstrike", ("Thunder Lord", "雷霆领主"), Ice),
-    Sigil("chain_heal", ("Ancestral Tide", "先祖潮汐"), Grace),
+    Sigil("rockbiter_weapon", ("Earthen Might", "石化之力"), Fork),
+    Sigil("healing_wave", ("Ancestral Tide", "先祖潮汐"), Grace),
     Sigil("fire_nova_totem", ("Phoenix Heart", "凤凰之心"), Leech),
     Sigil("frostbolt", ("Splintered Ice", "碎冰"), Fork),
     Sigil("fireball", ("Living Flame", "活焰"), Brand),
@@ -121,6 +122,7 @@ static SIGILS:[Sigil;102]=[
     Sigil("blast_wave", ("Searing Wave", "灼热波涛"), Leech),
     Sigil("pyroblast", ("Falling Sun", "落日"), Reap),
     Sigil("ice_barrier", ("Glacial Ward", "冰川守护"), Guard),
+    Sigil("polymorph", ("Arcane Flock", "奥术变羊"), Hex),
     Sigil("shadow_bolt", ("Dark Reflection", "暗影倒映"), Echo),
     Sigil("corruption", ("Spreading Rot", "蔓延腐蚀"), Brand),
     Sigil("curse_of_agony", ("Endless Torment", "无尽折磨"), Hex),
@@ -129,10 +131,10 @@ static SIGILS:[Sigil;102]=[
     Sigil("hellfire", ("Fel Furnace", "邪能熔炉"), Rapid),
     Sigil("death_coil", ("Soul Thief", "窃魂者"), Leech),
     Sigil("searing_pain", ("Twin Torches", "双炬"), Fork),
-    Sigil("shadowburn", ("Soul Reaper", "收割灵魂"), Reap),
+    Sigil("soul_fire", ("Soul Conflagration", "灵魂烈焰"), Reap),
+    Sigil("demonic_empowerment", ("Demonic Surge", "恶魔增幅"), Rapid),
     Sigil("drain_life", ("Life Tap", "生命汲取"), Wave),
     Sigil("fear", ("Frozen Dread", "恐惧寒霜"), Ice),
-    Sigil("conflagrate", ("Hellstorm", "地狱风暴"), Fire),
     Sigil("wrath", ("Emerald Echo", "翡翠回声"), Echo),
     Sigil("moonfire", ("Lunar Eclipse", "月蚀"), Fork),
     Sigil("starfire", ("Heaven's Fall", "星陨"), Wave),
@@ -141,9 +143,9 @@ static SIGILS:[Sigil;102]=[
     Sigil("entangling_roots", ("Winter Vines", "冬藤"), Ice),
     Sigil("thorns", ("Briarheart", "荆棘之心"), Guard),
     Sigil("rejuvenation", ("Spring Dew", "春露"), Grace),
-    Sigil("ferocious_bite", ("Apex Predator", "顶级猎食者"), Reap),
+    Sigil("faerie_fire", ("Starlight Mark", "星光印记"), Fork),
     Sigil("swipe", ("Raging Claws", "怒爪"), Rapid),
-    Sigil("rake", ("Red Moon", "红月"), Leech),
+    Sigil("shred", ("Savage Fang", "凶残撕碎"), Reap),
     Sigil("regrowth", ("Life Bloom", "生命绽放"), Radiance),
 ];
 
@@ -203,15 +205,16 @@ pub(super) const CATEGORIES: [Name; 4] = [
 ];
 
 pub(super) fn category(group: usize, class: usize) -> Vec<Relic> {
+    let n = SIGILS.len();
     match group {
         0 => data::CLASSES[class]
             .pool
             .iter()
             .filter_map(|k| sigil(k))
             .collect(),
-        1 => (102..111).map(Relic).collect(),
-        2 => (111..125).map(Relic).collect(),
-        _ => (125..TOTAL).map(Relic).collect(),
+        1 => (n..n + 9).map(Relic).collect(),
+        2 => (n + 9..n + 23).map(Relic).collect(),
+        _ => (n + 23..TOTAL).map(Relic).collect(),
     }
 }
 

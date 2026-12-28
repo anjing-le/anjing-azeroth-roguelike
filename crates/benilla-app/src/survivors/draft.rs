@@ -38,33 +38,33 @@ pub(super) fn main_spec(class: u8, start: &str, points: &[u8; 27]) -> Spec {
 #[rustfmt::skip]
 pub(super) fn pool(spec:Spec)->&'static [&'static str;8] {
     match spec {
-        Arcane => &["arcane_missiles","arcane_explosion","frost_nova","fire_blast","ice_barrier","frostbolt","fireball","blizzard"],
-        Fire => &["fireball","flamestrike","fire_blast","blast_wave","pyroblast","frost_nova","arcane_explosion","arcane_missiles"],
-        Frost => &["frostbolt","frost_nova","blizzard","cone_of_cold","ice_barrier","arcane_missiles","arcane_explosion","fire_blast"],
-        Arms => &["mortal_strike","heroic_strike","sweeping_strikes","whirlwind","execute","cleave","thunder_clap","shield_slam"],
-        Fury => &["cleave","whirlwind","bloodthirst","execute","sweeping_strikes","heroic_strike","mortal_strike","thunder_clap"],
-        Guard => &["thunder_clap","shield_slam","demoralizing_shout","retaliation","heroic_strike","cleave","whirlwind","bloodthirst"],
-        Light => &["holy_shock","exorcism","holy_wrath","holy_light","hammer_of_wrath","consecration","judgement","divine_shield"],
-        Bulwark => &["consecration","hammer_of_justice","holy_shield","divine_shield","retribution_aura","holy_shock","judgement","hammer_of_wrath"],
-        Retribution => &["hammer_of_wrath","judgement","retribution_aura","consecration","exorcism","holy_shock","hammer_of_justice","holy_wrath"],
-        Beast => &["arcane_shot","multi_shot","raptor_strike","serpent_sting","concussive_shot","explosive_trap","wyvern_sting","volley"],
-        Marksman => &["aimed_shot","volley","wyvern_sting","multi_shot","arcane_shot","serpent_sting","concussive_shot","explosive_trap"],
-        Survival => &["explosive_trap","serpent_sting","immolation_trap","frost_trap","concussive_shot","arcane_shot","multi_shot","raptor_strike"],
-        Assassin => &["eviscerate","rupture","garrote","hemorrhage","backstab","sinister_strike","blade_flurry","kidney_shot"],
-        Combat => &["sinister_strike","blade_flurry","backstab","kick","eviscerate","ambush","kidney_shot","gouge"],
-        Subtlety => &["ambush","gouge","hemorrhage","kidney_shot","eviscerate","sinister_strike","rupture","garrote"],
-        Discipline => &["smite","power_word_shield","psychic_scream","flash_heal","devouring_plague","holy_fire","mind_blast","holy_nova"],
-        Holy => &["smite","holy_fire","holy_nova","renew","mind_blast","power_word_shield","shadow_word_pain","flash_heal"],
-        Shadow => &["shadow_word_pain","mind_blast","mind_flay","psychic_scream","power_word_shield","renew","smite","holy_nova"],
+        Arcane => &["arcane_missiles","arcane_explosion","polymorph","frost_nova","fire_blast","ice_barrier","fireball","frostbolt"],
+        Fire => &["fireball","flamestrike","fire_blast","blast_wave","pyroblast","arcane_explosion","arcane_missiles","frost_nova"],
+        Frost => &["frostbolt","frost_nova","blizzard","cone_of_cold","ice_barrier","arcane_missiles","arcane_explosion","polymorph"],
+        Arms => &["mortal_strike","rend","execute","whirlwind","cleave","battle_shout","thunder_clap","shield_slam"],
+        Fury => &["cleave","whirlwind","bloodthirst","execute","battle_shout","bloodrage","mortal_strike","thunder_clap"],
+        Guard => &["shield_slam","thunder_clap","demoralizing_shout","bloodrage","cleave","whirlwind","battle_shout","bloodthirst"],
+        Light => &["holy_shock","exorcism","holy_wrath","holy_light","redemption","consecration","judgement","divine_shield"],
+        Bulwark => &["consecration","hammer_of_justice","holy_shield","divine_shield","holy_wrath","holy_shock","judgement","hammer_of_wrath"],
+        Retribution => &["judgement","exorcism","hammer_of_wrath","redemption","consecration","holy_shock","hammer_of_justice","holy_wrath"],
+        Beast => &["auto_shot","multi_shot","kill_command","arcane_shot","serpent_sting","hunters_mark","concussive_shot","volley"],
+        Marksman => &["aimed_shot","auto_shot","multi_shot","arcane_shot","hunters_mark","volley","serpent_sting","concussive_shot"],
+        Survival => &["frost_trap","immolation_trap","serpent_sting","concussive_shot","auto_shot","multi_shot","hunters_mark","volley"],
+        Assassin => &["eviscerate","rupture","seal_fate","backstab","sinister_strike","blade_flurry","slice_and_dice","kidney_shot"],
+        Combat => &["sinister_strike","blade_flurry","adrenaline_rush","slice_and_dice","eviscerate","ghostly_strike","backstab","gouge"],
+        Subtlety => &["backstab","gouge","kidney_shot","ghostly_strike","eviscerate","sinister_strike","rupture","seal_fate"],
+        Discipline => &["smite","power_word_shield","psychic_scream","lightwell","devouring_plague","holy_fire","mind_blast","holy_nova"],
+        Holy => &["smite","holy_fire","holy_nova","renew","lightwell","power_word_shield","mind_blast","shadow_word_pain"],
+        Shadow => &["shadow_word_pain","mind_blast","mind_flay","devouring_plague","psychic_scream","power_word_shield","smite","holy_nova"],
         Elemental => &["lightning_bolt","chain_lightning","flame_shock","fire_nova_totem","earth_shock","frost_shock","magma_totem","searing_totem"],
-        Enhance => &["stormstrike","earth_shock","frost_shock","lightning_shield","magma_totem","lightning_bolt","chain_lightning","fire_nova_totem"],
-        Tides => &["searing_totem","magma_totem","chain_heal","fire_nova_totem","lightning_shield","lightning_bolt","chain_lightning","flame_shock"],
-        Affliction => &["corruption","curse_of_agony","death_coil","drain_life","rain_of_fire","shadow_bolt","immolate","fear"],
-        Demon => &["shadow_bolt","hellfire","fear","drain_life","death_coil","corruption","rain_of_fire","immolate"],
-        Destruction => &["immolate","rain_of_fire","searing_pain","shadowburn","conflagrate","shadow_bolt","death_coil","corruption"],
-        Balance => &["wrath","moonfire","starfire","hurricane","insect_swarm","entangling_roots","rejuvenation","thorns"],
-        Feral => &["swipe","ferocious_bite","rake","entangling_roots","thorns","moonfire","hurricane","rejuvenation"],
-        Life => &["moonfire","insect_swarm","rejuvenation","regrowth","entangling_roots","hurricane","wrath","thorns"],
+        Enhance => &["rockbiter_weapon","stormstrike","earth_shock","frost_shock","lightning_shield","fire_nova_totem","flame_shock","healing_wave"],
+        Tides => &["searing_totem","magma_totem","healing_wave","fire_nova_totem","lightning_shield","lightning_bolt","chain_lightning","flame_shock"],
+        Affliction => &["corruption","curse_of_agony","death_coil","drain_life","shadow_bolt","fear","immolate","rain_of_fire"],
+        Demon => &["shadow_bolt","demonic_empowerment","hellfire","death_coil","drain_life","fear","corruption","immolate"],
+        Destruction => &["immolate","rain_of_fire","searing_pain","soul_fire","hellfire","shadow_bolt","death_coil","corruption"],
+        Balance => &["wrath","moonfire","starfire","hurricane","insect_swarm","faerie_fire","entangling_roots","rejuvenation"],
+        Feral => &["shred","swipe","faerie_fire","thorns","entangling_roots","rejuvenation","moonfire","hurricane"],
+        Life => &["wrath","moonfire","insect_swarm","rejuvenation","regrowth","entangling_roots","thorns","hurricane"],
     }
 }
 
@@ -265,7 +265,7 @@ mod tests {
                     }
                     if matches!(
                         d.kind,
-                        Kind::Heal | Kind::Immune | Kind::Thorns | Kind::Shield
+                        Kind::Heal | Kind::Immune | Kind::Thorns | Kind::Shield | Kind::Buff
                     ) {
                         assert_eq!((a.targets, a.area), (0, 0));
                     }
@@ -387,6 +387,6 @@ mod tests {
             assert_eq!(found.len(), c.pool.len());
             total += found.len();
         }
-        assert_eq!(total, 102);
+        assert_eq!(total, 104);
     }
 }

@@ -530,9 +530,17 @@ fn finish_setup(mut run: ResMut<Run>) {
             run.bonuses.flags.len(),
             run.bonuses.nums.len()
         );
-        let starting = run.pool()[0];
-        if let [initial] = run.abilities.as_mut_slice() {
-            initial.def = data::ability(starting);
+        let starters = talents::starting_spells(&run.bonuses, run.pool()[0]);
+        if !starters.is_empty() {
+            run.abilities.clear();
+            for key in starters.into_iter().take(data::MAX_ABILITIES) {
+                run.abilities.push(Owned {
+                    affixes: Default::default(),
+                    def: data::ability(key),
+                    level: 1,
+                    cd: 0.4,
+                });
+            }
         }
         run.hp = run.stats().max_hp * run.starting_health;
         run.fresh = false;
@@ -579,6 +587,13 @@ pub(super) struct Run {
     pub thorns_spell: u32,
     pub heal_rate: f32,
     pub heal_t: f32,
+    /// Temporary self-buffs from Buff abilities: `(amount, expires_at)`.
+    #[serde(default)]
+    pub buff_might: (f32, f32),
+    #[serde(default)]
+    pub buff_haste: (f32, f32),
+    #[serde(default)]
+    pub buff_summon: (f32, f32),
     /// Spell, health per second, time left. Different heal-over-time casts coexist.
     pub heals: Vec<(u32, f32, f32)>,
     /// The class mobility's cooldown and running effect.
@@ -664,6 +679,9 @@ impl Default for Run {
             thorns_spell: 0,
             heal_rate: 0.0,
             heal_t: 0.0,
+            buff_might: (0.0, 0.0),
+            buff_haste: (0.0, 0.0),
+            buff_summon: (0.0, 0.0),
             heals: Vec::new(),
             mobile: mobility::MobilityState::default(),
             pending_levels: 0,
@@ -786,6 +804,15 @@ impl Run {
             s.combat.flat += self.counter.0;
         }
         self.bonuses.talents.stats(&mut s, self.elapsed, self.hp);
+        if self.buff_might.1 > self.elapsed {
+            s.might *= 1. + self.buff_might.0;
+        }
+        if self.buff_haste.1 > self.elapsed {
+            s.haste += self.buff_haste.0;
+        }
+        if self.buff_summon.1 > self.elapsed {
+            s.combat.summon += self.buff_summon.0;
+        }
         s.combat.pain_crit |= self.primary() == talents::Spec::Shadow;
         self.events.buff(&mut s, self.elapsed);
         s.might *= (1.0 + self.blessing_damage) * (1. + s.combat.independent);

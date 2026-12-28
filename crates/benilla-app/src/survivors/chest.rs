@@ -494,6 +494,16 @@ mod tests {
             .take(data::MAX_PASSIVES)
             .map(|p| (p, 5))
             .collect();
+        // Abilities and passives are uncapped beyond rank 8/5; at u8::MAX chest falls back to Lord blessing.
+        let uncapped = rewards(&run, &mut Rng(5));
+        assert_eq!(uncapped.len(), 3);
+        assert!(matches!(uncapped[0], Choice::Upgrade(_, _) | Choice::UpPassive(_, _)));
+        for o in &mut run.abilities {
+            o.level = u8::MAX;
+        }
+        for (_, lvl) in &mut run.passives {
+            *lvl = u8::MAX;
+        }
         let choices = rewards(&run, &mut Rng(5));
         assert_eq!(choices.len(), 3);
         assert!(matches!(choices[0], Choice::Blessing(Blessing::Lord)));

@@ -227,7 +227,10 @@ impl Params {
         let def = o.def;
         let quality = bonuses.extra(def.key) + extra + Affixes::percent(o.affixes.power);
         let mult = (o.damage_mult() + quality) * stats.might;
-        let flat = if matches!(def.kind, Kind::Heal | Kind::Immune | Kind::Shield) {
+        let flat = if matches!(
+            def.kind,
+            Kind::Heal | Kind::Immune | Kind::Shield | Kind::Buff
+        ) {
             0.
         } else {
             stats.combat.flat
@@ -486,6 +489,25 @@ pub(super) fn cast_abilities(
                             delay,
                             hit_for(def, &p, f.e, dmg, crit),
                         );
+                        // Mage Arcane 20pt (Presence of Mind): each Arcane Missile bounces to another foe for full damage.
+                        if def.key == "arcane_missiles"
+                            && run.bonuses.talents.has_node("mag_arc_20")
+                        {
+                            if let Some(other) = foes
+                                .iter()
+                                .filter(|o| o.e != f.e && flat(o.pos - f.pos).length() <= 14.)
+                                .min_by(|a, b| {
+                                    flat(a.pos - f.pos)
+                                        .length()
+                                        .total_cmp(&flat(b.pos - f.pos).length())
+                                })
+                            {
+                                let mut bounce = Hit::direct(12043, other.e, dmg, crit);
+                                bounce.secondary = true;
+                                bounce.color = COLOR_SPELL;
+                                schedule(&mut pending, &mut hits, now, delay + 0.14, bounce);
+                            }
+                        }
                     }
                     true
                 }
@@ -515,6 +537,25 @@ pub(super) fn cast_abilities(
                             delay,
                             hit_for(def, &p, f.e, dmg, crit),
                         );
+                        // Mage Arcane 20pt (Presence of Mind): each Arcane Missile bounces to another foe for full damage.
+                        if def.key == "arcane_missiles"
+                            && run.bonuses.talents.has_node("mag_arc_20")
+                        {
+                            if let Some(other) = foes
+                                .iter()
+                                .filter(|o| o.e != f.e && flat(o.pos - f.pos).length() <= 14.)
+                                .min_by(|a, b| {
+                                    flat(a.pos - f.pos)
+                                        .length()
+                                        .total_cmp(&flat(b.pos - f.pos).length())
+                                })
+                            {
+                                let mut bounce = Hit::direct(12043, other.e, dmg, crit);
+                                bounce.secondary = true;
+                                bounce.color = COLOR_SPELL;
+                                schedule(&mut pending, &mut hits, now, delay + 0.14, bounce);
+                            }
+                        }
                     }
                     true
                 }
@@ -691,6 +732,24 @@ pub(super) fn cast_abilities(
                         .push((def.spell, heal / p.duration.max(1.), p.duration));
                     fx.cast(me, def.spell, &[me], None);
                     fx.number(me, heal, mult > 1., COLOR_HEAL);
+                    true
+                } else {
+                    false
+                }
+            }
+            Kind::Buff => {
+                if foes.first().is_some_and(|f| f.dist <= 30.0) {
+                    let mult = support(&mut rng);
+                    let until = now + p.duration * mult;
+                    let power = (def.damage * (1. + 0.08 * f32::from(o.level.saturating_sub(1)))
+                        * (1. + Affixes::percent(o.affixes.power)))
+                    .min(1.5);
+                    match def.key {
+                        "adrenaline_rush" => run.buff_haste = (power, until),
+                        "demonic_empowerment" => run.buff_summon = (power, until),
+                        _ => run.buff_might = (power, until),
+                    }
+                    fx.cast(me, def.spell, &[me], None);
                     true
                 } else {
                     false
@@ -1174,7 +1233,10 @@ pub(super) fn apply_hits(
             marks.add(h.mark, h.mark_dur);
         }
         if en.hp <= 0.0 {
+            let had_dot = !en.dots.is_empty();
+            let max_hp = en.max_hp;
             kill(&mut commands, &mut run, e, tf.translation, &mut en);
+            super::talents::on_kill(&mut run, tf.translation, max_hp, had_dot);
             units::kill_unit(&mut store);
             marks.clear();
         }
@@ -1209,6 +1271,7 @@ pub(super) fn apply_hits(
                 let (power, crit) = periodic(&mut rng, &tick_stats, d.spell, d.dps * elite);
                 let effective = power.min(hp - dealt);
                 run.record_damage(d.spell, effective, crit);
+                super::talents::on_dot_tick(&mut run, d.spell, &mut rng);
                 if shadow {
                     if d.spell == styles::TOUCH {
                         run.hp = (run.hp + effective * styles::TOUCH_DRAIN).min(stats.max_hp);
@@ -1238,7 +1301,9 @@ pub(super) fn apply_hits(
                 en.hp -= dealt;
             }
             if en.hp <= 0.0 {
+                let max_hp = en.max_hp;
                 kill(&mut commands, &mut run, e, tf.translation, &mut en);
+                super::talents::on_kill(&mut run, tf.translation, max_hp, true);
                 units::kill_unit(&mut store);
                 marks.clear();
                 marks.flush(e, guid.0, &mut store, &mut fields);

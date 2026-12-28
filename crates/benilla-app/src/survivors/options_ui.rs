@@ -2193,7 +2193,7 @@ mod tests {
     #[test]
     fn controls_cover_saved_settings_without_clobbering_other_keys() {
         let mut s = SurvivorsSettings::default();
-        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 42);
+        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 40);
         let mut options = Options {
             page: Page::Interface,
             ..default()

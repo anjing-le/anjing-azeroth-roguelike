@@ -54,7 +54,7 @@ fn every_skill_has_a_decodable_icon_and_resolvable_visual_chain() {
         .iter()
         .flat_map(|c| c.pool.iter().copied())
         .collect();
-    assert_eq!(ABILITIES.len(), 102);
+    assert_eq!(ABILITIES.len(), 104);
     assert_eq!(class_skills.len(), ABILITIES.len());
     for d in ABILITIES {
         assert!(class_skills.contains(d.key), "orphan skill {}", d.key);

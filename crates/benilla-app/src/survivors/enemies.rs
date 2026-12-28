@@ -1174,7 +1174,7 @@ mod tests {
             },
             Owned,
         };
-        for key in ["retaliation", "thorns", "holy_shield"] {
+        for key in ["thorns", "holy_shield"] {
             let def = data::ability(key);
             let mut r = Run {
                 class: data::CLASSES

@@ -842,14 +842,14 @@ mod tests {
             assert_eq!(card(hud::Choice::NewAbility(def), &run).tag, class);
             assert_eq!(
                 card(hud::Choice::Upgrade(0, 2), &run).tag,
-                format!("{class}  1 » 2")
+                format!("{class}  Lv 1 » 2")
             );
             for p in data::PASSIVES {
                 run.passives = vec![(p, 1)];
                 let new = card(hud::Choice::NewPassive(p), &run);
                 let up = card(hud::Choice::UpPassive(0, 2), &run);
                 assert_eq!(new.tag, boon);
-                assert_eq!(up.tag, format!("{boon}  1 » 2"));
+                assert_eq!(up.tag, format!("{boon}  Lv 1 » 2"));
                 assert_eq!(new.name, up.name);
                 assert_eq!((new.spell, up.spell), (p.spell, p.spell));
             }
@@ -988,7 +988,7 @@ mod tests {
                     .unwrap();
                 duration += 4. * 0.01 * f32::from(o.rolled(i).affixes.power);
                 hud::pick(i, &mut r, &mut o, &mut rng, &mut next);
-                duration += if rank == 0 { 4. } else { 0.4 } * grade.factor();
+                duration += if rank == 0 { 4. } else { 0.12 };
                 let p = Params::for_owned(&r.abilities[0], &r.stats(), &r.bonuses);
                 assert!(
                     (p.duration - duration).abs() < 1e-5,
@@ -1014,12 +1014,14 @@ mod tests {
         let mut rng = Rng(17);
         let mut o = Offer::default();
         o.roll(&mut r, &mut rng);
-        assert!(matches!(o.choices()[0], hud::Choice::Upgrade(0, 3)));
+        assert!(matches!(o.choices()[0], hud::Choice::Upgrade(0, 2)));
+        let rolled = o.rolled(0).affixes.power;
         hud::pick(0, &mut r, &mut o, &mut rng, &mut NextState::default());
         let p = Params::for_owned(&r.abilities[0], &r.stats(), &r.bonuses);
-        // A paired chest awards 2 ranks and exactly one rolled set of affixes.
-        assert_eq!(r.abilities[0].affixes.power, 18);
-        assert!((p.duration - (6.4 + 4. * 0.18)).abs() < 1e-5);
+        // A boss chest awards one rank and one rolled set of affixes.
+        assert_eq!(r.abilities[0].affixes.power, rolled);
+        assert!(rolled > 0);
+        assert!((p.duration - (4.12 + 4. * 0.01 * f32::from(rolled))).abs() < 1e-5);
     }
 
     #[test]

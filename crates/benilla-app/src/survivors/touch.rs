@@ -1508,10 +1508,10 @@ mod tests {
             assert_eq!(pad.zoom, if moving { 1. } else { 4. });
             let rig = app.world().resource::<CamRig>();
             if moving {
-                assert_eq!(rig.dist, 18.);
+                assert_eq!(rig.dist, 20.);
                 assert!(rig.yaw < 0.);
             } else {
-                assert!(rig.dist > 18. && rig.dist < 36.);
+                assert!(rig.dist > 20. && rig.dist < 40.);
             }
             let yaw = rig.yaw;
             event(&mut app, w, 1, Ended, point(325.));
@@ -1524,7 +1524,7 @@ mod tests {
                 app.update();
             }
             let rig = app.world().resource::<CamRig>();
-            assert!((rig.dist - if moving { 18. } else { 36. }).abs() < 0.001);
+            assert!((rig.dist - if moving { 20. } else { 40. }).abs() < 0.001);
             assert_eq!(rig.yaw, yaw);
         }
     }

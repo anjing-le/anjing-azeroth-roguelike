@@ -2526,6 +2526,23 @@ fn ability_body(def: &AbilityDef, c: &Cast) -> String {
             num(c.duration)
         ),
         Kind::Heal => format!("Below 85% health, heals you for {d} over {} sec", num(c.duration)),
+        Kind::Buff => match def.key {
+            "adrenaline_rush" => format!(
+                "Increases cooldown recovery speed by {} for {} sec",
+                pct(def.damage),
+                num(c.duration)
+            ),
+            "demonic_empowerment" => format!(
+                "Increases your summons' damage by {} for {} sec",
+                pct(def.damage),
+                num(c.duration)
+            ),
+            _ => format!(
+                "Increases all damage you deal by {} for {} sec",
+                pct(def.damage),
+                num(c.duration)
+            ),
+        },
         Kind::Totem if matches!(def.key,"magma_totem"|"fire_nova_totem") => format!(
             "Drops a totem for {} sec that burns every enemy within {} yd for {d} damage every 2 sec",
             num(c.duration),
@@ -2660,7 +2677,7 @@ fn ability_tip(
     }
     let support = matches!(
         def.kind,
-        Kind::Shield | Kind::Immune | Kind::Heal | Kind::Thorns
+        Kind::Shield | Kind::Immune | Kind::Heal | Kind::Thorns | Kind::Buff
     );
     let pain = def.spell == super::styles::PAIN && stats.combat.pain_crit;
     let periodic = matches!(def.kind, Kind::Dot)
@@ -3138,6 +3155,11 @@ fn zh_body(def: &AbilityDef, c: &Cast) -> String {
         Kind::Immune => format!("敌人靠近时，免疫所有伤害，持续 {t} 秒"),
         Kind::Thorns => format!("敌人靠近时，反弹 {d} 点伤害给每个攻击者，持续 {t} 秒"),
         Kind::Heal => format!("生命低于 85% 时，在 {t} 秒内恢复 {d} 点生命值"),
+        Kind::Buff => match def.key {
+            "adrenaline_rush" => format!("你的冷却恢复速度提高 {}，持续 {t} 秒", pct(def.damage)),
+            "demonic_empowerment" => format!("你的恶魔与召唤物伤害提高 {}，持续 {t} 秒", pct(def.damage)),
+            _ => format!("使你的所有伤害提高 {}，持续 {t} 秒", pct(def.damage)),
+        },
         Kind::Totem if matches!(def.key, "magma_totem" | "fire_nova_totem") => {
             format!("召唤图腾，持续 {t} 秒，每 2 秒对周围 {r} 码内的敌人造成 {d} 点伤害")
         }
