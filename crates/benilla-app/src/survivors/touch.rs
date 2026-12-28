@@ -134,9 +134,15 @@ impl StickZone {
         // The campaign strip and XP bar occupy the band below the stick, including
         // at the largest supported HUD scale. Leave the same space in the preview.
         let lo = Vec2::new(safe.min.x + 3., size.y * 0.41);
-        let hi = Vec2::new(size.x * 0.36, safe.max.y - 78. * hud_scale(size, 1.4)).max(lo);
-        let radius = ((size.y * 0.14).clamp(46., 80.) * layout.scale)
-            .min((hi - lo).min_element() * 0.5)
+        let hi = Vec2::new(
+            safe.min.x + safe.width() * super::hud_layout::SIDE,
+            safe.max.y - 78. * hud_scale(size, 1.4),
+        )
+        .max(lo);
+        let radius = ((size.y * 0.14)
+            .clamp(46., 80.)
+            .min((hi - lo).min_element() * 0.5 / 1.35)
+            * layout.scale)
             .max(1.);
         let min = lo + radius;
         let max = (hi - radius).max(min);
@@ -468,8 +474,6 @@ fn route(
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
-    Pause,
-    Map,
     Levels,
     Black,
     View,
@@ -529,8 +533,6 @@ pub(super) fn shortcuts(
             pad.cycle = true;
             return;
         }
-        Action::Pause => KeyCode::Escape,
-        Action::Map => KeyCode::KeyM,
         Action::Levels => settings::key(prefs.key_banked_levelup),
     };
     if !keys.pressed(key) {
@@ -631,10 +633,12 @@ pub(super) fn menu_width(size: Vec2) -> f32 {
 }
 
 pub(super) fn shortcut_rect(size: Vec2, index: usize) -> Rect {
-    let edge = (size.y * 0.125).clamp(48., 68.);
+    // The micro menu owns pause and world map. Leave a single column beside the
+    // minimap for banked levels, touch view cycling and the privacy shield.
     let safe = safe_area(size);
-    let x = safe.max.x - edge - (4 - index) as f32 * (edge + 6.);
-    let y = safe.max.y - 18. * hud_scale(size, 1.4) - edge;
+    let edge = (size.y * 0.104).clamp(48., 58.);
+    let x = safe.max.x - 201. * hud_scale(size, 1.4) - edge - 4.;
+    let y = safe.min.y + 2. + index as f32 * (edge + 3.);
     Rect::new(x, y, x + edge, y + edge)
 }
 
@@ -712,8 +716,6 @@ fn overlay(
     ))
     .with_children(|p| {
         for (i, (action, label)) in [
-            (Action::Pause, t.t("Pause", "暂停")),
-            (Action::Map, t.t("Map", "地图")),
             (Action::Levels, t.t("Level", "升级")),
             (Action::View, t.t("View", "视角")),
             (Action::Black, t.t("Hide", "黑屏")),
@@ -1187,20 +1189,20 @@ mod tests {
     }
 
     #[test]
-    fn landscape_layout_keeps_five_distinct_targets_inside_safe_margins() {
+    fn landscape_layout_keeps_three_auxiliary_targets_inside_safe_margins() {
         for size in [
             SIZE,
             Vec2::new(640., 360.),
             Vec2::new(932., 430.),
             Vec2::new(1280., 720.),
         ] {
-            let mut right = 0.;
-            for i in 0..5 {
+            let mut bottom = 0.;
+            for i in 0..3 {
                 let r = shortcut_rect(size, i);
-                assert!(r.min.x > right && r.min.x > size.x / 2.);
+                assert!(r.min.y > bottom && r.min.x > size.x / 2.);
                 assert!(r.width() >= 48. && r.height() >= 48.);
                 assert!(r.max.x <= size.x - inset(size) + 0.01 && r.max.y <= size.y - 24.);
-                right = r.max.x;
+                bottom = r.max.y;
             }
             assert!(menu_width(size) * menu_scale(size) + inset(size) * 2. <= size.x + 0.01);
         }
@@ -1373,10 +1375,11 @@ mod tests {
                 assert!(points(root.width) >= 1024.);
                 assert!((points(root.width) * scale - safe.width()).abs() < 0.01);
                 assert!((points(root.height) * scale - safe.height()).abs() < 0.01);
-                // The longest live DPS list stops above the five shortcuts.
+                let plan = super::super::hud_layout::Plan::new(size, scale, true, 7);
                 assert!(
-                    safe.min.y + (196. + 39. + 7. * 41.) * scale < shortcut_rect(size, 0).min.y
+                    safe.min.y + plan.mobility.rect.min.y * scale > shortcut_rect(size, 2).max.y
                 );
+                assert!(plan.mobility.rect.max.y < plan.meter.rect.min.y);
             }
             app.insert_resource(State::new(Phase::Paused));
             app.update();
@@ -1567,7 +1570,7 @@ mod tests {
             Transform::from_rotation(Quat::from_rotation_y(1.2)),
         ));
         app.update();
-        let at = locate(&mut app, Action::View, 3);
+        let at = locate(&mut app, Action::View, 1);
         for (dist, mode) in [
             (11., CameraMode::Follow),
             (18., CameraMode::Follow),
@@ -1672,7 +1675,7 @@ mod tests {
         event(&mut app, w, 1, Moved, start + Vec2::X * 100.);
         app.update();
         assert!(app.world().resource::<TouchUi>().0);
-        let button = locate(&mut app, Action::Map, 1);
+        let button = locate(&mut app, Action::Levels, 0);
         event(&mut app, w, 2, Started, button);
         event(&mut app, w, 2, Ended, button);
         app.update();
@@ -1680,7 +1683,7 @@ mod tests {
         let tapped = |a: &App| {
             a.world()
                 .resource::<ButtonInput<KeyCode>>()
-                .just_pressed(KeyCode::KeyM)
+                .just_pressed(KeyCode::KeyL)
         };
         assert!(tapped(&app));
         let pad = app.world().resource::<Gestures>();
@@ -1698,7 +1701,7 @@ mod tests {
     }
 
     #[test]
-    fn pause_and_rebound_level_shortcuts_emit_one_edge_without_holding_keys() {
+    fn rebound_level_shortcut_emits_one_edge_without_holding_keys() {
         let (mut app, w) = input_app();
         let mut prefs = app.world_mut().resource_mut::<SurvivorsSettings>();
         prefs.touch_controls = TouchMode::On;
@@ -1706,11 +1709,9 @@ mod tests {
         prefs.key_banked_levelup = 'Q';
         app.world_mut().resource_mut::<Run>().pending_levels = 2;
         app.update();
-        for (action, i, key) in [
-            (Action::Levels, 2, KeyCode::KeyQ),
-            (Action::Pause, 0, KeyCode::Escape),
-        ] {
-            let at = locate(&mut app, action, i);
+        {
+            let key = KeyCode::KeyQ;
+            let at = locate(&mut app, Action::Levels, 0);
             for phase in [Started, Ended] {
                 event(&mut app, w, 1, phase, at);
                 app.update();
@@ -1732,7 +1733,7 @@ mod tests {
         prefs.key_privacy = "F8".into();
         prefs.touch_controls = TouchMode::On;
         app.update();
-        let button = locate(&mut app, Action::Black, 4);
+        let button = locate(&mut app, Action::Black, 2);
         for phase in [Started, Ended] {
             event(&mut app, w, 1, phase, button);
             app.update();

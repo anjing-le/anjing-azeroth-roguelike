@@ -9,6 +9,33 @@ use super::{Phase, Run};
 
 pub(super) const LEARN_LEVEL: u32 = 5;
 
+#[derive(Resource, Default)]
+pub(super) struct Help(pub f32);
+
+/// F or tapping the slot pins its description briefly. Defences remain automatic.
+pub(super) fn inspect(
+    phase: Res<State<Phase>>,
+    run: Res<Run>,
+    keys: Res<ButtonInput<KeyCode>>,
+    clicks: Res<crate::glue::GlueClicks>,
+    button: Query<Entity, With<super::hud::MobilitySlot>>,
+    mut help: ResMut<Help>,
+) {
+    if *phase.get() != Phase::Playing
+        || run.training_panel
+        || run.picking_loot()
+        || run.mobility().is_none()
+    {
+        help.0 = 0.;
+    } else if keys.just_pressed(KeyCode::KeyF) || button.iter().any(|e| clicks.hit(e)) {
+        help.0 = if help.0 > run.elapsed {
+            0.
+        } else {
+            run.elapsed + 3.
+        };
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Move {
     Stun(f32),

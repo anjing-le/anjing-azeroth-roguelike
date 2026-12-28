@@ -136,6 +136,9 @@ pub(super) struct SurvivorsSettings {
     pub mouse_sensitivity: f32,
     pub invert_mouse: bool,
     pub pin_dps_meter: bool,
+    pub show_hero_foot_bar: bool,
+    #[serde(default = "super::touch::mobile_default")]
+    pub dps_collapsed: bool,
     pub hud_scale: f32,
     pub show_timer: bool,
     pub detailed_tooltips: bool,
@@ -177,6 +180,8 @@ impl Default for SurvivorsSettings {
             mouse_sensitivity: 1.0,
             invert_mouse: false,
             pin_dps_meter: true,
+            show_hero_foot_bar: true,
+            dps_collapsed: super::touch::mobile_default(),
             hud_scale: 1.0,
             show_timer: true,
             detailed_tooltips: true,
@@ -333,6 +338,20 @@ pub(super) fn persist(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_hud_defaults_and_explicit_preferences_survive_round_trips() {
+        let mut prefs: SurvivorsSettings = serde_json::from_str("{}").unwrap();
+        assert!(prefs.show_hero_foot_bar);
+        assert_eq!(prefs.dps_collapsed, super::super::touch::mobile_default());
+        for collapsed in [true, false] {
+            prefs.dps_collapsed = collapsed;
+            prefs.show_hero_foot_bar = false;
+            let copy: SurvivorsSettings =
+                serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+            assert_eq!(copy, prefs);
+        }
+    }
+
     #[test]
     fn classic_keys_are_reserved_and_old_conflicts_are_migrated() {
         assert_eq!(CHARACTER_KEY, KeyCode::KeyC);

@@ -111,7 +111,7 @@ pub(in crate::survivors) fn spawn(root: &mut ChildSpawnerCommands, f: &Handle<Fo
     }
     root.spawn((
         Meter::Campaign,
-        hud::ScreenPart::Campaign,
+        crate::survivors::hud_layout::Dock::Campaign,
         frame(
             Node {
                 position_type: PositionType::Absolute,

@@ -1,10 +1,27 @@
 //! Effective damage by spell, measured against the run clock (no time spent paused or drafting).
 use super::*;
+use crate::survivors::hud_layout;
+const UP: &str = r"Interface\Buttons\UI-ScrollBar-ScrollUpButton-Up";
+const DOWN: &str = r"Interface\Buttons\UI-ScrollBar-ScrollDownButton-Up";
+#[derive(Component)]
+struct Fold;
+fn fold(
+    clicks: Res<GlueClicks>,
+    buttons: Query<Entity, With<Fold>>,
+    mut prefs: ResMut<SurvivorsSettings>,
+) {
+    if buttons.iter().any(|e| clicks.hit(e)) {
+        prefs.dps_collapsed = !prefs.dps_collapsed;
+    }
+}
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(
         Update,
-        meter.after(hud::refresh_results).before(hud::fill_icons),
+        (fold, meter)
+            .chain()
+            .after(hud::refresh_results)
+            .before(hud::fill_icons),
     );
 }
 
@@ -98,6 +115,7 @@ struct Fill(usize);
 #[derive(Component, Clone, Copy)]
 enum Cell {
     Summary,
+    Mini,
     Live(usize),
     Total(usize),
     Dps(usize),
@@ -107,6 +125,11 @@ enum Cell {
 impl Cell {
     fn value(self, run: &Run, rows: &[Row], lang: Locale) -> String {
         match self {
+            Cell::Mini => format!(
+                "{} · {} DPS",
+                lang.text("Damage", "伤害统计"),
+                number(per_second(run.damage_done, run.elapsed - run.meter_began))
+            ),
             Cell::Summary => format!(
                 "{}   ·   {} DPS",
                 number(run.damage_done),
@@ -115,8 +138,7 @@ impl Cell {
             Cell::Live(i) => {
                 let r = rows[i];
                 format!(
-                    "{}   {} DPS   {:.0}% {}   {:.1}%",
-                    number(r.total),
+                    "{} DPS   {:.0}% {}   {:.1}%",
                     number(r.dps),
                     r.crit_rate(),
                     lang.text("crit", "暴击"),
@@ -157,16 +179,6 @@ fn value(
     });
 }
 
-fn meter_width(result: bool, phone: bool) -> f32 {
-    if result {
-        688.
-    } else if phone {
-        318.
-    } else {
-        274.
-    }
-}
-
 fn paint(
     ui: &mut ChildSpawnerCommands,
     t: Theme,
@@ -175,35 +187,70 @@ fn paint(
     spells: Option<&crate::ui_action::Spells>,
     result: bool,
     phone: bool,
+    folded: bool,
 ) {
     // Spell.dbc has a school index, not a school mask.
     const COLORS: [u32; 7] = [
         0x95683b, 0xffc942, 0xf46718, 0x37a753, 0x42abec, 0x9550cf, 0xf482be,
     ];
-    let width = meter_width(result, phone);
+    let width = if result {
+        688.
+    } else {
+        hud_layout::meter_width(phone)
+    };
+    let header = hud_layout::header(phone);
     let pitch = if result { 29. } else { 41. };
-    label(
-        ui,
-        t,
-        rect(11., 3., 122., 26.),
-        t.t("Damage", "伤害统计"),
-        if phone { 18. } else { 15. },
-        GOLD,
-    );
-    value(
-        ui,
-        t,
-        rect(
-            if phone { 105. } else { width - 180. },
-            3.,
-            if phone { 200. } else { 167. },
-            26.,
-        ),
-        Cell::Summary,
-        Cell::Summary.value(run, list, t.lang),
-        if phone { 16. } else { 14. },
-        GOLD,
-    );
+    if !result {
+        ui.spawn((Fold, Button, rect(0., 0., width, header)))
+            .with_children(|b| {
+                let side = if phone { 51. } else { 29. };
+                let f = if phone { 21. } else { 16. };
+                b.spawn((
+                    rect(width - side - 5., (header - side) * 0.5, side, side),
+                    ImageNode {
+                        color: Color::NONE,
+                        ..default()
+                    },
+                    UiArt::crop(if folded { UP } else { DOWN }, [0., 1., 0., 1.]),
+                    FocusPolicy::Pass,
+                ));
+                value(
+                    b,
+                    t,
+                    rect(6., 0., width - side - 20., header),
+                    Cell::Mini,
+                    Cell::Mini.value(run, list, t.lang),
+                    f,
+                    GOLD,
+                );
+            });
+        if folded {
+            return;
+        }
+    } else {
+        label(
+            ui,
+            t,
+            rect(11., 3., 122., 26.),
+            t.t("Damage", "伤害统计"),
+            if phone { 18. } else { 15. },
+            GOLD,
+        );
+        value(
+            ui,
+            t,
+            rect(
+                if phone { 105. } else { width - 180. },
+                3.,
+                if phone { 200. } else { 167. },
+                26.,
+            ),
+            Cell::Summary,
+            Cell::Summary.value(run, list, t.lang),
+            if phone { 16. } else { 14. },
+            GOLD,
+        );
+    }
     if result {
         for (x, name) in [
             (260., t.t("Damage", "总伤害")),
@@ -233,7 +280,7 @@ fn paint(
         );
     }
     for (i, row) in list.iter().enumerate() {
-        let y = if result { 53. } else { 31. } + i as f32 * pitch;
+        let y = if result { 53. } else { header } + i as f32 * pitch;
         let name = spell_label(row.spell, spells, t.lang);
         let school = spells
             .and_then(|s| s.catalog.get(row.spell))
@@ -297,7 +344,7 @@ fn paint(
                 t,
                 rect(48., y + 1., width - 64., 18.),
                 name,
-                if phone { 17. } else { 14. },
+                if phone { 18. } else { 14. },
                 Color::WHITE,
             );
             let cell = Cell::Live(i);
@@ -307,7 +354,7 @@ fn paint(
                 rect(42., y + 18., width - 58., 18.),
                 cell,
                 cell.value(run, list, t.lang),
-                if phone { 15. } else { 12. },
+                if phone { 17. } else { 13. },
                 PALE,
             );
         }
@@ -316,7 +363,7 @@ fn paint(
 
 #[derive(Default)]
 struct Snapshot {
-    layout: Option<(bool, bool, Locale, Vec<u32>)>,
+    layout: Option<(bool, bool, bool, Locale, Vec<u32>)>,
     next: f32,
 }
 
@@ -351,6 +398,7 @@ fn meter(
     };
     let loaded = spells.as_ref().is_some_and(|s| s.is_added());
     if snap.layout.is_some()
+        && !prefs.is_changed()
         && !touch.is_changed()
         && !phase.is_changed()
         && !lang.is_changed()
@@ -360,12 +408,14 @@ fn meter(
         return;
     }
     snap.next = run.elapsed + 0.25;
-    let mut list = rows(&run);
+    let folded = !result && prefs.dps_collapsed;
+    let mut list = if folded { Vec::new() } else { rows(&run) };
     list.truncate(if result { 8 } else { 7 });
     let phone = !result && touch.mobile_layout();
     let layout = (
         result,
         phone,
+        folded,
         *lang,
         list.iter().map(|r| r.spell).collect::<Vec<_>>(),
     );
@@ -393,14 +443,7 @@ fn meter(
             ..default()
         }
     } else {
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(196.),
-            right: px(12.),
-            width: px(meter_width(result, phone)),
-            height: px(39. + 41. * list.len() as f32),
-            ..default()
-        }
+        Node::default()
     };
     let t = Theme {
         lang: *lang,
@@ -415,11 +458,12 @@ fn meter(
             BackgroundColor(DARK),
             FocusPolicy::Pass,
         ))
-        .with_children(|ui| paint(ui, t, &run, &list, spells.as_deref(), result, phone))
+        .with_children(|ui| paint(ui, t, &run, &list, spells.as_deref(), result, phone, folded))
         .id();
     if result {
         cmds.entity(parent).insert_children(4, &[id]);
     } else {
+        cmds.entity(id).insert(hud_layout::Dock::Meter(list.len()));
         cmds.entity(parent).add_child(id);
     }
 }
@@ -444,5 +488,101 @@ mod tests {
         );
         assert_eq!((list[1].share, list[1].crits), (0.25, 0));
         assert_eq!(per_second(1., 0.), 0.);
+    }
+
+    #[test]
+    fn fold_survives_save_and_unfolds_up_from_the_same_edge() {
+        use crate::survivors::touch::TouchUi;
+        use bevy::window::PrimaryWindow;
+        let mut app = App::new();
+        let size = Vec2::new(932., 430.);
+        let scale = crate::survivors::touch::hud_scale(size, 1.);
+        let mut r = Run {
+            elapsed: 10.,
+            ..default()
+        };
+        for i in 1..=7 {
+            r.record_damage(i, 12345., true);
+        }
+        app.add_plugins((plugin, hud_layout::plugin))
+            .insert_resource(State::new(Phase::Playing))
+            .insert_resource(SurvivorsSettings {
+                dps_collapsed: false,
+                ..default()
+            })
+            .insert_resource(TouchUi(true))
+            .insert_resource(Locale::Zh)
+            .insert_resource(r)
+            .insert_resource(HudFont {
+                en: default(),
+                zh: default(),
+                has_zh: true,
+            })
+            .insert_resource(UiScale(scale))
+            .init_resource::<GlueArt>()
+            .init_resource::<GlueClicks>()
+            .add_systems(PreUpdate, crate::glue::glue_clicks);
+        app.world_mut().spawn(hud::HudRoot);
+        app.world_mut().spawn((
+            PrimaryWindow,
+            Window {
+                resolution: (932, 430).into(),
+                ..default()
+            },
+        ));
+        app.update();
+        let bounds = |app: &mut App| {
+            let world = app.world_mut();
+            let (node, tf) = world
+                .query_filtered::<(&Node, &UiTransform), With<Meter>>()
+                .single(world)
+                .unwrap();
+            let val = |v| match v {
+                Val::Px(px) => px,
+                _ => panic!("unfitted"),
+            };
+            let size = Vec2::new(val(node.width), val(node.height));
+            Rect::from_center_size(
+                Vec2::new(val(node.left), val(node.top)) + size / 2.,
+                size * tf.scale,
+            )
+        };
+        let full = bounds(&mut app);
+        assert!(full.width() / 318. * hud_layout::header(true) * scale >= 44.);
+        for folded in [true, false] {
+            let w = app.world_mut();
+            let e = w.query_filtered::<Entity, With<Fold>>().single(w).unwrap();
+            for interaction in [Interaction::Pressed, Interaction::Hovered] {
+                app.world_mut().entity_mut(e).insert(interaction);
+                app.update();
+            }
+            let copy: SurvivorsSettings = serde_json::from_str(
+                &serde_json::to_string(app.world().resource::<SurvivorsSettings>()).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(copy.dps_collapsed, folded);
+            let b = bounds(&mut app);
+            assert!(full.max.abs_diff_eq(b.max, 0.01));
+            assert!((full.min.x - b.min.x).abs() < 0.01);
+            assert_eq!(b.min.y > full.min.y + 100., folded);
+            let w = app.world_mut();
+            assert_eq!(
+                w.query::<&Fill>().iter(w).count(),
+                if folded { 0 } else { 7 }
+            );
+            assert!(w
+                .query::<(&Cell, &Text)>()
+                .iter(w)
+                .any(|(c, t)| matches!(c, Cell::Mini) && t.contains("DPS")));
+        }
+    }
+
+    #[test]
+    fn fold_arrows_are_stock_client_icons() {
+        let p = benilla_formats::wow_data_or_skip!();
+        let c = benilla_formats::open_chain(&p).unwrap();
+        for path in [UP, DOWN] {
+            crate::survivors::skin::verify_sheet(&c, path, (32, 32));
+        }
     }
 }

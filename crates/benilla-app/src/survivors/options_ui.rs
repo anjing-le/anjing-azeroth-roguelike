@@ -307,6 +307,11 @@ impl Page {
                         ),
                         ("Run timer", "显示计时", Switch(|s| &mut s.show_timer)),
                         (
+                            "Health bar at feet",
+                            "显示脚底血条",
+                            Switch(|s| &mut s.show_hero_foot_bar),
+                        ),
+                        (
                             "Detailed tooltips",
                             "详细提示",
                             Switch(|s| &mut s.detailed_tooltips),
@@ -2189,11 +2194,20 @@ mod tests {
     #[test]
     fn controls_cover_saved_settings_without_clobbering_other_keys() {
         let mut s = SurvivorsSettings::default();
-        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 40);
+        assert_eq!(Page::TABS.iter().map(|p| p.rows().len()).sum::<usize>(), 41);
         let mut options = Options {
-            page: Page::Controls,
+            page: Page::Interface,
             ..default()
         };
+        let foot = options
+            .page
+            .rows()
+            .iter()
+            .position(|r| r.0 == "Health bar at feet")
+            .unwrap();
+        options.change(foot, &mut s);
+        assert!(!s.show_hero_foot_bar && s.pin_dps_meter);
+        options.page = Page::Controls;
         let smart = Page::Controls
             .rows()
             .iter()

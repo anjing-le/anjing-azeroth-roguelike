@@ -227,7 +227,7 @@ pub(super) fn spawn_cluster(root: &mut ChildSpawnerCommands, font: &Handle<Font>
         height: Val::Px(192.0),
         ..default()
     })
-    .insert(super::hud::ScreenPart::Map)
+    .insert(super::hud_layout::Dock::Map)
     .with_children(|cluster| {
         cluster.spawn((
             at(0.0, 0.0, 192.0, 32.0),

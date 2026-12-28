@@ -141,18 +141,21 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands, font: &Handle<Font>) {
             Cell::Root(i),
             Node {
                 display: Display::None,
-                ..at(0., 92., 256., 128.)
+                ..at(0., 86., 216., 100.)
             },
             FocusPolicy::Pass,
         ))
         .with_children(|p| {
             p.spawn((
-                at(26., 20., 124., 44.),
+                at(2., 20., 124., 44.),
                 BackgroundColor(Color::srgba(0.015, 0.022, 0.035, 0.92)),
                 FocusPolicy::Pass,
             ));
             p.spawn((
-                at(154., 18., 53., 53.),
+                Node {
+                    border_radius: BorderRadius::MAX,
+                    ..at(130., 18., 53., 53.)
+                },
                 hud::SpellIcon(icon),
                 ImageNode {
                     color: Color::NONE,
@@ -162,19 +165,19 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands, font: &Handle<Font>) {
             ));
             p.spawn((
                 Cell::Hp(i),
-                at(27., 24., 120., 18.),
+                at(3., 24., 120., 18.),
                 BackgroundColor(Color::srgb(0.055, 0.30, 0.29)),
                 FocusPolicy::Pass,
             ));
             p.spawn((
-                at(0., 0., 256., 128.),
+                at(0., 0., 216., 100.),
                 ImageNode {
                     color: Color::NONE,
                     ..default()
                 },
                 hud::UiArt::crop(
                     r"Interface\TargetingFrame\UI-TargetingFrame-Rare",
-                    [0., 1., 0., 1.],
+                    [24. / 256., 240. / 256., 0., 100. / 128.],
                 ),
                 FocusPolicy::Pass,
             ));
@@ -183,7 +186,7 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands, font: &Handle<Font>) {
                     Node {
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
-                        ..at(27., top, 118., 20.)
+                        ..at(3., top, 118., 20.)
                     },
                     FocusPolicy::Pass,
                 ))
@@ -203,7 +206,7 @@ pub(super) fn refresh(
     l: Res<Locale>,
     player: Query<&Transform, With<Hero>>,
     foes: Query<(&Transform, &Enemy), With<RareStar>>,
-    mut cells: Query<(&Cell, &mut Node, Option<&mut Text>)>,
+    mut cells: Query<(&Cell, &mut Node, Option<&mut Text>, &mut UiTransform)>,
 ) {
     let Some(origin) = player.single().ok().map(|h| h.translation) else {
         return;
@@ -220,7 +223,8 @@ pub(super) fn refresh(
             ));
         }
     }
-    for (cell, mut node, mut label) in &mut cells {
+    let n = rows.iter().flatten().count().max(2) as f32;
+    for (cell, mut node, mut label, mut tf) in &mut cells {
         let i = match *cell {
             Cell::Root(i) | Cell::Hp(i) | Cell::Name(i) | Cell::Vitals(i) => i,
         };
@@ -233,7 +237,11 @@ pub(super) fn refresh(
             if node.display != display {
                 node.display = display;
             }
-            let pos = px(90. + rows[..i].iter().flatten().count() as f32 * 81.);
+            let pitch = 168. / n;
+            let scale = (pitch - 3.) / 100.;
+            tf.set_if_neq(UiTransform::from_scale(Vec2::splat(scale)));
+            let pos =
+                px(85. + rows[..i].iter().flatten().count() as f32 * pitch + (scale - 1.) * 50.);
             if node.top != pos {
                 node.top = pos;
             }

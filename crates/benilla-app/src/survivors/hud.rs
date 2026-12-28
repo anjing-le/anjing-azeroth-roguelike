@@ -18,8 +18,6 @@ use super::minimap::{self, MiniMap};
 use super::{chest, Owned, Phase, Rng, Run, Selection, Stats};
 
 use super::{panel::GOLD, skin::Skin};
-/// The mobility button's edge, an action button's 36 units.
-const MOBILITY_SIZE: f32 = 40.0;
 const EDGE: Color = Color::srgb(0.55, 0.45, 0.25);
 const BUTTON: Color = Color::srgba(0.18, 0.06, 0.04, 0.95);
 const BUTTON_HOT: Color = Color::srgba(0.36, 0.12, 0.06, 0.98);
@@ -41,9 +39,6 @@ pub(super) enum ScreenPart {
     PauseButton,
     Recommend,
     Popup,
-    Map,
-    Campaign,
-    Mobility,
 }
 
 #[derive(Component)]
@@ -127,6 +122,8 @@ pub(super) struct MobilitySlot;
 pub(super) struct MobilityIcon;
 #[derive(Component)]
 pub(super) struct MobilityKey;
+#[derive(Component)]
+pub(super) struct MobilityReady;
 #[derive(Component)]
 pub(super) struct MobilitySweep(Handle<SweepUiMaterial>);
 #[derive(Component)]
@@ -503,79 +500,48 @@ pub(super) fn setup_hud(
             });
             minimap::spawn_cluster(root, f, &map);
             super::zones::ui::spawn(root, f);
-            super::rare::spawn(root, f);
-            // The mobility button: a 36-unit action slot in `UI-Quickslot2`, its key over it.
+            super::player_frame::spawn(root, f);
+            let size = super::hud_layout::MOVE;
             root.spawn((
                 MobilitySlot,
-                ScreenPart::Mobility,
+                super::hud_layout::Dock::Mobility,
+                TipFor::Mobility,
+                Button,
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Percent(50.0),
-                    bottom: Val::Px(24.0),
-                    margin: UiRect::left(Val::Px(-MOBILITY_SIZE / 2.0)),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: Val::Px(2.0),
                     display: Display::None,
-                    ..default()
+                    ..slot_node(size)
                 },
             ))
-            .with_children(|col| {
-                col.spawn((
-                    MobilityKey,
-                    PhoneText(12., 17.),
-                    centered(f, "", 12.0, Color::WHITE),
-                ));
-                col.spawn((
-                    Node {
-                        width: Val::Px(MOBILITY_SIZE),
-                        height: Val::Px(MOBILITY_SIZE),
+            .with_children(|slot| {
+                super::action_bar::quick_frame(slot, size);
+                let inset = super::panel::at(3., 3., size - 6., size - 6.);
+                slot.spawn((
+                    MobilityIcon,
+                    inset.clone(),
+                    ImageNode {
+                        color: Color::NONE,
                         ..default()
                     },
-                    Interaction::default(),
-                    TipFor::Mobility,
-                ))
-                .with_children(|slot| {
-                    // `UI-Quickslot2` is the empty slot's 64×64 frame, the button 36 inside it.
-                    slot.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(-MOBILITY_SIZE * 0.42),
-                            top: Val::Px(-MOBILITY_SIZE * 0.42),
-                            width: Val::Px(MOBILITY_SIZE * 1.84),
-                            height: Val::Px(MOBILITY_SIZE * 1.84),
-                            ..default()
-                        },
-                        ImageNode {
-                            color: Color::NONE,
-                            ..default()
-                        },
-                        UiArt::crop("Interface\\Buttons\\UI-Quickslot2", [0.0, 1.0, 0.0, 1.0]),
-                    ));
-                    slot.spawn((
-                        MobilityIcon,
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        ImageNode {
-                            color: Color::srgba(0.0, 0.0, 0.0, 0.6),
-                            ..default()
-                        },
-                    ));
-                    let handle = sweeps_init.add(SweepUiMaterial { sweep: 0.0 });
-                    slot.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        MaterialNode(handle.clone()),
-                        MobilitySweep(handle),
-                    ));
-                });
+                ));
+                let handle = sweeps_init.add(SweepUiMaterial { sweep: 0. });
+                slot.spawn((inset, MaterialNode(handle.clone()), MobilitySweep(handle)));
+                slot.spawn((
+                    MobilityReady,
+                    Node {
+                        border: UiRect::all(px(2.)),
+                        ..super::panel::at(0., 0., size, size)
+                    },
+                    BorderColor::all(Color::NONE),
+                ));
+                slot.spawn((
+                    MobilityKey,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        ..default()
+                    },
+                    centered(f, "", 13., Color::WHITE),
+                    bevy::ui::FocusPolicy::Pass,
+                ));
             });
             root.spawn(Node {
                 width: Val::Percent(100.0),
@@ -2039,6 +2005,9 @@ pub(super) fn fill_icons(
 #[allow(clippy::type_complexity)]
 pub(super) fn refresh_mobility(
     lang: Res<Locale>,
+    touch: Res<super::touch::TouchUi>,
+    mut ready: Query<&mut BorderColor, With<MobilityReady>>,
+    mut flash: Local<(f32, f32)>,
     mut key: Query<&mut Text, With<MobilityKey>>,
     run: Res<Run>,
     mut commands: Commands,
@@ -2047,11 +2016,28 @@ pub(super) fn refresh_mobility(
     sweep: Query<&MobilitySweep>,
     mut mats: ResMut<Assets<SweepUiMaterial>>,
 ) {
+    let cd = run.mobile.cd;
     if let Ok(mut text) = key.single_mut() {
-        let label = lang.text("Auto", "自动");
+        let label = if cd > 0. {
+            format!("{:.0}", cd.ceil())
+        } else if touch.mobile_layout() {
+            lang.text("Auto", "自动").into()
+        } else {
+            "[F]".into()
+        };
         if text.0 != label {
-            text.0 = label.into();
+            text.0 = label;
         }
+    }
+    if flash.0 > 0. && cd <= 0. {
+        flash.1 = run.elapsed + 0.55;
+    }
+    flash.0 = cd;
+    let glow = ((flash.1 - run.elapsed) / 0.55).clamp(0., 1.);
+    if let Ok(mut border) = ready.single_mut() {
+        border.set_if_neq(BorderColor::all(
+            GOLD.with_alpha((glow * std::f32::consts::PI).sin().max(0.)),
+        ));
     }
     let def = run.mobility();
     if let Ok(mut node) = slot.single_mut() {
@@ -2182,21 +2168,6 @@ pub(super) fn screen_layout(
                 };
             }
             ScreenPart::Recommend => next.height = px(if phone { 40. } else { 36. }),
-            ScreenPart::Map => next.right = px(if phone { 5. } else { 0. }),
-            ScreenPart::Campaign => next.bottom = px(if phone { 17. } else { 26. }),
-            ScreenPart::Mobility => {
-                // On narrower phones the five shortcuts approach the bottom centre.
-                next.bottom = px(
-                    if phone
-                        && super::touch::shortcut_rect(size, 0).min.x
-                            < size.x * 0.5 + MOBILITY_SIZE * s
-                    {
-                        146.
-                    } else {
-                        24.
-                    },
-                );
-            }
             ScreenPart::Pause | ScreenPart::Popup => {
                 next.padding = if phone {
                     super::touch::safe_padding(size, s)
@@ -2249,6 +2220,7 @@ const PLATE_NUDGE: f32 = 2.0;
 /// so the plate rises until its bar sits just under the feet.
 #[allow(clippy::type_complexity)]
 pub(super) fn hero_plate(
+    prefs: Res<SurvivorsSettings>,
     run: Res<Run>,
     touch: Res<super::touch::TouchUi>,
     ui_scale: Res<UiScale>,
@@ -2279,7 +2251,7 @@ pub(super) fn hero_plate(
     let Ok((mut frame, mut vis)) = frames.single_mut() else {
         return;
     };
-    let Some((feet, viewport)) = seat else {
+    let Some((feet, viewport)) = seat.filter(|_| prefs.show_hero_foot_bar) else {
         *vis = Visibility::Hidden;
         return;
     };
@@ -2981,6 +2953,7 @@ pub(super) fn icon_tooltip(
     >,
     mut built: Local<Option<(Entity, Entity)>>,
     mut shown: Local<Option<(TipFor, u32)>>,
+    help: Res<super::mobility::Help>,
 ) {
     let Some((frame, body)) = *built else {
         if let Some(assets) = assets.as_deref_mut() {
@@ -2999,7 +2972,14 @@ pub(super) fn icon_tooltip(
     let hovered = slots
         .iter()
         .find(|(i, ..)| **i != Interaction::None)
-        .filter(|_| *phase.get() != Phase::Menu);
+        .or_else(|| {
+            if help.0 > run.elapsed {
+                slots.iter().find(|(_, t, ..)| **t == TipFor::Mobility)
+            } else {
+                None
+            }
+        })
+        .filter(|_| *phase.get() == Phase::Playing && !run.picking_loot());
     let Some((_, &tip, computed, at)) = hovered else {
         if *vis != Visibility::Hidden {
             *vis = Visibility::Hidden;

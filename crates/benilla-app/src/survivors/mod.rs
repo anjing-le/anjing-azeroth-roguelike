@@ -24,6 +24,7 @@ mod gear;
 mod grade;
 mod hero;
 mod hud;
+mod hud_layout;
 mod i18n;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod install;
@@ -35,6 +36,7 @@ mod mobility;
 mod mounts;
 mod panel;
 mod perks;
+mod player_frame;
 mod poster;
 mod privacy;
 mod profile;
@@ -76,6 +78,10 @@ impl Plugin for SurvivorsPlugin {
             .add_plugins(skin::plugin)
             .add_plugins(action_bar::plugin)
             .add_plugins(journal::plugin)
+            .add_plugins(hud_layout::plugin)
+            .add_plugins(player_frame::plugin)
+            .init_resource::<mobility::Help>()
+            .add_systems(Update, mobility::inspect.before(hud::icon_tooltip))
             .init_state::<Phase>()
             .init_resource::<Rng>()
             .insert_resource(i18n::Locale::load())
