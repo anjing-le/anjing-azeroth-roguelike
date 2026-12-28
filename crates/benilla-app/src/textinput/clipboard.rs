@@ -19,9 +19,8 @@ trait Pasteboard {
     fn name(&self) -> &'static str;
 }
 
-// `arboard` has no wasm32 backend at all (there is no OS pasteboard to open) — gated out so this
-// impl only needs the crate on the platforms it ships for (see the Cargo.toml edge, wasm-only).
-#[cfg(not(target_arch = "wasm32"))]
+// Only desktop targets use arboard.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 impl Pasteboard for arboard::Clipboard {
     fn read_text(&mut self) -> Result<Option<String>, String> {
         // `ContentNotAvailable` is arboard's empty clipboard, not a failure.
@@ -48,8 +47,55 @@ impl Pasteboard for arboard::Clipboard {
     }
 }
 
+/// Both native shells return a newly allocated UTF-8 string, or null for
+/// a clipboard without text. The ECS calls this on explicit copy/paste only.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+struct MobilePasteboard;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl Pasteboard for MobilePasteboard {
+    fn read_text(&mut self) -> Result<Option<String>, String> {
+        unsafe extern "C" {
+            fn azs_paste() -> *mut libc::c_char;
+        }
+        // SAFETY: the app shell transfers a strdup allocation to this call.
+        let ptr = unsafe { azs_paste() };
+        if ptr.is_null() {
+            return Ok(None);
+        }
+        let text = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_owned();
+        unsafe { libc::free(ptr.cast()) };
+        let text = text.into_string().map_err(|e| e.to_string())?;
+        Ok((!text.is_empty()).then_some(text))
+    }
+
+    fn write_text(&mut self, text: &str) -> Result<(), String> {
+        unsafe extern "C" {
+            fn azs_copy(text: *const libc::c_char) -> bool;
+        }
+        let text = std::ffi::CString::new(text).map_err(|e| e.to_string())?;
+        // SAFETY: both shells copy the text before returning.
+        if unsafe { azs_copy(text.as_ptr()) } {
+            Ok(())
+        } else {
+            Err("System clipboard unavailable".into())
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        if cfg!(target_os = "ios") {
+            "UIPasteboard"
+        } else {
+            "ClipboardManager"
+        }
+    }
+}
+
 /// The Wayland half; the gate must match `smithay-clipboard`'s target in `Cargo.toml`.
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+))]
 mod wl {
     use super::Pasteboard;
 
@@ -80,7 +126,10 @@ mod wl {
 /// The primary window's `wl_display`, or `None` off Wayland, which selects [`arboard`]. Read from
 /// the window handle, not `WAYLAND_DISPLAY`, because `smithay-clipboard` needs winit's own
 /// connection.
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+))]
 pub(crate) fn wayland_display(handle: Option<&RawHandleWrapper>) -> Option<*mut c_void> {
     match handle?.get_display_handle() {
         raw_window_handle::RawDisplayHandle::Wayland(wl) => Some(wl.display.as_ptr()),
@@ -88,8 +137,11 @@ pub(crate) fn wayland_display(handle: Option<&RawHandleWrapper>) -> Option<*mut 
     }
 }
 
-/// Off the Wayland-capable platforms the backend is always [`arboard`].
-#[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android")))))]
+/// Other platforms do not need a Wayland display.
+#[cfg(not(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+)))]
 pub(crate) fn wayland_display(_handle: Option<&RawHandleWrapper>) -> Option<*mut c_void> {
     None
 }
@@ -99,13 +151,19 @@ pub(crate) fn wayland_display(_handle: Option<&RawHandleWrapper>) -> Option<*mut
 /// # Safety
 /// `display` must be a live `wl_display` that outlives the returned backend; the window handle's
 /// `Arc` keeps the connection alive until app teardown drops the backend.
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+))]
 fn open_wayland(display: *mut c_void) -> Box<dyn Pasteboard> {
     // SAFETY: `display` is winit's own live `wl_display`, per the doc comment.
     Box::new(unsafe { smithay_clipboard::Clipboard::new(display) })
 }
 
-#[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android")))))]
+#[cfg(not(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+)))]
 fn open_wayland(_display: *mut c_void) -> Box<dyn Pasteboard> {
     unreachable!("wayland_display() only yields Some on Wayland-capable platforms")
 }
@@ -113,7 +171,13 @@ fn open_wayland(_display: *mut c_void) -> Box<dyn Pasteboard> {
 /// The session's display-server variables, appended to the clipboard log lines, since a Linux
 /// paste failure depends on them.
 fn session_note() -> String {
-    if !cfg!(unix) || cfg!(target_os = "macos") {
+    if !cfg!(unix)
+        || cfg!(any(
+            target_os = "macos",
+            target_os = "android",
+            target_os = "ios"
+        ))
+    {
         return String::new();
     }
     let var = |k: &str| std::env::var(k).unwrap_or_else(|_| "unset".to_string());
@@ -142,7 +206,7 @@ impl HostClipboard {
         self.opened = true;
         self.backend = match wl_display {
             Some(display) => Some(open_wayland(display)),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             None => match arboard::Clipboard::new() {
                 Ok(clipboard) => Some(Box::new(clipboard)),
                 Err(e) => {
@@ -150,6 +214,8 @@ impl HostClipboard {
                     None
                 }
             },
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            None => Some(Box::new(MobilePasteboard)),
             // No pasteboard backend on web: `wayland_display` always answers `None` here (wasm32
             // isn't in its `unix`-and-friends cfg), and the browser's own clipboard is an async,
             // gesture-gated API (`navigator.clipboard`) this synchronous seam can't call into —

@@ -1,0 +1,30 @@
+[package]
+name = "warcraft-survivors-mobile"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+# Android loads this .so. The iOS build requests a staticlib via cargo rustc.
+crate-type = ["cdylib"]
+
+[dependencies]
+ttf-parser = "0.25"
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+benilla-app = { path = "../benilla-app", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+bevy = { version = "0.18.1", default-features = false, features = ["android-game-activity"] }
+jni = "0.21"
+libc = "0.2"
+
+[workspace]
+resolver = "2"
+
+# The mobile build must use the very same Lua VM and mixer as the desktop game.
+[patch.crates-io]
+lua-src = { path = "../../third_party/lua-src" }
+mlua-sys = { path = "../../third_party/mlua-sys" }
+kira = { path = "../../third_party/kira" }

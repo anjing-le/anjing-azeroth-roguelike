@@ -81,16 +81,15 @@ mint = "0.5"
 # The gossip greeting's weighted draw, re-rolled per open as in the reference.
 rand = "0.8"
 
-# The EditBox clipboard, on the main thread as NSPasteboard requires; bevy_egui's 3.x. Native-only:
-# arboard has no wasm32 backend (`textinput/clipboard.rs` falls back to no pasteboard there).
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Desktop dialogs and pasteboard. The mobile shells own their native UI.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
 arboard = "3"
 # Native folder picker in the Survivors first-run guide. The web host supplies /data.
 rfd = "0.17.2"
 
 # Wayland clipboard over the standard `wl_data_device`; arboard's speaks `wlr-data-control`,
 # which GNOME does not implement.
-[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))'.dependencies]
 raw-window-handle = "0.6"
 smithay-clipboard = "0.7"
 
