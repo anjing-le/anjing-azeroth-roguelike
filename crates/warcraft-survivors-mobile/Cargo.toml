@@ -1,8 +1,8 @@
 [package]
 name = "warcraft-survivors-mobile"
-version = "0.2.0"
-edition = "2021"
-license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 publish = false
 
 [lib]
@@ -19,12 +19,3 @@ benilla-app = { path = "../benilla-app", default-features = false }
 bevy = { version = "0.18.1", default-features = false, features = ["android-game-activity"] }
 jni = "0.21"
 libc = "0.2"
-
-[workspace]
-resolver = "2"
-
-# The mobile build must use the very same Lua VM and mixer as the desktop game.
-[patch.crates-io]
-lua-src = { path = "../../third_party/lua-src" }
-mlua-sys = { path = "../../third_party/mlua-sys" }
-kira = { path = "../../third_party/kira" }

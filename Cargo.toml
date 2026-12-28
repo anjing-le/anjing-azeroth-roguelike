@@ -1,11 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-# The native shells share the client but keep a separate mobile lockfile.
-exclude = ["crates/warcraft-survivors-mobile"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["sam <samuv.eth@gmail.com>"]

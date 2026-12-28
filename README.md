@@ -78,12 +78,16 @@ WOW_DATA="/path/to/WoW/Data" cargo run --release -p warcraft-survivors
 make macos-app && open "Azeroth Survivors.app"
 ```
 
+**手机中文字体**　把支持简体中文的静态字体 `cjk.ttf` 放入 `Data/`（iPhone 在「文件 → 我的 iPhone → Azeroth Survivors → Data」，安卓随目录一起导入）。未提供可用字体时，游戏会尝试系统字体，仍不可用就显示英文。
+
 **跨平台存档码同步**<br/>
 在「选项 → 存档」点「复制存档码」，将完整存档码发到另一台设备，复制后在同一页点「粘贴存档码导入」，核对账号再确认覆盖。
 
 ---
 
 ## ⌨️ 常用操作
+
+**0.3.0 横屏触控**　左下摇杆移动，空地单指转镜头，双指可跨屏捏合缩放（4～55 码），双击空地回正。点「视角」依次切换近景（11 码）、标准（18 码）、远景（30 码）和垂直俯视。暂停后进入「选项」，在「触控」调默认视距和灵敏度，在「触控布局」实时预览摇杆，在「图像」切换省电、均衡（手机默认）和高画质。
 
 | 按键 | 功能 |
 | :--- | :--- |
@@ -111,7 +115,7 @@ make macos-app && open "Azeroth Survivors.app"
 
 - **本机浏览器版（WebGPU）**：`make build && make start`（访问 `http://127.0.0.1:8090/`）。
 - **维护者打发布包**：`make macos-release` 在 `target/releases/` 生成纯净无素材 ZIP 及 `.sha256`（仅含可执行文件、`Info.plist` 与本机签名）。
-- **全量单测**：`WOW_DATA="$PWD/wow-data/Data" cargo test -p benilla-app --lib survivors`（155 项覆盖公式、求解器、资产、地图与存档）。
+- **全量单测**：`WOW_DATA="$PWD/wow-data/Data" cargo test -p benilla-app --lib survivors`（覆盖公式、求解器、资产、地图、触控与存档）。
 - **核心模块收口在 `crates/benilla-app/src/survivors/`**：
   - `mod.rs` / `math.rs` / `draft.rs` / `cards.rs` — 局内循环、属性公式、8 选 6 品质卡池
   - `talents/`（`mod.rs`, `forks.rs`, `effects.rs`, `ui.rs`） — 27 系天赋、双树二选一与推荐路线
