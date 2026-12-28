@@ -37,3 +37,7 @@ macos-release: ## Make a local app-only ZIP and SHA-256 checksum in target/relea
 
 clean: ## Remove generated web output only
 	rm -rf web/dist
+
+.PHONY: windows-release
+windows-release: ## Build the Windows x64 ZIP and SHA-256 checksum in target/releases/
+	pwsh -NoProfile -File ./scripts/build-windows.ps1

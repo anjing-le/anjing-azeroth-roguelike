@@ -3,7 +3,9 @@
 //! holds. The 1.12 client is portable the same way, its `WTF/` and `Cache/` in its own folder.
 //!
 //! Resolution, in order, the same shape as [`benilla_formats::wow_data`]:
-//! 1. `$BENILLA_HOME`.
+//! 1. `$BENILLA_HOME`. On Windows the Survivors player launcher and install guide set
+//!    this to an existing portable `<exe dir>/benilla-config/` or, by default,
+//!    `%APPDATA%\Azeroth Survivors\benilla-config` unless the player supplied an override.
 //! 2. `<project folder>/benilla-config/`, dev builds only ([`benilla_formats::project_folder`], the
 //!    launcher's): a shipped binary must not carry the build machine's source tree.
 //! 3. `<exe dir>/benilla-config/`.
