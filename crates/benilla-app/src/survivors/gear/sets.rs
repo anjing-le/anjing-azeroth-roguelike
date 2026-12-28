@@ -338,19 +338,35 @@ pub(super) const BONUSES:[[Name;2];TIERS]=[
     [("Damage +15%","总伤 +15%"),("Elite and boss damage +25–60%","精英和首领独立增伤 +25%–60%")],
 ];
 
-pub(super) fn rarity(rank: u8) -> usize {
-    [0, 1, 2, 3, 3, 6][usize::from(rank.min(5))]
+/// Stable save tiers use 0, 1, 2, 3 and 5, matching the first heroic clear
+/// that yields that colour. Heroic IV has no separate item grade.
+pub(in crate::survivors) const EPIC: u8 = 3;
+pub(in crate::survivors) const LEGENDARY: u8 = 5;
+
+pub(in crate::survivors) fn rarity(rank: u8) -> usize {
+    match rank {
+        0..=2 => usize::from(rank),
+        LEGENDARY => 6,
+        _ => 3,
+    }
 }
-pub(super) fn rank_name(rank: u8) -> Name {
-    [
-        ("Common", "普通"),
-        ("Uncommon", "优秀"),
-        ("Rare", "精良"),
-        ("Epic I", "史诗 I"),
-        ("Epic II", "史诗 II"),
-        ("Legendary", "传说"),
-    ][usize::from(rank.min(5))]
+pub(in crate::survivors) fn rank_name(rank: u8) -> Name {
+    match rank {
+        0 => ("Common", "普通"),
+        1 => ("Uncommon", "优秀"),
+        2 => ("Rare", "精良"),
+        LEGENDARY => ("Legendary", "传说"),
+        _ => ("Epic", "史诗"),
+    }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::survivors) enum Acquisition {
+    New,
+    Upgrade(u8),
+    Duplicate(u64),
+}
+
 impl Piece {
     pub(super) fn source(self) -> (usize, usize) {
         if let Some(w) = self.weapon() {
@@ -361,20 +377,102 @@ impl Piece {
                 .expect("piece in drop table")
         }
     }
-    pub(in crate::survivors) fn rank(self, a: &AccountSave) -> u8 {
+    pub(in crate::survivors) fn grade(self, heroic: u8) -> u8 {
+        if heroic >= LEGENDARY && self.signature() {
+            LEGENDARY
+        } else {
+            heroic.min(EPIC)
+        }
+    }
+    fn legacy_rank(self, a: &AccountSave) -> u8 {
         let zone = &loot_table::ZONES[self.source().0];
-        a.max_heroic_by_zone
-            .get(zone.key)
-            .copied()
-            .unwrap_or_default()
-            .min(5)
+        self.grade(
+            a.max_heroic_by_zone
+                .get(zone.key)
+                .copied()
+                .unwrap_or_default(),
+        )
+    }
+    pub(in crate::survivors) fn rank(self, a: &AccountSave) -> u8 {
+        let hero = &a.heroes[self.class];
+        let key = self.key();
+        if !hero.collected_gear.contains(&key) {
+            return 0;
+        }
+        // An explicit 0 is a purchase, even in a region already cleared on V.
+        hero.gear_quality
+            .get(&key)
+            .map_or_else(|| self.legacy_rank(a), |v| self.grade(*v))
     }
     pub(in crate::survivors) fn tint(self, a: &AccountSave) -> Color {
         color(rarity(self.rank(a)))
     }
+    pub(in crate::survivors) fn preview(self, a: &AccountSave, heroic: u8) -> Acquisition {
+        if !self.owned(&a.heroes[self.class]) {
+            return Acquisition::New;
+        }
+        let before = self.rank(a);
+        if before < self.grade(heroic) {
+            Acquisition::Upgrade(before)
+        } else {
+            Acquisition::Duplicate(self.duplicate_gold())
+        }
+    }
+    /// A successful roll occupies one collection slot forever. Only real
+    /// duplicates pay gold. Clearing a zone calls promote(), never collect().
+    pub(in crate::survivors) fn collect(self, a: &mut AccountSave, heroic: u8) -> Acquisition {
+        let result = self.preview(a, heroic);
+        if let Acquisition::Duplicate(coins) = result {
+            a.gold = a.gold.saturating_add(coins);
+        } else {
+            let h = &mut a.heroes[self.class];
+            let key = self.key();
+            h.collected_gear.insert(key.clone());
+            h.gear_quality.insert(key, self.grade(heroic));
+        }
+        result
+    }
+}
+
+/// Backfill old saves once, after the profile's old zone IDs are canonical.
+pub(in crate::survivors) fn migrate_qualities(a: &mut AccountSave) {
+    for c in 0..a.heroes.len() {
+        let grades = a.heroes[c]
+            .collected_gear
+            .iter()
+            .filter_map(|key| {
+                let piece = Piece::decode(c, key)?;
+                Some((key.clone(), piece.rank(a)))
+            })
+            .collect();
+        a.heroes[c].gear_quality = grades;
+    }
+}
+
+/// A replay on a lower difficulty must not reuse the historical map record
+/// for a newly purchased white item.
+pub(in crate::survivors) fn promote(a: &mut AccountSave, zone: usize, heroic: u8) {
+    for class in 0..a.heroes.len() {
+        for boss in 0..5 {
+            for p in loot_table::drops(class, zone, boss) {
+                let key = p.key();
+                if !a.heroes[class].collected_gear.contains(&key) {
+                    continue;
+                }
+                let best = p.rank(a).max(p.grade(heroic));
+                a.heroes[class].gear_quality.insert(key, best);
+            }
+        }
+    }
 }
 pub(super) fn stats(rank: u8, slot: usize) -> (f32, f32) {
-    let value = 1. + f32::from(rank) * 0.6;
+    // Keep the former endgame armor budget at purple. Weapons retain the
+    // step to 4.0 at legendary so the signature breakthrough has real weight.
+    let value = if slot == 9 {
+        1. + f32::from(rank) * 0.6
+    } else {
+        1. + f32::from(rank.min(EPIC))
+    };
     if slot == 9 {
         (value * 2., 0.)
     } else if matches!(slot, 0 | 3 | 7) {
@@ -433,7 +531,7 @@ pub(super) fn apply(b: &mut RunBonuses, a: &AccountSave) {
         if n < 4 {
             continue;
         }
-        let scale = rank_sum[i] as f32 / (n * 5) as f32;
+        let scale = rank_sum[i] as f32 / (n * usize::from(EPIC)) as f32;
         match i {
             0 => m.repeat += 0.12 + 0.13 * scale,
             1 => {

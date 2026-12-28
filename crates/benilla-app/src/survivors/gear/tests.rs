@@ -10,7 +10,7 @@ use loot_table::{Entry, ZONES};
 
 impl Entry {
     fn roll(self, a: &mut AccountSave, mult: f32, draw: f64) -> bool {
-        self.success(a, mult, draw) && self.piece.collect(a)
+        self.success(a, mult, draw) && matches!(self.piece.collect(a, 0), Acquisition::New)
     }
 }
 
@@ -316,6 +316,7 @@ fn promotions_follow_only_the_piece_origin_and_never_regress() {
                         std::cmp::Ordering::Equal => d.rank(),
                         std::cmp::Ordering::Greater => 0,
                     };
+                    let expected = piece.grade(expected);
                     assert_eq!(piece.rank(&a), expected, "{piece:?} zone={z}");
                     assert_eq!(
                         piece.tint(&a),
@@ -326,7 +327,9 @@ fn promotions_follow_only_the_piece_origin_and_never_regress() {
             zones::clear(&mut a, z, Difficulty::default());
         }
         assert_eq!(a.hero().collected_gear.len(), 73);
-        assert!(all.iter().all(|p| p.rank(&a) == 5));
+        assert!(all
+            .iter()
+            .all(|p| p.rank(&a) == if p.signature() { 5 } else { 3 }));
         for artifact in weapons::pieces(class).filter_map(Piece::weapon) {
             let effect = |rank| {
                 let mut b = RunBonuses::default();
@@ -343,6 +346,117 @@ fn promotions_follow_only_the_piece_origin_and_never_regress() {
             assert_ne!(effect(4), effect(5));
         }
     }
+}
+
+#[test]
+fn every_boss_has_a_disjoint_pool_and_only_27_signatures_go_orange() {
+    let mut orange = HashSet::new();
+    for class in 0..data::CLASSES.len() {
+        let mut owned = HashSet::new();
+        for zone in 0..ZONES.len() {
+            for boss in 0..5 {
+                let mut count = 0;
+                for p in loot_table::drops(class, zone, boss) {
+                    assert_eq!(p.source(), (zone, boss));
+                    assert!(owned.insert(p.key()));
+                    if boss < 4 {
+                        assert!(p.slot < 9 && !p.signature());
+                    } else {
+                        assert!(matches!(p.slot, 1 | 9));
+                    }
+                    let grades = [0, 1, 2, 3, 4, 5].map(|d| p.grade(d));
+                    if p.signature() {
+                        assert_eq!(grades, [0, 1, 2, 3, 3, 5]);
+                        assert_eq!(boss, 4);
+                        orange.insert(p.key());
+                    } else {
+                        assert_eq!(grades, [0, 1, 2, 3, 3, 3]);
+                    }
+                    count += 1;
+                }
+                assert!(count > 0);
+            }
+        }
+        assert_eq!(owned.len(), 73);
+    }
+    assert_eq!(orange.len(), 27);
+    assert_eq!(sets::rank_name(4), sets::rank_name(3));
+}
+
+#[test]
+fn white_purchase_and_legacy_collections_take_distinct_migration_paths() {
+    let mut a = AccountSave::default();
+    let weapon = weapons::pieces(0).next().unwrap();
+    let zone = weapon.source().0;
+    let armor = loot_table::drops(0, zone, 0).next().unwrap();
+    let later = loot_table::drops(0, zone, 1).next().unwrap();
+    a.max_heroic_by_zone.insert(ZONES[zone].key.into(), 5);
+    a.hero_mut()
+        .collected_gear
+        .extend([armor.key(), weapon.key()]);
+    let mut legacy = serde_json::to_value(&a).unwrap();
+    legacy["heroes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("gear_quality");
+    let mut a = AccountSave::from_json(&legacy.to_string()).unwrap();
+    assert_eq!((armor.rank(&a), weapon.rank(&a)), (3, 5));
+    assert_eq!(a.hero().gear_quality.len(), 2);
+    assert_eq!(later.collect(&mut a, 0), Acquisition::New);
+    let mut a = AccountSave::from_json(&a.to_json().unwrap()).unwrap();
+    assert_eq!(later.rank(&a), 0);
+    zones::clear(&mut a, zone, Difficulty::default());
+    assert_eq!(later.rank(&a), 0);
+    assert_eq!(later.collect(&mut a, 2), Acquisition::Upgrade(0));
+    assert_eq!((later.rank(&a), a.gold), (2, 0));
+    assert_eq!(
+        later.collect(&mut a, 1),
+        Acquisition::Duplicate(later.duplicate_gold())
+    );
+    assert_eq!(later.rank(&a), 2);
+    assert_eq!(later.collect(&mut a, 5), Acquisition::Upgrade(2));
+    assert_eq!(
+        later.collect(&mut a, 4),
+        Acquisition::Duplicate(later.duplicate_gold())
+    );
+    assert_eq!(later.rank(&a), 3);
+    assert_eq!(a.gold, 2 * later.duplicate_gold());
+    assert_eq!(a.hero().collected_gear.len(), 3);
+    let mut a = AccountSave::from_json(&a.to_json().unwrap()).unwrap();
+    assert_eq!(weapon.collect(&mut a, 5), Acquisition::Duplicate(300));
+    assert_eq!(weapon.rank(&a), 5);
+}
+
+#[test]
+fn a_process_roll_upgrades_only_its_bound_part_at_this_runs_rank() {
+    let mut a = AccountSave::default();
+    let mut r = Run {
+        difficulty: Difficulty::all().nth(2).unwrap(),
+        ..default()
+    };
+    r.bonuses.nums.insert("gear_drop".into(), 100.);
+    let mut rng = Rng(9999);
+    let mut found = vec![];
+    let here = chest::BossChestOpened {
+        boss: ZONES[0].bosses[2].0,
+        map: zones::map(0),
+        pos: Vec3::ZERO,
+    };
+    loot_table::open(&mut r, &mut a, &mut rng, &here, &mut found);
+    assert_eq!(found.len(), 1);
+    let p = found[0];
+    assert_eq!(p.source(), (0, 2));
+    assert_eq!(p.rank(&a), 2);
+    assert!(a.max_heroic_by_zone.is_empty());
+    assert!(loot_table::roll_items(&r, &mut a, &mut rng, 1, 4).is_empty());
+    r.difficulty = Difficulty::all().nth(5).unwrap();
+    loot_table::open(&mut r, &mut a, &mut rng, &here, &mut found);
+    assert_eq!(p.rank(&a), 3);
+    assert_eq!(a.gold, 0);
+    assert_eq!(found, vec![p, p]);
+    loot_table::open(&mut r, &mut a, &mut rng, &here, &mut found);
+    assert_eq!(a.gold, p.duplicate_gold());
+    assert_eq!(a.hero().collected_gear.len(), 1);
 }
 
 #[test]
@@ -449,7 +563,7 @@ fn close(got: f32, want: f32) {
 }
 
 #[test]
-fn all_four_plus_four_pairs_scale_both_bonuses_from_common_to_legendary() {
+fn all_four_plus_four_pairs_reach_full_budget_at_epic_and_stay_there() {
     for tier in 0..7 {
         for other in 0..7 {
             if tier == other {
@@ -459,9 +573,9 @@ fn all_four_plus_four_pairs_scale_both_bonuses_from_common_to_legendary() {
                 let r = wearing(0, &[tier, other], rank);
                 let b = &r.bonuses;
                 let m = b.combat;
-                let scale = rank as f32 / 5.;
+                let scale = f32::from(rank.min(3)) / 3.;
                 // Warrior plate, three heavy slots and five other slots.
-                let value = 0.01 * (1. + rank as f32 * 0.6);
+                let value = 0.01 * (1. + f32::from(rank.min(3)));
                 close(b.armor, 8. * 0.35);
                 match tier {
                     0 => {
@@ -471,7 +585,7 @@ fn all_four_plus_four_pairs_scale_both_bonuses_from_common_to_legendary() {
                     1 => {
                         close(b.speed, 0.15);
                         assert!(m.focus);
-                        assert_eq!(m.extra_targets, if rank >= 4 { 2 } else { 1 });
+                        assert_eq!(m.extra_targets, if rank >= 3 { 2 } else { 1 });
                     }
                     2 => {
                         close(b.area, 0.2);

@@ -476,8 +476,8 @@ fn collection(
                     r,
                     at(13., 204., side - 27., 52.),
                     t.t(
-                        "Normal / Heroic II / V activate ranks 1 / 2 / 3.",
-                        "普通、英雄 II、英雄 V 分别开启一、二、三阶。",
+                        "Ranks at Normal, Heroic II and V. Only these weapons turn orange at V.",
+                        "普通、英雄 II、英雄 V 解锁三阶机制。仅神兵于英雄 V 获得传说附魔流光。",
                     ),
                     14.,
                     MUTE,
@@ -535,10 +535,17 @@ fn collection(
             t.label(
                 r,
                 at(13., 349., side - 28., 43.),
-                t.t(
-                    "Clear this region on Heroic to upgrade all its drops.",
-                    "通关原产地英雄难度，自动提升本区全部装备品质。",
-                ),
+                if selected.signature() {
+                    t.t(
+                        "Loot or clear here. Epic at III–IV, legendary at V.",
+                        "本区掉落或通关升品。英雄 III–IV 史诗紫，英雄 V 传说橙。",
+                    )
+                } else {
+                    t.t(
+                        "Loot or clear here. White, green at I, blue at II, epic cap at III.",
+                        "本区掉落或通关升品。普通白、英雄 I 绿、II 蓝、III 起史诗紫封顶。",
+                    )
+                },
                 14.,
                 MUTE,
             );
@@ -729,7 +736,8 @@ fn drops(
     let z = &ZONES[v.zone];
     let mult = loot_table::multiplier(difficulty);
     let tier = z.tier;
-    let color = sets::color(tier);
+    let challenge = crate::survivors::difficulty::Difficulty::from_key(difficulty);
+    let color = GOLD;
     p.spawn(frame(at(0., 0., side, H), EDGE, DARK))
         .with_children(|l| {
             t.label(
@@ -764,7 +772,7 @@ fn drops(
                         at(186., 1., 68., 32.),
                         text(t.lang, TIER_NAMES[zone.tier]),
                         12.,
-                        sets::color(zone.tier),
+                        if owned { GOLD } else { MUTE },
                     );
                     t.center(
                         row,
@@ -777,43 +785,172 @@ fn drops(
             }
         });
     let rw = w - side - 14.;
-    p.spawn(frame(at(w-rw,0.,rw,H),EDGE,DARK)).with_children(|r|{
-        let set=Piece{class,tier,slot:0}.set_name(t.lang,h.race);
-        t.label(r,at(20.,10.,rw-150.,33.),format!("{}  ·  {}",text(t.lang,z.name),set),21.,color);
-        let open=a.unlocked_zones.iter().any(|s|s==z.key);
-        t.center(r,at(rw-145.,12.,130.,29.),if open{t.t("Open","已解锁")}else{t.t("Locked","尚未解锁")},15.,if open{GREEN}else{MUTE});
-        let x=rw*0.376;
-        for (left,width,label) in [
-            (18.,x-18.,t.t("Time   /   Boss","时间   /   首领")),
-            (x,rw*0.236,t.t("Item","掉落部位")),
-            (rw*0.615,rw*0.138,t.t("Target","长期掉率")),
-            (rw*0.75,rw*0.13,t.t("Next","下一箱")),
-            (rw*0.875,rw*0.112,t.t("Owned","已获得")),
-        ]{t.label(r,at(left,50.,width,23.),label,14.,MUTE);}
-        for (b,time) in TIMES.iter().enumerate(){
-            let y=80.+b as f32*81.;
-            r.spawn(frame(at(10.,y,rw-20.,77.),if b==4{EDGE}else{Color::srgb(0.21,0.16,0.10)},DIM)).with_children(|row|{
-                t.label(row,at(8.,2.,49.,70.),format!("{}:{:02}",time/60,time%60),15.,GOLD);
-                t.label(row,at(61.,2.,x-77.,70.),text(t.lang,z.bosses[b]),15.,if b==4{GOLD}else{PALE});
-                let items=loot_table::drops(class,v.zone,b).collect::<Vec<_>>();
-                let height=(71./items.len().max(1) as f32).min(34.);
-                let start=(74.-height*items.len() as f32)*0.5;
-                for (j,piece) in items.into_iter().enumerate(){
-                    let top=start+j as f32*height;
-                    let entry=Entry{piece,zone:v.zone,boss:b};
-                    let got=piece.owned(h);
-                    icons.item(row,at(x-10.,top+1.,height-2.,height-2.),piece.visual(h.race).display,true);
-                    t.label(row,at(x+26.,top,rw*0.23-30.,height),piece.weapon().map_or(text(t.lang,SLOT_NAMES[piece.slot]),|w|text(t.lang,w.name)),if piece.weapon().is_some(){11.}else{14.},piece.tint(a));
-                    t.label(row,at(rw*0.615-9.,top,82.,height),format!("{:.1}%",100.*entry.target(a,mult)),15.,PALE);
-                    t.label(row,at(rw*0.75-10.,top,82.,height),format!("{:.1}%",100.*entry.next(a,mult)),15.,GOLD);
-                    t.label(row,at(rw*0.875-10.,top,74.,height),if got{t.t("Yes","已收藏")}else{t.t("No","未获得")},14.,if got{GREEN}else{MUTE});
-                }
-            });
-        }
-        line(r,at(15.,493.,rw-30.,1.),EDGE);
-        t.label(r,at(20.,501.,rw-40.,32.),format!("{}  ·  {} ×{mult:.1}   ·   {} +{}%",t.t("PRD protection","伪随机掉落保护"),t.t("Difficulty","难度"),t.t("Keen Eye","锐眼"),2*a.perks.get("sharp_eye").copied().unwrap_or(0).min(5)),16.,GOLD);
-        t.label(r,at(20.,530.,rw-40.,43.),t.t("Each miss raises the next chance for that item and boss across runs. A drop resets it. Duplicates yield gold.","单个首领、单件装备独立累积。未掉落时下一箱概率提高，跨局保留，掉落后重置。重复装备自动折为金币。"),14.,MUTE);
-    });
+    p.spawn(frame(at(w - rw, 0., rw, H), EDGE, DARK))
+        .with_children(|r| {
+            let set = Piece {
+                class,
+                tier,
+                slot: 0,
+            }
+            .set_name(t.lang, h.race);
+            t.label(
+                r,
+                at(20., 10., rw - 150., 33.),
+                format!("{}  ·  {}", text(t.lang, z.name), set),
+                21.,
+                color,
+            );
+            let open = a.unlocked_zones.iter().any(|s| s == z.key);
+            t.center(
+                r,
+                at(rw - 145., 12., 130., 29.),
+                if open {
+                    t.t("Open", "已解锁")
+                } else {
+                    t.t("Locked", "尚未解锁")
+                },
+                15.,
+                if open { GREEN } else { MUTE },
+            );
+            let x = rw * 0.376;
+            for (left, width, label) in [
+                (18., x - 18., t.t("Time   /   Boss", "时间   /   首领")),
+                (x, rw * 0.236, t.t("Drop · quality", "掉落 · 本档品质")),
+                (rw * 0.615, rw * 0.138, t.t("Target", "长期掉率")),
+                (rw * 0.75, rw * 0.13, t.t("Next", "下一箱")),
+                (rw * 0.875, rw * 0.112, t.t("Owned", "收藏品质")),
+            ] {
+                t.label(r, at(left, 50., width, 23.), label, 14., MUTE);
+            }
+            for (b, time) in TIMES.iter().enumerate() {
+                let y = 80. + b as f32 * 81.;
+                r.spawn(frame(
+                    at(10., y, rw - 20., 77.),
+                    if b == 4 {
+                        EDGE
+                    } else {
+                        Color::srgb(0.21, 0.16, 0.10)
+                    },
+                    DIM,
+                ))
+                .with_children(|row| {
+                    t.label(
+                        row,
+                        at(8., 2., 49., 70.),
+                        format!("{}:{:02}", time / 60, time % 60),
+                        15.,
+                        GOLD,
+                    );
+                    t.label(
+                        row,
+                        at(61., 2., x - 77., 70.),
+                        text(t.lang, z.bosses[b]),
+                        15.,
+                        if b == 4 { GOLD } else { PALE },
+                    );
+                    let items = loot_table::drops(class, v.zone, b).collect::<Vec<_>>();
+                    let height = (71. / items.len().max(1) as f32).min(34.);
+                    let start = (74. - height * items.len() as f32) * 0.5;
+                    for (j, piece) in items.into_iter().enumerate() {
+                        let top = start + j as f32 * height;
+                        let entry = Entry {
+                            piece,
+                            zone: v.zone,
+                            boss: b,
+                        };
+                        let got = piece.owned(h);
+                        let grade = piece.grade(challenge.rank());
+                        let tint = sets::color(sets::rarity(grade));
+                        icons.item(
+                            row,
+                            at(x - 10., top + 1., height - 2., height - 2.),
+                            piece.visual(h.race).display,
+                            true,
+                        );
+                        t.label(
+                            row,
+                            at(x + 26., top, rw * 0.23 - 30., height),
+                            piece
+                                .weapon()
+                                .map_or(text(t.lang, SLOT_NAMES[piece.slot]), |w| {
+                                    text(t.lang, w.name)
+                                }),
+                            if piece.signature() { 12. } else { 14. },
+                            tint,
+                        );
+                        t.label(
+                            row,
+                            at(rw * 0.615 - 9., top, 82., height),
+                            format!("{:.1}%", 100. * entry.target(a, mult)),
+                            15.,
+                            PALE,
+                        );
+                        t.label(
+                            row,
+                            at(rw * 0.75 - 10., top, 82., height),
+                            format!("{:.1}%", 100. * entry.next(a, mult)),
+                            15.,
+                            GOLD,
+                        );
+                        t.label(
+                            row,
+                            at(rw * 0.875 - 10., top, 74., height),
+                            if got {
+                                text(t.lang, sets::rank_name(piece.rank(a)))
+                            } else {
+                                t.t("No", "未获得")
+                            },
+                            14.,
+                            if got { piece.tint(a) } else { MUTE },
+                        );
+                    }
+                });
+            }
+            line(r, at(15., 493., rw - 30., 1.), EDGE);
+            let rides = crate::survivors::mounts::for_boss(v.zone, data::CLASSES[class].id)
+                .map(|i| crate::survivors::mounts::name(i, t.lang))
+                .collect::<Vec<_>>();
+            let special = if rides.is_empty() {
+                t.t(
+                    "Final boss · signature weapons by region",
+                    "关底首领 · 神兵按原产地掉落",
+                )
+                .to_owned()
+            } else {
+                format!(
+                    "{}  {}",
+                    t.t("Final boss mounts", "关底首领坐骑"),
+                    rides.join("  /  ")
+                )
+            };
+            t.label(r, at(18., 497., rw - 36., 25.), special, 14., GOLD);
+            t.label(
+                r,
+                at(18., 524., rw - 36., 25.),
+                format!(
+                    "{} ×{mult:.1}   ·   {} +{}%   ·   {}",
+                    challenge.label(t.lang),
+                    t.t("Keen Eye", "锐眼"),
+                    2 * a.perks.get("sharp_eye").copied().unwrap_or(0).min(5),
+                    t.t(
+                        "Epic at III. Signature weapons turn orange at V.",
+                        "英雄 III 紫满阶，毕业神兵英雄 V 升橙。"
+                    )
+                ),
+                14.,
+                PALE,
+            );
+            t.label(
+                r,
+                at(18., 550., rw - 36., 30.),
+                t.t(
+                    "Each miss raises the next roll. Equal or lower grades convert to gold.",
+                    "每件独立保底，未出则下次概率提高。只向上升品，同阶或更低品质折为共享金币。",
+                ),
+                14.,
+                MUTE,
+            );
+        });
 }
 
 #[allow(clippy::too_many_arguments)]

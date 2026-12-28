@@ -97,7 +97,7 @@ fn propose(a: &AccountSave, ts: &TalentCatalog, style: usize) -> Proposal {
     });
     let plan = solver::best(&stock, r.affinity);
     // For a tie in the ideal plan, minimize the number of missing pieces.
-    let full = stock.map(|row| row.map(|piece| Some(if piece.is_some() { 5 } else { 0 })));
+    let full = stock.map(|row| row.map(|piece| Some(if piece.is_some() { sets::EPIC } else { 0 })));
     let ideal = solver::best(&full, r.affinity);
     let mut missing = Vec::new();
     for (i, slot) in ARMOR.into_iter().enumerate() {
@@ -515,10 +515,8 @@ fn draw(
                         14.,
                         MUTE,
                     );
-                    for (x, w, item, col) in [
-                        (94., 174., old, PALE),
-                        (272., 206., piece, if old != piece { GREEN } else { MUTE }),
-                    ] {
+                    for (x, w, item) in [(94., 174., old), (272., 206., piece)] {
+                        let col = item.map_or(MUTE, |p| p.tint(&a));
                         let caption = item.map_or_else(
                             || "–".to_owned(),
                             |p| p.set_name(*lang, h.race).to_owned(),

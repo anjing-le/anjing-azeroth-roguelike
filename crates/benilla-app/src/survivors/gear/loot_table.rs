@@ -72,8 +72,9 @@ pub(in crate::survivors) fn translation(name: &str) -> Option<&'static str> {
         .map(|pair| pair.1)
 }
 
-// Five parts from each region. The undead city cache has an independent roll for
-// each half of the upgraded dungeon set.
+// Keep the historical PRD keys. The first four columns are exclusively armor,
+// the last column is the region's shoulder or set weapon. Stratholme supplies
+// both halves of the dungeon upgrade set with independent rolls.
 pub(super) fn slots(zone: usize, boss: usize) -> impl Iterator<Item = usize> {
     let a = [4, 8, 6, 7, 1][boss];
     let b = [5, 2, 3, 0, 9][boss];
@@ -177,14 +178,11 @@ pub(super) fn coefficient(rate: f64) -> f64 {
 
 impl Piece {
     pub(in crate::survivors) fn duplicate_gold(self) -> u64 {
-        5 * self.tier.clamp(1, 6) as u64
-    }
-    pub(in crate::survivors) fn collect(self, a: &mut AccountSave) -> bool {
-        let fresh = a.heroes[self.class].collected_gear.insert(self.key());
-        if !fresh {
-            a.gold = a.gold.saturating_add(self.duplicate_gold());
+        if self.signature() {
+            300
+        } else {
+            5 * (self.tier as u64).max(1)
         }
-        fresh
     }
 }
 
@@ -195,8 +193,19 @@ pub(in crate::survivors) fn roll_items(
     zone: usize,
     boss: usize,
 ) -> Vec<Piece> {
+    // Only the active encounter can advance its own PRD counters.
+    if zone != run.journey.zone
+        || zone >= ZONES.len()
+        || boss >= TIMES.len()
+        || run.journey.hall.is_some()
+    {
+        return Vec::new();
+    }
+    let Some(class) = data::CLASSES.iter().position(|c| c.id == run.class.id) else {
+        return Vec::new();
+    };
     let mult = run.bonuses.nums.get("gear_drop").copied().unwrap_or(1.);
-    drops(a.active_class, zone, boss)
+    drops(class, zone, boss)
         .filter(|&piece| {
             let entry = Entry { piece, zone, boss };
             let draw = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
@@ -220,7 +229,10 @@ pub(super) fn open(
         return;
     };
     for piece in roll_items(run, a, rng, zi, boss) {
-        if piece.collect(a) {
+        if !matches!(
+            piece.collect(a, run.difficulty.rank()),
+            Acquisition::Duplicate(_)
+        ) {
             found.push(piece);
             run.announce(Notice::Gear(piece, run.race), 2.8);
         }

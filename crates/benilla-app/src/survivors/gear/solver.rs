@@ -14,13 +14,13 @@ const NONE: Plan = Plan {
 };
 
 /// First maximize complete pairs, then four-piece effects, then affinity and
-/// origin quality. Unmatched singles may fill holes but a 3/3/2 split is illegal.
+/// owned item quality. Unmatched singles may fill holes but a 3/3/2 split is illegal.
 fn value(tier: usize, mask: usize, stock: &Stock, weights: &[u8; 7]) -> i32 {
     let n = mask.count_ones() as i32;
     let mut quality = 0;
     for i in 0..8 {
         if mask & (1 << i) != 0 {
-            quality += i32::from(stock[tier][i].unwrap_or_default());
+            quality += i32::from(stock[tier][i].unwrap_or_default().min(super::sets::EPIC));
         }
     }
     (n / 2) * 100_000
@@ -90,7 +90,7 @@ mod tests {
     #[test]
     fn all_and_partial_sets_have_no_wasted_triples() {
         let w = [6, 4, 8, 9, 2, 3, 5];
-        let full = [[Some(5); 8]; 7];
+        let full = [[Some(super::super::sets::EPIC); 8]; 7];
         let pick = best(&full, w);
         assert_eq!(counts(pick), vec![4, 4]);
         assert!(pick.slots.iter().all(|s| [2, 3].contains(s)));
@@ -141,7 +141,7 @@ mod tests {
         let start = std::time::Instant::now();
         for _ in 0..200 {
             std::hint::black_box(best(
-                std::hint::black_box(&[[Some(5); 8]; 7]),
+                std::hint::black_box(&[[Some(super::super::sets::EPIC); 8]; 7]),
                 [3, 4, 8, 7, 2, 6, 5],
             ));
         }

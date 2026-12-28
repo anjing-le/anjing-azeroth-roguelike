@@ -123,22 +123,37 @@ fn describe(prize: Prize, r: &Run, a: &AccountSave, l: Locale) -> Row {
             Art::Coins,
         ),
         Prize::Gear(p) => {
-            let note = if p.owned(&a.heroes[p.class]) {
-                format!(
-                    "{} +{}",
-                    l.text("Duplicate · gold", "重复折金"),
-                    p.duplicate_gold()
-                )
-            } else if p.signature() {
-                l.text("New signature weapon!", "新收藏！ · 毕业神兵")
-                    .into()
-            } else {
-                l.text("New collection!", "新收藏！").into()
+            let rank = p.grade(r.difficulty.rank());
+            let name = |grade| {
+                let (en, zh) = gear::rank_name(grade);
+                l.text(en, zh)
+            };
+            let note = match p.preview(a, rank) {
+                gear::Acquisition::New if rank == 5 => l
+                    .text("New legendary weapon!", "新收藏！ · 传说神兵")
+                    .to_owned(),
+                gear::Acquisition::New if p.signature() => format!(
+                    "{} · {}",
+                    l.text("New signature weapon!", "新收藏！ · 毕业神兵"),
+                    name(rank)
+                ),
+                gear::Acquisition::New => {
+                    format!("{} · {}", l.text("New collection!", "新收藏！"), name(rank))
+                }
+                gear::Acquisition::Upgrade(old) => format!(
+                    "{}  {} → {}！",
+                    l.text("Upgraded", "品质晋升"),
+                    name(old),
+                    name(rank)
+                ),
+                gear::Acquisition::Duplicate(gold) => {
+                    format!("{} +{gold}", l.text("Duplicate · gold", "重复折金"))
+                }
             };
             (
                 p.label(l, r.race),
                 note,
-                p.tint(a),
+                gear::quality(gear::rarity(rank)),
                 Art::Item(p.visual(r.race).display),
             )
         }
@@ -485,6 +500,27 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pending_upgrade_previews_its_actual_color_and_becomes_gold_on_repeat() {
+        use crate::survivors::{chest::Finale, difficulty::Difficulty};
+        let mut a = AccountSave::default();
+        let p = gear::loot_table::drops(0, 0, 4).next().unwrap();
+        assert_eq!(p.collect(&mut a, 2), gear::Acquisition::New);
+        let item = Prize::Gear(p);
+        let mut r = Run {
+            difficulty: Difficulty::all().nth(5).unwrap(),
+            finale: Some(Finale::Picking(vec![item, Prize::Coins])),
+            ..default()
+        };
+        let before = describe(item, &r, &a, Locale::Zh);
+        assert!(before.note.contains("精良 → 史诗"));
+        assert_eq!(item.claim(&mut r, &mut a), Some(false));
+        assert_eq!(before.tint, p.tint(&a));
+        assert_eq!(p.rank(&a), 3);
+        assert!(describe(item, &r, &a, Locale::Zh).note.contains("重复折金"));
+        assert_eq!(a.gold, 0);
+    }
+
     #[test]
     fn opening_the_curtain_during_a_press_never_collects_or_repeats_a_row() {
         use crate::survivors::{

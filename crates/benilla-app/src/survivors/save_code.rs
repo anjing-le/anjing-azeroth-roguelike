@@ -166,6 +166,8 @@ mod tests {
             for (tier, slot) in [(6, 0), (9, 9)] {
                 let key = format!("set.{class}.{tier}.{slot}");
                 hero.collected_gear.insert(key.clone());
+                hero.gear_quality
+                    .insert(key.clone(), if tier == 9 { 5 } else { 3 });
                 hero.equipped_gear[slot] = Some(key);
             }
             hero.presets[2].saved = true;
@@ -201,6 +203,21 @@ mod tests {
         let decoded = decode_account(&wrapped).unwrap();
         assert_eq!(decoded, account);
         assert_eq!(encode_account(&decoded).unwrap(), code);
+    }
+
+    #[test]
+    fn legacy_azs1_migrates_armor_once_and_explicit_white_stays_white() {
+        let mut a = AccountSave::default();
+        let key = "set.1.0.4".to_owned();
+        a.max_heroic_by_zone.insert("elwynn_forest".into(), 5);
+        a.hero_mut().collected_gear.insert(key.clone());
+        let original = encode_account(&a).unwrap();
+        let mut loaded = decode_account(&original).unwrap();
+        assert_eq!(loaded.hero().gear_quality.get(&key), Some(&3));
+        loaded.hero_mut().gear_quality.insert(key.clone(), 0);
+        let next = encode_account(&loaded).unwrap();
+        assert_eq!(decode_account(&next).unwrap(), loaded);
+        assert_eq!(decode_account(&next).unwrap().hero().gear_quality[&key], 0);
     }
 
     #[test]

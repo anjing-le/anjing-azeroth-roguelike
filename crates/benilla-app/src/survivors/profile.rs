@@ -89,6 +89,9 @@ pub(super) struct HeroProfile {
     pub choices: [super::talents::Choices; 3],
     pub active_loadout: usize,
     pub collected_gear: HashSet<String>,
+    /// Highest earned grade by stable piece ID, including explicit white purchases.
+    #[serde(default)]
+    pub gear_quality: HashMap<String, u8>,
     pub equipped_gear: [Option<String>; 10],
     pub transmog_gear: [Option<String>; 10],
     pub cosmetic_helm: Option<String>,
@@ -256,6 +259,7 @@ impl AccountSave {
                 .take(12)
                 .collect();
         }
+        super::gear::migrate_qualities(self);
     }
 
     pub fn validate_looks(&mut self, catalog: &benilla_formats::CharCreateCatalog) {

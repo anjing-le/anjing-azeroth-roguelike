@@ -71,7 +71,9 @@ pub(super) fn practice_pool(class: usize) -> Vec<Relic> {
         .flat_map(|group| codex::category(group, class))
         .collect()
 }
-pub(super) use sets::{color as quality, normalize, Piece};
+pub(super) use sets::{
+    color as quality, migrate_qualities, normalize, promote, rank_name, rarity, Acquisition, Piece,
+};
 use std::collections::{HashMap, HashSet};
 pub(super) use ui::Action as GearAction;
 
@@ -343,7 +345,7 @@ pub(super) fn enchants(a: &AccountSave) -> [u32; 3] {
     else {
         return [0; 3];
     };
-    if p.rank(a) < 3 {
+    if p.rank(a) < sets::EPIC {
         return [0; 3];
     }
     let v = profile.transmog_gear[9]
@@ -351,7 +353,7 @@ pub(super) fn enchants(a: &AccountSave) -> [u32; 3] {
         .and_then(|k| Piece::decode(a.active_class, k))
         .unwrap_or(p)
         .visual(profile.race);
-    let id = if p.rank(a) == 5 {
+    let id = if p.signature() && p.rank(a) == sets::LEGENDARY {
         803
     } else if v.subclass == 10 {
         2504

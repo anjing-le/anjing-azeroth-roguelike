@@ -86,14 +86,13 @@ impl Prize {
                 endgame::claim_purse(r, a);
                 None
             }
-            Self::Gear(p) => {
-                if p.collect(a) {
-                    Some(p.rank(a))
-                } else {
-                    r.journey.gold = r.journey.gold.saturating_add(p.duplicate_gold());
+            Self::Gear(p) => match p.collect(a, r.difficulty.rank()) {
+                gear::Acquisition::Duplicate(coins) => {
+                    r.journey.gold = r.journey.gold.saturating_add(coins);
                     None
                 }
-            }
+                _ => Some(p.rank(a)),
+            },
             Self::Relic(relic) => {
                 relic.collect(r, a);
                 Some(if relic.skill().is_some() { 5 } else { 3 })

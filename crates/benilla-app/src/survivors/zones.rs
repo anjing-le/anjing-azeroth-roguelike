@@ -120,6 +120,7 @@ pub(super) fn unlocked(a: &AccountSave, zone: usize) -> bool {
 }
 pub(super) fn clear(a: &mut AccountSave, zone: usize, d: Difficulty) {
     let key = ZONES[zone].key;
+    super::gear::promote(a, zone, d.rank());
     let record = a.max_heroic_by_zone.entry(key.into()).or_default();
     *record = (*record).max(d.rank());
     if zone + 1 < ZONES.len() && !unlocked(a, zone + 1) {
