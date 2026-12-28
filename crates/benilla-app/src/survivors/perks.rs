@@ -60,10 +60,10 @@ const PERKS:[Perk;9]=[
     Perk{key:"skip",icon:1856,name:("Skip","跳过"),effect:("Trade one more level-up hand for 20 gold.","每局可额外跳过一次升级选牌，获得 20 金币。"),cap:3,price:40},
     Perk{key:"first_four",icon:1008,name:("Opening Hand","开局手牌"),effect:("Choose from four cards on your first level-up.","首次升级从四张卡牌中选一张。"),cap:1,price:110},
     Perk{key:"sharp_eye",icon:13165,name:("Keen Eye","锐眼"),effect:("+2 points to gear drop rates and +5% card luck per rank.","每级套装掉率提高 2 个百分点，选卡幸运提高 5%。"),cap:5,price:95},
-    Perk{key:"long_leash",icon:5118,name:("Long Leash","长绳"),effect:("Pets search 4 yards farther per rank.","每级提高 4 码伙伴搜寻距离。"),cap:3,price:55},
+    Perk{key:"long_leash",icon:5118,name:("Long Leash","长绳"),effect:("Pets prioritize loot 4 yards farther per rank.","每级扩大伙伴优先拾取范围 4 码。"),cap:3,price:55},
     Perk{key:"swift_paws",icon:1850,name:("Swift Paws","快爪"),effect:("Pet speed increases by 2 yards per second.","每级提高伙伴移速 2 码 / 秒。"),cap:3,price:50},
     Perk{key:"gold_finder",icon:2580,name:("Gold Finder","寻金者"),effect:("Pets fetch 1 extra gold per pile per rank.","伙伴捡起的每堆金币每级额外增加 1 枚。"),cap:3,price:75},
-    Perk{key:"orb_shepherd",icon:5675,name:("Orb Shepherd","光球牧者"),effect:("Pets attract XP from 1.25 yards farther away.","每级提高伙伴吸取经验球的半径 1.25 码。"),cap:3,price:60},
+    Perk{key:"orb_shepherd",icon:5675,name:("Treasure Sweep","寻宝能手"),effect:("Pets attract loot from 1.25 yards farther away.","每级扩大伙伴吸取金币、回血和遗物的半径 1.25 码。"),cap:3,price:60},
 ];
 
 pub(super) struct Look {
@@ -562,14 +562,14 @@ fn pets(p: &mut ChildSpawnerCommands, t: Theme, a: &AccountSave, w: f32) {
     }
     p.spawn(frame(at(0.,400.,w,H-400.),EDGE,DARK)).with_children(|b|{
         t.center(b,at(20.,15.,w-40.,37.),format!("{}    {} / 2",t.t("Following","已出战"),a.companions.active.len()),22.,GOLD);
-        t.center(b,at(20.,64.,w-40.,32.),t.t("Companions fetch distant XP orbs and coins. Only you can open chests.","伙伴会在拾取范围外寻找经验球和金币，领主宝箱仍需亲自开启。"),17.,PALE);
+        t.center(b,at(20.,64.,w-40.,32.),t.t("Pets fetch coins, healing and relics across the arena. Open chests yourself.","伙伴会搜寻全场金币、回血和遗物。宝箱仍需亲自开启。"),17.,PALE);
         let range=16+fetch("long_leash")*4;
         let speed=11+fetch("swift_paws")*2;
         let bonus=fetch("gold_finder");
-        let radius=1.+fetch("orb_shepherd")as f32*1.25;
+        let radius=1.1+fetch("orb_shepherd")as f32*1.25;
         t.center(b,at(20.,111.,w-40.,38.),if t.lang.zh(){
-            format!("搜寻 {range} 码    ·    移速 {speed} 码 / 秒    ·    每堆金币 +{bonus}    ·    吸取半径 {radius:.2} 码")
-        }else{format!("Search {range} yd    ·    Speed {speed} yd/s    ·    +{bonus} gold per pile    ·    XP radius {radius:.2} yd")},16.,GREEN);
+            format!("优先 {range} 码    ·    移速 {speed} 码 / 秒    ·    每堆金币 +{bonus}    ·    吸取半径 {radius:.2} 码")
+        }else{format!("Priority {range} yd    ·    Speed {speed} yd/s    ·    +{bonus} gold per pile    ·    Pickup {radius:.2} yd")},16.,GREEN);
     });
 }
 

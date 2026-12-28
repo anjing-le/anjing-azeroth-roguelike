@@ -1605,7 +1605,7 @@ pub(crate) static BOSSES: &[EnemyDef] = &[
 
 /// The final boss arrives on this beat. Victory requires its chest.
 pub(crate) const VICTORY_SECS: f32 = super::gear::loot_table::TIMES[4] as f32;
-/// Experience per gem: every level of the curve comes at the run's pace.
+/// Kill XP before the character's experience bonus.
 pub(crate) const XP_RATE: f32 = 2.0;
 
 /// How far through the run, 0 at the start and 1 at [`VICTORY_SECS`].

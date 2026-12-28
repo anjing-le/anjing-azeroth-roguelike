@@ -1,5 +1,4 @@
-//! Friendly looters. A pet only attracts XP and coins. The regular pickup system
-//! remains the sole owner of the balances, level queue, and despawns.
+//! Friendly looters. The regular pickup system owns balances, healing and despawns.
 use super::{
     enemies::{Gem, GemKind},
     hero::{self, Hero},
@@ -67,15 +66,15 @@ impl Fetch {
             range: 16. + 4. * n("long_leash"),
             speed: 11. + 2. * n("swift_paws"),
             extra: u32::from(perks::rank(a, "gold_finder")),
-            sweep: 1. + 1.25 * n("orb_shepherd"),
+            sweep: 1.1 + 1.25 * n("orb_shepherd"),
         }
     }
     fn pickup(self, kind: GemKind, distance: f32) -> Option<GemKind> {
         match kind {
-            GemKind::Gold(n) if distance <= 1.1 => {
+            GemKind::Gold(n) if distance <= self.sweep => {
                 Some(GemKind::Gold(n.saturating_add(self.extra)))
             }
-            GemKind::Xp(_) if distance <= self.sweep => Some(kind),
+            GemKind::Relic(_) | GemKind::Heal(_) if distance <= self.sweep => Some(kind),
             _ => None,
         }
     }
@@ -129,31 +128,30 @@ pub(super) fn fetch(
     let mut reserved = None;
     for (pet, mut tf, mut motion) in &mut pets {
         let home = anchor(h, pet.0);
-        if hero::reach(tf.translation, pos) > stats.range + 12. {
-            tf.translation = home;
-        }
         let target = gems
             .iter()
-            .filter(|(e, _, g)| {
-                Some(*e) != reserved
-                    && !g.pulled
-                    && matches!(g.kind, GemKind::Xp(_) | GemKind::Gold(_))
-            })
+            .filter(|(e, _, g)| Some(*e) != reserved && !g.pulled)
             .filter_map(|(e, loc, _)| {
                 let from_player = hero::reach(loc.translation, pos);
-                (from_player > magnet && from_player <= stats.range).then(|| {
+                (from_player > magnet).then(|| {
                     (
                         e,
                         loc.translation,
                         hero::reach(loc.translation, tf.translation),
+                        from_player > stats.range,
                     )
                 })
             })
-            .min_by(|a, b| a.2.total_cmp(&b.2));
+            // Sweep the inner ring first, then fetch stragglers across the arena.
+            .min_by(|a, b| a.3.cmp(&b.3).then_with(|| a.2.total_cmp(&b.2)));
         reserved = target.map(|t| t.0);
         let goal = target.map_or(home, |t| t.1);
         let d = flat(goal - tf.translation);
-        let speed = if d.length() > 0.4 { stats.speed } else { 0. };
+        let speed = if d.length() > 0.4 {
+            stats.speed + (d.length() - 16.).clamp(0., 14.)
+        } else {
+            0.
+        };
         tf.translation += d.normalize_or_zero() * (speed * time.delta_secs()).min(d.length());
         tf.translation.y = world.terrain_height_under(tf.translation).unwrap_or(pos.y);
         motion.speed = speed;
@@ -205,25 +203,56 @@ mod tests {
         assert_eq!(b.companions.active, ["whelp", "squirrel"]);
     }
     #[test]
-    fn perks_expand_search_speed_yield_and_only_the_orb_radius() {
+    fn either_pet_fetches_all_three_kinds_outside_the_priority_ring_once() {
+        use crate::survivors::{abilities::tests::battle, enemies::spawn_gem};
+        for pet in PETS {
+            let mut app = battle(Run::default());
+            app.add_systems(Update, fetch);
+            let w = app.world_mut();
+            w.resource_mut::<AccountSave>().companions.active = vec![pet.key.into()];
+            for (i, kind) in [GemKind::Gold(5), GemKind::Heal(10.), GemKind::Relic(true)]
+                .into_iter()
+                .enumerate()
+            {
+                spawn_gem(
+                    &mut w.commands(),
+                    501 + i as u64,
+                    Vec3::Z * (48. + i as f32 * 5.),
+                    kind,
+                );
+            }
+            w.flush();
+            for _ in 0..140 {
+                app.update();
+            }
+            let w = app.world_mut();
+            assert_eq!(w.resource::<Run>().journey.pet_pickups, 3);
+            assert!(w.query::<&Gem>().iter(w).all(|g| g.pulled));
+        }
+    }
+
+    #[test]
+    fn perks_expand_priority_range_speed_yield_and_pickup_radius() {
         let mut a = AccountSave::default();
         let base = Fetch::from(&a);
-        assert!(base.pickup(GemKind::Xp(3), 2.).is_none());
+        assert!(base.pickup(GemKind::Gold(3), 2.).is_none());
         for key in ["long_leash", "swift_paws", "gold_finder", "orb_shepherd"] {
             a.perks.insert(key.into(), 3);
         }
         let boosted = Fetch::from(&a);
         assert_eq!((boosted.range, boosted.speed), (28., 17.));
         assert!(matches!(
-            boosted.pickup(GemKind::Xp(3), 4.),
-            Some(GemKind::Xp(3))
+            boosted.pickup(GemKind::Relic(true), 4.),
+            Some(GemKind::Relic(true))
         ));
         assert!(matches!(
             boosted.pickup(GemKind::Gold(5), 1.),
             Some(GemKind::Gold(8))
         ));
-        assert!(boosted.pickup(GemKind::Gold(4), 2.).is_none());
-        assert!(boosted.pickup(GemKind::Heal(20.), 0.).is_none());
-        assert!(boosted.pickup(GemKind::Relic(true), 0.).is_none());
+        assert!(boosted.pickup(GemKind::Gold(4), 5.).is_none());
+        assert!(matches!(
+            boosted.pickup(GemKind::Heal(20.), 4.),
+            Some(GemKind::Heal(20.))
+        ));
     }
 }

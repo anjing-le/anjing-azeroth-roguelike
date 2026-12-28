@@ -1,5 +1,4 @@
-//! The horde: spawning on a ring outside the view, the chase, contact damage, death, and the
-//! experience gems the dead leave.
+//! The horde, contact damage, kill experience and physical loot.
 
 use std::collections::HashMap;
 
@@ -82,7 +81,6 @@ pub(super) struct Loot {
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) enum GemKind {
-    Xp(u32),
     Heal(f32),
     Relic(bool),
     Gold(u32),
@@ -95,20 +93,12 @@ pub(super) struct Gem {
     speed: f32,
 }
 
-/// The `GameObjectDisplayInfo` row and scale a pickup wears: a wisp per experience tier, the
-/// bigger tiers rarer, and a turkey leg for health.
+/// Local GameObjectDisplayInfo. GoldPileSmall01 measures 1.94 yd across unscaled.
 pub(super) fn look_for(kind: GemKind) -> (u32, f32) {
     match kind {
-        // `TurkeyLeg.mdx`.
-        GemKind::Gold(_) => (2614, 0.68),
+        GemKind::Gold(_) => (2614, 0.44),
         GemKind::Heal(_) => (114, 2.5),
         GemKind::Relic(_) => (1307, 1.8),
-        // `BFD_WispSmallPurple.mdx`.
-        GemKind::Xp(xp) if xp >= 20 => (1307, 1.0),
-        // `BFD_WispSmallGreen.mdx`.
-        GemKind::Xp(xp) if xp >= 5 => (1267, 1.0),
-        // `BFD_WispSmall.mdx`.
-        GemKind::Xp(_) => (426, 1.0),
     }
 }
 
@@ -726,8 +716,16 @@ pub(super) fn mark_dying(commands: &mut Commands, e: Entity) {
     commands.entity(e).insert(Dying(0.0));
 }
 
-/// Most gems on the ground at once; past it, a kill's worth joins an existing gem.
-const MAX_GEMS: usize = 350;
+/// Coins at the cap merge without displacing a heal or a relic.
+const MAX_PILES: usize = 64;
+
+impl Run {
+    pub(super) fn credit_xp(&mut self, xp: u32) {
+        if xp > 0 {
+            self.xp += xp as f32 * data::XP_RATE * self.stats().growth;
+        }
+    }
+}
 
 pub(super) fn drop_loot(
     mut commands: Commands,
@@ -735,13 +733,15 @@ pub(super) fn drop_loot(
     world: Ground,
     mut rng: ResMut<Rng>,
     mut run: ResMut<Run>,
-    mut gems: Query<&mut Gem>,
+    mut gems: Query<(&Transform, &mut Gem)>,
     mut account: ResMut<super::profile::AccountSave>,
 ) {
-    let mut count = gems.iter().count();
+    let mut xp = 0u32;
+    let mut piles = Vec::<(Vec3, u32)>::new();
     // rounds() consumes the same stream for the persistent floor counter.
     let mut remaining = run.journey.remaining;
     for d in drops.read() {
+        xp = xp.saturating_add(d.xp);
         if d.elite && super::rare::index(d.name).is_some() {
             super::rare::reward(&mut run, &mut account);
         }
@@ -757,20 +757,8 @@ pub(super) fn drop_loot(
             run.journey.slaughter =
                 (run.journey.slaughter + if d.elite { 2. } else { 1. }).min(SLAUGHTER * 2.);
         }
-        if !d.boss && (d.elite || rng.f32() < 0.055) {
-            let value = if d.elite { 3 } else { 1 };
-            if let Some(mut g) = gems
-                .iter_mut()
-                .find(|g| count >= MAX_GEMS && matches!(g.kind, GemKind::Gold(_)))
-            {
-                if let GemKind::Gold(n) = &mut g.kind {
-                    *n = n.saturating_add(value);
-                }
-            } else {
-                let p = ground(&world, d.pos + Vec3::X, d.pos.y);
-                spawn_gem(&mut commands, run.guid(), p, GemKind::Gold(value));
-                count += 1;
-            }
+        if !d.boss && (d.elite || rng.f32() < 0.12) {
+            piles.push((d.pos, if d.elite { 12 } else { 4 }));
         }
         if d.boss {
             run.boss_kills += 1;
@@ -799,20 +787,52 @@ pub(super) fn drop_loot(
                 GemKind::Relic(rng.f32() < 0.30),
             );
         }
-        if count >= MAX_GEMS && !d.boss {
-            if let Some(mut g) = gems.iter_mut().find(|g| matches!(g.kind, GemKind::Xp(_))) {
-                if let GemKind::Xp(xp) = &mut g.kind {
-                    *xp += d.xp;
-                }
-                continue;
-            }
+    }
+    // Credit even a final lord and the first of a simultaneous pair. While the
+    // cache is open the progress bar banks XP until combat is resumed.
+    run.credit_xp(xp);
+    if run.finale.is_none() {
+        while run.xp >= data::xp_to_next(run.level) {
+            run.xp -= data::xp_to_next(run.level);
+            run.level_up();
         }
-        spawn_gem(&mut commands, run.guid(), d.pos, GemKind::Xp(d.xp));
-        count += 1;
+    }
+    if piles.is_empty() {
+        return;
+    }
+    let mut count = gems
+        .iter()
+        .filter(|(_, g)| matches!(g.kind, GemKind::Gold(_)))
+        .count();
+    // Commands are deferred. Merge simultaneous drops before spawning, too.
+    let mut fresh = Vec::<(Vec3, u32)>::new();
+    for (pos, value) in piles {
+        let at_cap = count >= MAX_PILES;
+        if let Some((_, amount)) = fresh
+            .iter_mut()
+            .find(|(p, _)| at_cap || hero::reach(*p, pos) <= 1.6)
+        {
+            *amount = amount.saturating_add(value);
+        } else if let Some(mut g) = gems.iter_mut().find_map(|(tf, g)| {
+            (matches!(g.kind, GemKind::Gold(_))
+                && (at_cap || (!g.pulled && hero::reach(tf.translation, pos) <= 1.6)))
+                .then_some(g)
+        }) {
+            if let GemKind::Gold(n) = &mut g.kind {
+                *n = n.saturating_add(value);
+            }
+        } else {
+            fresh.push((pos, value));
+            count += 1;
+        }
+    }
+    for (pos, value) in fresh {
+        let p = ground(&world, pos, pos.y);
+        spawn_gem(&mut commands, run.guid(), p, GemKind::Gold(value));
     }
 }
 
-fn spawn_gem(commands: &mut Commands, serial: u64, pos: Vec3, kind: GemKind) {
+pub(super) fn spawn_gem(commands: &mut Commands, serial: u64, pos: Vec3, kind: GemKind) {
     spawn_pickup(
         commands,
         serial,
@@ -835,7 +855,7 @@ pub(super) fn spawn_pickup(commands: &mut Commands, serial: u64, pos: Vec3, gem:
     commands.entity(e).insert(gem);
 }
 
-/// Gems in the magnet's reach fly to the hero; levels bank as they land.
+/// Pets and the magnet rune initiate the same flight as walking into pickup range.
 pub(super) fn collect_gems(
     mut commands: Commands,
     time: Res<Time>,
@@ -866,7 +886,6 @@ pub(super) fn collect_gems(
                 GemKind::Gold(n) => {
                     run.coins(&mut account, u64::from(n));
                 }
-                GemKind::Xp(xp) => run.xp += xp as f32 * data::XP_RATE * stats.growth,
                 GemKind::Heal(hp) => run.hp = (run.hp + hp).min(stats.max_hp),
                 GemKind::Relic(necklace) => {
                     super::gear::draw(&mut run, &mut account, &mut rng, necklace);
@@ -877,10 +896,6 @@ pub(super) fn collect_gems(
         }
         g.speed += 30.0 * dt;
         tf.translation += d / dist * (g.speed * dt).min(dist);
-    }
-    while run.xp >= data::xp_to_next(run.level) {
-        run.xp -= data::xp_to_next(run.level);
-        run.level_up();
     }
 }
 
@@ -903,6 +918,44 @@ pub(super) fn still_gems(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dense_kills_bank_levels_and_merge_piles_without_losing_value() {
+        use super::super::abilities::tests::battle;
+        let mut app = battle(Run::default());
+        app.add_systems(Update, drop_loot);
+        let cost = data::xp_to_next(1);
+        let count = MAX_PILES * 2;
+        for i in 0..count {
+            app.world_mut().write_message(Loot {
+                pos: Vec3::new(3. * (i % 12) as f32, 0., 3. * (i / 12) as f32),
+                xp: 1,
+                elite: true,
+                boss: false,
+                name: "elite",
+            });
+        }
+        app.update();
+        let w = app.world_mut();
+        let r = w.resource::<Run>();
+        assert!(r.level >= 2 && r.pending_levels == r.level - 1);
+        let spent: f32 = (1..r.level).map(data::xp_to_next).sum();
+        assert!(spent >= cost);
+        assert_eq!(
+            spent + r.xp,
+            count as f32 * data::XP_RATE * r.stats().growth
+        );
+        let coins = w
+            .query::<&Gem>()
+            .iter(w)
+            .filter_map(|g| match g.kind {
+                GemKind::Gold(n) => Some(n),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(coins.len(), MAX_PILES);
+        assert_eq!(coins.iter().sum::<u32>(), 12 * count as u32);
+    }
+
     #[test]
     fn every_chest_remains_reachable_after_shoves_at_the_boundary() {
         for z in 0..super::super::gear::loot_table::ZONES.len() {

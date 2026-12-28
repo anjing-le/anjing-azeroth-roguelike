@@ -64,6 +64,37 @@ struct Mob {
     dash: Option<Dash>,
     fuse: Option<f32>,
 }
+// v0.4 checkpoints could suspend a flying XP wisp. It exists only on the wire:
+// consume the value once on restore and never recreate an entity for it.
+#[derive(Deserialize)]
+enum OldKind {
+    Xp(u32),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum SavedPickup {
+    Item(Gem),
+    #[serde(skip_serializing)]
+    Legacy {
+        kind: OldKind,
+    },
+}
+
+impl SavedPickup {
+    fn restore(self, run: &mut Run) -> Option<Gem> {
+        match self {
+            Self::Item(g) => Some(g),
+            Self::Legacy {
+                kind: OldKind::Xp(n),
+            } => {
+                run.credit_xp(n);
+                None
+            }
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     schema: u32,
@@ -86,7 +117,7 @@ struct Snapshot {
     spawner: Spawner,
     mobs: Vec<Mob>,
     warnings: Vec<Warning>,
-    gems: Vec<([f32; 3], Gem)>,
+    gems: Vec<([f32; 3], SavedPickup)>,
     chests: Vec<([f32; 3], String)>,
     shrines: Vec<([f32; 3], events::Pickup)>,
     hits: Vec<(f32, Hit)>,
@@ -199,7 +230,13 @@ impl Snapshot {
         for (p, g) in &mut self.gems {
             seat(
                 p,
-                if matches!(g.kind, enemies::GemKind::Gold(_)) {
+                if matches!(
+                    g,
+                    SavedPickup::Item(Gem {
+                        kind: enemies::GemKind::Gold(_),
+                        ..
+                    })
+                ) {
                     0.08
                 } else {
                     0.5
@@ -468,7 +505,7 @@ impl Field<'_, '_> {
             gems: self
                 .gems
                 .iter()
-                .map(|(t, g)| (t.translation.to_array(), g.clone()))
+                .map(|(t, g)| (t.translation.to_array(), SavedPickup::Item(g.clone())))
                 .collect(),
             chests: self
                 .chests
@@ -723,7 +760,9 @@ fn restore(
         .map(|(id, p, at, t)| (seek(id), p, at.into(), t))
         .collect();
     for (at, g) in save.gems {
-        enemies::spawn_pickup(&mut cmd, run.guid(), at.into(), g);
+        if let Some(g) = g.restore(&mut run) {
+            enemies::spawn_pickup(&mut cmd, run.guid(), at.into(), g);
+        }
     }
     for (at, name) in save.chests {
         if let Some(b) = boss_name(save.map, &name) {
@@ -755,6 +794,22 @@ fn consume_restored(In(restored): In<bool>, mut store: ResMut<Store>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_ground_xp_is_credited_once_and_real_pickups_keep_their_flight() {
+        let mut run = Run::default();
+        let old = r#"{"kind":{"Xp":17},"pulled":true,"speed":15.0}"#;
+        let g: SavedPickup = serde_json::from_str(old).unwrap();
+        assert!(g.restore(&mut run).is_none());
+        let credit = 17. * data::XP_RATE * run.stats().growth;
+        assert_eq!(run.xp, credit);
+        let gold = old.replace("Xp", "Gold");
+        let g: SavedPickup = serde_json::from_str(&gold).unwrap();
+        assert_eq!(serde_json::to_string(&g).unwrap(), gold);
+        let g = g.restore(&mut run).unwrap();
+        assert!(g.pulled && matches!(g.kind, enemies::GemKind::Gold(17)));
+        assert_eq!(run.xp, credit);
+    }
+
     #[test]
     fn run_roundtrip_keeps_stacks_draft_and_learned_ranks() {
         let mut run = Run::default();

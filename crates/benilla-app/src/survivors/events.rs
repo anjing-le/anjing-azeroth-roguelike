@@ -1,5 +1,5 @@
 //! Optional field encounters. Everything follows virtual run time, including
-//! the escape deadline. A magnet only attracts gems, never chests or shrines.
+//! the escape deadline. Magnets attract coins, healing and relics, never chests or shrines.
 use super::{
     data::EnemyDef,
     enemies::{self, Enemy, Gem, Rank},
@@ -254,13 +254,16 @@ mod tests {
             .single_mut(w)
             .unwrap()
             .translation = center;
-        w.write_message(Loot {
-            pos: center,
-            xp: 1,
-            boss: false,
-            elite: false,
-            name: "test",
-        });
+        use enemies::GemKind::*;
+        for (i, kind) in [Gold(4), Heal(30.), Relic(false)].into_iter().enumerate() {
+            enemies::spawn_gem(
+                &mut w.commands(),
+                500 + i as u64,
+                center + Vec3::X * 80.,
+                kind,
+            );
+        }
+        w.flush();
         app.add_systems(Update, (run, apply_hits, enemies::drop_loot).chain());
         app.update();
         app
@@ -297,7 +300,7 @@ mod tests {
                 match kind {
                     Pickup::Magnet => {
                         let mut gems = w.query::<&Gem>();
-                        assert!(gems.iter(w).count() > 0 && gems.iter(w).all(|g| g.pulled));
+                        assert!(gems.iter(w).count() >= 3 && gems.iter(w).all(|g| g.pulled));
                     }
                     Pickup::Rage | Pickup::Haste => {
                         let mut r = w.resource_mut::<Run>();
@@ -335,6 +338,38 @@ mod tests {
             }
         }
         assert_eq!(seen, [true; 4]);
+    }
+
+    #[test]
+    fn direct_xp_does_not_wait_for_a_pickup_or_a_boss_chest() {
+        use crate::survivors::{data, zones};
+        let mut app = battle(Run::default());
+        app.add_systems(Update, enemies::drop_loot);
+        let w = app.world_mut();
+        let boss = data::roster(zones::map(0)).bosses.last().unwrap().name;
+        for (name, xp, elite, boss) in [
+            ("mob", 1, false, false),
+            ("elite", 3, true, false),
+            (boss, 10, false, true),
+        ] {
+            w.write_message(Loot {
+                pos: Vec3::X * 45.,
+                xp,
+                elite,
+                boss,
+                name,
+            });
+        }
+        app.update();
+        let w = app.world_mut();
+        let r = w.resource::<Run>();
+        assert_eq!(r.xp, 14. * data::XP_RATE * r.stats().growth);
+        assert_eq!((r.boss_kills, r.pending_levels), (1, 0));
+        assert!(r.finale.is_some());
+        assert!(w
+            .query::<&Gem>()
+            .iter(w)
+            .any(|g| matches!(g.kind, enemies::GemKind::Gold(_))));
     }
 
     #[test]

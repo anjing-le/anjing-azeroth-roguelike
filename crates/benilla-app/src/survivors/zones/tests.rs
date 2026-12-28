@@ -323,9 +323,14 @@ fn portal_telegraphs_pickups_and_spell_icons_are_local() {
         426,
         259,
     ]);
-    ids.extend(
-        [Xp(1), Xp(5), Xp(20), Gold(1), Heal(1.), Relic(true)].map(|k| enemies::look_for(k).0),
-    );
+    let (pile, scale) = enemies::look_for(Gold(1));
+    assert!(objects
+        .model_path(pile)
+        .unwrap()
+        .to_ascii_lowercase()
+        .ends_with("goldpilesmall01.mdx"));
+    assert!(scale > 0. && scale < 0.5);
+    ids.extend([Gold(1), Heal(1.), Relic(true)].map(|k| enemies::look_for(k).0));
     ids.extend(
         [
             events::Pickup::Magnet,
@@ -334,7 +339,7 @@ fn portal_telegraphs_pickups_and_spell_icons_are_local() {
         ]
         .map(events::Pickup::display),
     );
-    assert_eq!(ids.len(), 13);
+    assert_eq!(ids.len(), 12);
     for id in ids {
         let path = objects.model_path(id).unwrap();
         let model = format!("{}.m2", path.rsplit_once('.').unwrap().0);
