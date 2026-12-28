@@ -41,6 +41,7 @@ mod resume;
 mod settings;
 mod styles;
 mod talents;
+mod touch;
 mod training;
 mod units;
 mod zones;
@@ -114,6 +115,7 @@ impl Plugin for SurvivorsPlugin {
             .add_systems(OnEnter(Phase::Playing), finish_setup.after(RunSetup))
             .init_resource::<Run>()
             .insert_resource(settings::SurvivorsSettings::load())
+            .add_plugins(touch::plugin)
             .add_message::<chest::BossChestOpened>()
             .init_resource::<hero::CamRig>()
             .init_resource::<hero::AimPoint>()

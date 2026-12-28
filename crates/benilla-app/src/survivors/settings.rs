@@ -14,6 +14,14 @@ pub(super) struct UiFocus {
 }
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum TouchMode {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum CameraMode {
     Fixed,
     Orbit,
@@ -32,6 +40,8 @@ pub(super) enum TextMode {
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct SurvivorsSettings {
+    pub touch_controls: TouchMode,
+    pub mobile_perf: bool,
     pub click_to_open_chest: bool,
     pub bank_level_ups: bool,
     pub max_camera_dist: f32,
@@ -66,6 +76,8 @@ pub(super) struct SurvivorsSettings {
 impl Default for SurvivorsSettings {
     fn default() -> Self {
         Self {
+            touch_controls: TouchMode::Auto,
+            mobile_perf: super::touch::mobile_default(),
             click_to_open_chest: false,
             bank_level_ups: false,
             max_camera_dist: 50.0,

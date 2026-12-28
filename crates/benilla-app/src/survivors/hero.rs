@@ -238,6 +238,7 @@ pub(super) fn camera_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
+    touch: Res<super::touch::Gestures>,
     hero: Query<&Transform, With<Hero>>,
     ui: Query<&Interaction, With<Button>>,
     mut wheel: MessageReader<MouseWheel>,
@@ -278,7 +279,24 @@ pub(super) fn camera_input(
                 .map_or(0., |h| yaw_toward(h.rotation * Vec3::NEG_Z));
         }
     }
-    rig.zoom(notches, time.delta_secs(), prefs.max_camera_dist);
+    let cap = if touch.enabled {
+        prefs.max_camera_dist.min(50.)
+    } else {
+        prefs.max_camera_dist
+    };
+    rig.target *= touch.zoom;
+    rig.zoom(notches, time.delta_secs(), cap);
+    if touch.captured {
+        rig.left = false;
+        rig.right = false;
+        rig.drag = None;
+        rig.click = touch.chest;
+        rig.recenter = false;
+        if rig.mode != CamMode::Fixed {
+            rig.orbit_by(touch.pan, &prefs);
+        }
+        return;
+    }
     let over_ui = ui.iter().any(|i| *i != Interaction::None);
     rig.pointer(&mouse, over_ui, motion.delta);
     if rig.mode != CamMode::Fixed && (rig.left || rig.right) {
@@ -301,6 +319,7 @@ pub(super) fn drive_hero(
     selection: Res<Selection>,
     rig: Res<CamRig>,
     aim: Res<AimPoint>,
+    touch: Res<super::touch::Gestures>,
     prefs: Res<SurvivorsSettings>,
     mut destination: Local<Option<Vec3>>,
     world: Ground,
@@ -313,6 +332,7 @@ pub(super) fn drive_hero(
         Ok((mut tf, mut mv, mut hm)) => {
             let dt = time.delta_secs();
             let mut dir = Vec3::ZERO;
+            let mut throttle = 1.;
             let playing = matches!(phase.get(), Phase::Playing | Phase::Portal)
                 && run.dead_t.is_none()
                 && !loading.covering();
@@ -339,6 +359,10 @@ pub(super) fn drive_hero(
                 if rig.left && rig.right {
                     dir.z = -1.;
                 }
+                if touch.axis != Vec2::ZERO {
+                    dir = Vec3::new(touch.axis.x, 0., touch.axis.y);
+                    throttle = touch.axis.length();
+                }
                 if orbit {
                     let yaw = if !rig.right && (rig.left || rig.recenter) {
                         yaw_toward(held_heading)
@@ -352,6 +376,7 @@ pub(super) fn drive_hero(
             if !playing
                 || rig.right
                 || rig.left
+                || touch.captured
                 || !prefs.click_to_move
                 || dir != Vec3::ZERO
                 || autopilot
@@ -399,7 +424,7 @@ pub(super) fn drive_hero(
             }
             if dir != Vec3::ZERO && dt > 0.0 {
                 let dir = dir.normalize();
-                let speed = run.stats().speed * run.haste_mult() * run.ride.multiplier();
+                let speed = run.stats().speed * run.haste_mult() * run.ride.multiplier() * throttle;
                 pos += dir * speed * dt;
                 mv.speed = speed;
                 mv.flags = match face {
