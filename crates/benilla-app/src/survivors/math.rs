@@ -115,7 +115,11 @@ mod tests {
                     let cast = Params::for_owned(&o, &s, &run.bonuses);
                     let raw = base / (1. + haste);
                     assert_eq!(cast.cooldown, raw.max(0.2), "{}", def.key);
-                    for (actual, original) in [(cast.dmg, def.damage), (cast.dot, def.dot)] {
+                    // Time compression raises DPS, not the per-cast damage budget.
+                    let compression = (o.duration() / 6.).max(1.);
+                    for (actual, original) in
+                        [(cast.dmg, def.damage), (cast.dot, def.dot * compression)]
+                    {
                         let expected = original * o.damage_mult() * (1. + haste) / base;
                         assert!(
                             (actual / cast.cooldown - expected).abs() <= 1e-5 * expected.max(1.),

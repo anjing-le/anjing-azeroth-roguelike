@@ -719,7 +719,7 @@ fn wilds_high_haste_dots_do_not_evict_each_other_before_the_first_tick() {
         let p = Params::for_owned(&o, &r.stats(), &r.bonuses);
         assert_eq!(p.cooldown, 0.2);
         if key == "shadow_word_pain" {
-            assert_eq!(p.count, 8);
+            assert_eq!(p.count, 12);
         }
         r.abilities.push(o);
     }
@@ -754,6 +754,7 @@ fn molten_direct_and_periodic_damage_share_one_stack_per_second() {
         let before = w.resource::<Run>().damage_done;
         w.resource_mut::<Run>().elapsed = second as f32;
         w.get_mut::<Enemy>(target).unwrap().add_dot(Dot {
+            unit: 0.,
             spell: 172,
             dps: 100.,
             tick: 0.05,
@@ -803,7 +804,7 @@ fn warlord_converts_health_and_armor_and_recycles_only_excess_reduction() {
         let p = Params::for_owned(&o, &r.stats(), &r.bonuses);
         close(
             p.dmg + p.dot,
-            (def.damage + def.dot + flat + 15.) * initial.might,
+            (def.damage + def.dot + (flat + 15.) * def.dot_flat) * initial.might,
         );
     }
     r.elapsed += 4.;
@@ -855,7 +856,7 @@ fn dusk_and_naxx_boost_periodic_damage_and_leech_only_effective_hits() {
             cd: 0.,
         };
         let p = Params::for_owned(&o, &r.stats(), &r.bonuses);
-        close(p.duration, 12.);
+        close(p.duration, 6.);
         close(r.stats().combat.period(), 1. / 1.2);
         let mut app = battle(r);
         let target = enemy(&mut app, Vec3::X, rank);
@@ -864,6 +865,7 @@ fn dusk_and_naxx_boost_periodic_damage_and_leech_only_effective_hits() {
             .get_mut::<Enemy>(target)
             .unwrap()
             .add_dot(Dot {
+                unit: 0.,
                 spell: o.def.spell,
                 dps: 100.,
                 tick: 0.05,
@@ -883,8 +885,8 @@ fn dusk_also_scales_first_tick_and_duration_of_talent_and_necklace_dots() {
     use talents::Spec::{Arms, Assassin, Fire, Frost};
     for (class, branch, key, seconds, frequency) in [
         (0, Arms, "mortal_strike", 4., 1.),
-        (3, Assassin, "sinister_strike", 3., 3.),
-        (6, Fire, "fireball", 3., 1.),
+        (3, Assassin, "sinister_strike", 4., 3.),
+        (6, Fire, "fireball", 4., 1.),
     ] {
         let mut r = wearing(class, &[5], 5);
         talents::test_branch(&mut r.bonuses, branch);
@@ -940,6 +942,7 @@ fn pain_crit_stays_fixed_and_other_dots_require_an_unlock_in_combat() {
         app.add_systems(Update, abilities::apply_hits);
         for spell in [589, 2944] {
             app.world_mut().get_mut::<Enemy>(e).unwrap().add_dot(Dot {
+                unit: 0.,
                 spell,
                 dps: 100.,
                 left: 1.,

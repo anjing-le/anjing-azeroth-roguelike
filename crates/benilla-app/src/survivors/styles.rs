@@ -46,6 +46,17 @@ pub(super) fn for_spec(main: Spec, points: &[u8; 27]) -> &'static Style {
 
 pub(super) const SHADE: u32 = 15473;
 pub(super) const PAIN: u32 = 589;
+/// The fusion is a Survivors mechanic. Use vanilla Vampiric Embrace for
+/// its icon and damage ledger, never a later expansion's spell.
+pub(super) const TOUCH: u32 = 15286;
+pub(super) const SHADOW_BLAST: u32 = 27812;
+pub(super) const TOUCH_POWER: f32 = 1.2;
+pub(super) const TOUCH_DRAIN: f32 = 0.06;
+pub(super) const SHADOW_COLOR: u32 = 0xFFBF_85FF;
+
+pub(super) fn shadow_dot(spell: u32) -> bool {
+    matches!(spell, PAIN | TOUCH)
+}
 pub(super) const POISON: u32 = 2818;
 pub(super) const IGNITE: u32 = 12654;
 
@@ -61,8 +72,9 @@ impl Shadow {
             self.stored += dealt * 0.82;
         }
     }
-    pub fn release(&mut self, spell: u32, critical: bool) -> Option<f32> {
-        (spell == PAIN && critical).then(|| std::mem::take(&mut self.stored))
+    pub fn release(&mut self, spell: u32, critical: bool, empowered: bool) -> Option<f32> {
+        (shadow_dot(spell) && critical)
+            .then(|| std::mem::take(&mut self.stored) * if empowered { 2. } else { 1.25 })
     }
 }
 
@@ -95,17 +107,19 @@ mod tests {
         let (mut base, mut mirror, mut count) = (0., 0., 0);
         for i in 1..=1000 {
             shadow.absorb(2944, 10.);
-            assert!(shadow.release(2944, true).is_none());
+            assert!(shadow.release(2944, true, true).is_none());
             let dmg = if i % 4 == 0 { 13.5 } else { 10. };
             base += 10. + dmg;
             shadow.absorb(PAIN, dmg);
-            if let Some(hit) = shadow.release(PAIN, i % 4 == 0) {
+            if let Some(hit) = shadow.release(PAIN, i % 4 == 0, true) {
                 count += 1;
                 mirror += hit;
                 shadow.absorb(SHADE, hit);
             }
         }
         assert_eq!(count, 250);
-        assert!((0.40..=0.50).contains(&(mirror / (base + mirror))));
+        assert!((0.60..=0.64).contains(&(mirror / (base + mirror))));
+        shadow.absorb(TOUCH, 100.);
+        assert_eq!(shadow.release(TOUCH, true, true), Some(164.));
     }
 }

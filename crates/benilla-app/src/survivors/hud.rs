@@ -1623,9 +1623,20 @@ pub(super) fn describe_card(
                     lang.text("s", " 秒"),
                 );
             }
+            if run.evolved_pain(o.def, next) {
+                lines.insert(
+                    0,
+                    lang.text("Two ticks · Touch heals 6%", "痛、触独立跳伤 · 触吸血 6%")
+                        .into(),
+                );
+            }
             CardText {
-                spell: o.def.spell,
-                name: ability_name(o.def, spells, lang),
+                spell: if run.evolved_pain(o.def, next) {
+                    super::styles::TOUCH
+                } else {
+                    o.def.spell
+                },
+                name: rank_name(o.def, next, run, spells, lang),
                 tag: format!("{class}  {} » {next}", o.level),
                 tag_color: Color::WHITE,
                 desc: lines.join("\n"),
@@ -1849,7 +1860,14 @@ pub(super) fn refresh_hud(
                 run.abilities
                     .iter()
                     .enumerate()
-                    .map(|(i, o)| (o.def.spell, o.level, 40.0, TipFor::Ability(i)))
+                    .map(|(i, o)| {
+                        let icon = if run.evolved_pain(o.def, o.level) {
+                            super::styles::TOUCH
+                        } else {
+                            o.def.spell
+                        };
+                        (icon, o.level, 40.0, TipFor::Ability(i))
+                    })
                     .collect()
             } else {
                 run.passives
@@ -2406,6 +2424,21 @@ pub(super) fn ability_name(
     }
 }
 
+fn rank_name(
+    def: &AbilityDef,
+    level: u8,
+    run: &Run,
+    spells: Option<&crate::ui_action::Spells>,
+    lang: Locale,
+) -> String {
+    if run.evolved_pain(def, level) {
+        lang.text("Vampiric Touch · Twin DoTs", "吸血鬼之触 · 双 DoT 合体")
+            .into()
+    } else {
+        ability_name(def, spells, lang)
+    }
+}
+
 fn body(def: &AbilityDef, c: &Cast, lang: Locale) -> String {
     if lang.zh() {
         zh_body(def, c)
@@ -2558,12 +2591,14 @@ fn ability_tip(
     let def = o.def;
     let now = cast_at(def, o.level, run);
     let stats = run.stats();
-    let mut lines = vec![TipLine::new(ability_name(def, spells, lang), Color::WHITE)
-        .header()
-        .right(
-            format!("{} {}", lang.text("Rank", "等级"), o.level),
-            TIP_GREY,
-        )];
+    let mut lines = vec![
+        TipLine::new(rank_name(def, o.level, run, spells, lang), Color::WHITE)
+            .header()
+            .right(
+                format!("{} {}", lang.text("Rank", "等级"), o.level),
+                TIP_GREY,
+            ),
+    ];
     let range = match def.kind {
         Kind::Melee => Some(lang.text("Melee Range", "近战范围").to_string()),
         Kind::Bolt | Kind::Strike | Kind::Chain | Kind::Dot | Kind::Ground | Kind::Totem => Some(
@@ -2587,6 +2622,34 @@ fn ability_tip(
         ),
     );
     lines.push(TipLine::new(body(def, &now, lang), GOLD));
+    if now.dot > 0. {
+        lines.push(TipLine::new(
+            lang.text(
+                "On death, stacks on the nearest foe within 7.5 yd (up to 8×).",
+                "死亡时传给 7.5 码内最近的敌人，同法术叠加，最多 8 倍。",
+            ),
+            DIM,
+        ));
+    }
+    if run.evolved_pain(def, data::MAX_ABILITY_LEVEL) {
+        let hint = if run.evolved_pain(def, o.level) {
+            let n = num(now.dot * super::styles::TOUCH_POWER);
+            if lang.zh() {
+                format!(
+                    "触每跳另造成 {n} 点伤害并吸血 6%。痛、触暴击各召唤一个幻灵，爆炸范围 4.5 码。"
+                )
+            } else {
+                format!("Touch adds {n} per tick and drains 6%. Either crit summons a shade with a 4.5 yd blast.")
+            }
+        } else {
+            lang.text(
+                "At max rank Pain gains Vampiric Touch in the same slot.",
+                "满级进化为吸血鬼之触，痛与触共用一格。",
+            )
+            .into()
+        };
+        lines.push(TipLine::new(hint, rgb(0xCE98FF)));
+    }
     if !matches!(
         def.kind,
         Kind::Shield | Kind::Immune | Kind::Heal | Kind::Dot

@@ -45,6 +45,9 @@ pub(super) struct Enemy {
 pub(super) struct Dot {
     pub spell: u32,
     pub dps: f32,
+    /// Highest single application, carried unchanged across death transfers.
+    #[serde(default)]
+    pub unit: f32,
     pub left: f32,
     pub tick: f32,
 }
@@ -124,29 +127,28 @@ pub(super) static ORB: EnemyDef = EnemyDef {
     big: false,
 };
 impl Enemy {
-    /// Keep independent timers per spell. A global FIFO lets a multishot or a
-    /// fast cast evict every stack before its first tick, including other DoTs.
-    pub fn add_dot(&mut self, dot: Dot) {
-        // Ignite is one rolling pool. For ordinary DoTs retain independent
-        // crit rolls on the first six stacks, pooling only the overflow.
-        let limit = if dot.spell == super::styles::IGNITE {
-            1
-        } else {
-            6
-        };
-        let Some(pool) = self
-            .dots
-            .iter_mut()
-            .filter(|d| d.spell == dot.spell)
-            .nth(limit - 1)
-        else {
-            self.dots.push(dot);
+    /// One ticking pool per spell. Refreshing a pool never postpones its next
+    /// tick and an inherited pool cannot become the basis of a larger cap.
+    pub fn add_dot(&mut self, mut dot: Dot) {
+        if dot.left <= 0. || dot.dps <= 0. {
             return;
-        };
-        let left = pool.left.max(dot.left);
-        pool.dps = (pool.dps * pool.left + dot.dps * dot.left) / left;
-        pool.left = left;
-        pool.tick = pool.tick.min(dot.tick);
+        }
+        if dot.left > 6. {
+            dot.dps *= dot.left / 6.;
+            dot.left = 6.;
+        }
+        if dot.unit <= 0. {
+            dot.unit = dot.dps;
+        }
+        if let Some(pool) = self.dots.iter_mut().find(|d| d.spell == dot.spell) {
+            pool.unit = pool.unit.max(dot.unit);
+            pool.dps = (pool.dps + dot.dps).min(8. * pool.unit);
+            pool.left = pool.left.max(dot.left);
+            pool.tick = pool.tick.min(dot.tick);
+        } else {
+            dot.dps = dot.dps.min(8. * dot.unit);
+            self.dots.push(dot);
+        }
     }
 
     pub fn orb(&self) -> bool {

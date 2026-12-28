@@ -61,6 +61,7 @@ fn spell_label(spell: u32, spells: Option<&crate::ui_action::Spells>, lang: Loca
         .unwrap_or_else(|| {
             match spell {
                 15473 => lang.text("Shadowy Apparition", "暗影幻灵"),
+                crate::survivors::styles::TOUCH => lang.text("Vampiric Touch", "吸血鬼之触"),
                 2818 => lang.text("Deadly Poison", "致命毒药"),
                 28158 => lang.text("Venom Pool", "剧毒之池"),
                 12654 => lang.text("Ignite", "点燃"),

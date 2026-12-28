@@ -706,7 +706,11 @@ fn restore(
     hero.translation = Vec3::from_array(save.player);
     hero.rotation = Quat::from_rotation_y(save.yaw);
     let mut ids = HashMap::with_capacity(save.mobs.len());
-    for m in save.mobs {
+    for mut m in save.mobs {
+        // Collapse pre-v0.5 independent stacks before any old timer can fire.
+        for dot in std::mem::take(&mut m.enemy.dots) {
+            m.enemy.add_dot(dot);
+        }
         let pos = Vec3::from_array(m.at);
         let rank = if let Some(b) = &m.boss {
             if b.lord {

@@ -84,6 +84,14 @@ fn every_skill_has_a_decodable_icon_and_resolvable_visual_chain() {
             }
         }
     }
+    let blast = visuals
+        .stages(spells.get(styles::SHADOW_BLAST).unwrap().visual)
+        .unwrap();
+    let impact = visuals.kit(blast.impact).unwrap();
+    assert!(impact.effects().any(|(_, id)| visuals
+        .effect_path(id)
+        .is_some_and(|path| path.to_ascii_lowercase().contains("shadow_impactdd_uber"))));
+    effects.extend(impact.effects().map(|(_, id)| id));
     let mut textures = HashSet::new();
     for &id in &effects {
         let model = visuals
@@ -111,6 +119,8 @@ fn every_skill_has_a_decodable_icon_and_resolvable_visual_chain() {
         .chain(rare::ICONS)
         .chain([
             styles::SHADE,
+            styles::TOUCH,
+            styles::SHADOW_BLAST,
             styles::POISON,
             styles::IGNITE,
             28158,

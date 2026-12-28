@@ -25,6 +25,8 @@ pub(super) struct Hit {
     pub damage: f32,
     pub dot: f32,
     pub dot_dur: f32,
+    #[serde(default)]
+    pub dot_unit: f32,
     pub effect: Effect,
     pub mark: u32,
     pub mark_dur: f32,
@@ -44,6 +46,7 @@ impl Hit {
             damage,
             dot: 0.0,
             dot_dur: 0.0,
+            dot_unit: 0.,
             effect: Effect::None,
             mark: 0,
             mark_dur: 0.0,
@@ -230,7 +233,13 @@ impl Params {
         };
         let mut p = Params {
             dmg: (def.damage + if def.damage > 0. { flat } else { 0. }) * mult,
-            dot: (def.dot + if def.dot > 0. { flat } else { 0. }) * mult,
+            dot: (def.dot
+                + if def.dot > 0. {
+                    flat * def.dot_flat
+                } else {
+                    0.
+                })
+                * mult,
             count: o.count() as usize + stats.combat.extra_targets,
             radius: o.radius(stats),
             duration: o.duration(),
@@ -242,6 +251,10 @@ impl Params {
         super::talents::modify_cast(bonuses, def, &mut p);
         bonuses.gear.modify(def, &mut p);
         p.duration *= 1. + stats.combat.duration;
+        if p.dot > 0. && p.duration > 6. {
+            p.dot *= p.duration / 6.;
+            p.duration = 6.;
+        }
         let (interval, power) =
             super::math::cadence(p.cooldown * (1. - stats.combat.cooldown_cut), stats.haste);
         p.cooldown = interval;
@@ -269,6 +282,7 @@ fn hit_for(def: &AbilityDef, p: &Params, target: Entity, damage: f32, crit: bool
         damage,
         dot: p.dot,
         dot_dur: p.duration,
+        dot_unit: 0.,
         effect: def.effect,
         mark: def.mark,
         mark_dur: mark_secs(def, p.duration),
@@ -305,7 +319,7 @@ fn roll(rng: &mut Rng, stats: &super::Stats, dmg: f32) -> (f32, bool) {
 }
 
 fn periodic(rng: &mut Rng, stats: &super::Stats, spell: u32, dmg: f32) -> (f32, bool) {
-    let pain = spell == data::ability("shadow_word_pain").spell;
+    let pain = super::styles::shadow_dot(spell);
     stats.combat.roll(
         rng.f32(),
         stats.crit,
@@ -817,6 +831,7 @@ pub(super) fn tick_areas(
                     damage: dmg,
                     dot: area.dot,
                     dot_dur: area.dot_dur,
+                    dot_unit: 0.,
                     effect: area.effect,
                     mark: area.mark,
                     mark_dur: 1.5,
@@ -966,6 +981,12 @@ pub(super) fn apply_hits(
     use super::{styles, talents::Spec};
     let mut triggers = Vec::new();
     let primary = run.primary();
+    let evolved = run
+        .abilities
+        .iter()
+        .any(|o| run.evolved_pain(o.def, o.level));
+    let empowered = run.bonuses.talents.empowered_shades();
+    let mut infections = Vec::new();
     let mut kill =
         |commands: &mut Commands, run: &mut Run, e: Entity, pos: Vec3, en: &mut Enemy| {
             en.dead = true;
@@ -984,7 +1005,9 @@ pub(super) fn apply_hits(
                 burst.dot_dur = 5. * (1. + stats.combat.duration);
                 pending.0.push((run.elapsed, burst));
             }
-            en.dots.clear();
+            if !en.orb() && !en.dots.is_empty() {
+                infections.push((pos, std::mem::take(&mut en.dots)));
+            }
             enemies::mark_dying(commands, e);
             if en.orb() {
                 return;
@@ -1032,6 +1055,7 @@ pub(super) fn apply_hits(
                     let mut spread = Hit::direct(styles::IGNITE, e, 0., false);
                     spread.secondary = true;
                     spread.dot = d.dps;
+                    spread.dot_unit = d.unit;
                     spread.dot_dur = d.left.max(2.);
                     spread.splash = 8. * stats.area;
                     triggers.push((now, spread));
@@ -1088,9 +1112,19 @@ pub(super) fn apply_hits(
             en.add_dot(enemies::Dot {
                 spell: h.spell,
                 dps: h.dot,
+                unit: h.dot_unit,
                 left: h.dot_dur,
                 tick: stats.combat.period(),
             });
+            if evolved && h.spell == styles::PAIN {
+                en.add_dot(enemies::Dot {
+                    spell: styles::TOUCH,
+                    dps: h.dot * styles::TOUCH_POWER,
+                    unit: 0.,
+                    left: h.dot_dur,
+                    tick: stats.combat.period(),
+                });
+            }
         }
         if primary == Spec::Balance && h.spell == 5570 {
             en.weaken = 0.72;
@@ -1129,6 +1163,8 @@ pub(super) fn apply_hits(
             continue;
         }
         let mut dealt = 0.0;
+        let mut ordinary = 0.;
+        let important = en.boss || en.orb();
         let hp = en.hp;
         let mut elite = stats.combat.against(en.elite || en.boss);
         if en.dots.iter().any(|d| d.tick - dt.min(d.left) <= 0.0001) {
@@ -1144,12 +1180,36 @@ pub(super) fn apply_hits(
             d.left -= dt;
             while d.tick <= 0.0001 && dealt < hp {
                 d.tick += stats.combat.period() / if d.spell == styles::POISON { 3. } else { 1. };
-                let (power, crit) = periodic(&mut rng, &stats, d.spell, d.dps * elite);
-                run.record_damage(d.spell, power.min(hp - dealt), crit);
-                if primary == Spec::Shadow {
-                    if let Some(power) = run.shadow.release(d.spell, crit) {
+                let shadow = primary == Spec::Shadow && styles::shadow_dot(d.spell);
+                let mut tick_stats = stats;
+                if shadow && empowered {
+                    tick_stats.crit += 0.15;
+                }
+                let (power, crit) = periodic(&mut rng, &tick_stats, d.spell, d.dps * elite);
+                let effective = power.min(hp - dealt);
+                run.record_damage(d.spell, effective, crit);
+                if shadow {
+                    if d.spell == styles::TOUCH {
+                        run.hp = (run.hp + effective * styles::TOUCH_DRAIN).min(stats.max_hp);
+                    }
+                    if let Some(power) = run.shadow.release(d.spell, crit, empowered) {
                         run.projections.push((e, power));
                     }
+                    if feedback.show(important, crit || power >= 450.) {
+                        fx.number(
+                            e,
+                            power,
+                            crit,
+                            if d.spell == styles::PAIN {
+                                styles::SHADOW_COLOR
+                            } else {
+                                0xFFE7_ACFF
+                            },
+                        );
+                    }
+                } else {
+                    ordinary += power;
+                    critical |= crit;
                 }
                 if eclipse && !star && d.spell == 8921 {
                     star = true;
@@ -1160,7 +1220,6 @@ pub(super) fn apply_hits(
                     triggers.push((now + 0.15, starfall));
                 }
                 dealt += power;
-                critical |= crit;
             }
         }
         en.dots.retain(|d| d.left > 0.0);
@@ -1171,14 +1230,32 @@ pub(super) fn apply_hits(
             if !run.training {
                 en.hp -= dealt;
             }
-            if feedback.show(en.boss || en.orb(), critical || dealt >= 450.) {
-                fx.number(e, dealt, critical, COLOR_SPELL);
+            if ordinary > 0. && feedback.show(important, critical || ordinary >= 450.) {
+                fx.number(e, ordinary, critical, COLOR_SPELL);
             }
             if en.hp <= 0.0 {
                 kill(&mut commands, &mut run, e, tf.translation, &mut en);
                 units::kill_unit(&mut store);
                 marks.clear();
                 marks.flush(e, guid.0, &mut store, &mut fields);
+            }
+        }
+    }
+    // Resolve after *all* direct and periodic deaths in this frame. A single
+    // recipient conserves the pool, avoids recursive proc chains and prevents
+    // an about-to-die neighbour from swallowing the transfer.
+    for (pos, dots) in infections {
+        let recipient = enemies
+            .iter()
+            .filter(|(_, _, _, en, ..)| !en.dead && !en.orb() && en.hp > 0.)
+            .map(|(id, _, tf, ..)| (id, flat(tf.translation - pos).length_squared()))
+            .filter(|(_, sq)| *sq <= 7.5 * 7.5)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        if let Some((id, _)) = recipient {
+            let (_, _, _, mut en, ..) = enemies.get_mut(id).unwrap();
+            for mut d in dots {
+                d.left = 5.;
+                en.add_dot(d);
             }
         }
     }

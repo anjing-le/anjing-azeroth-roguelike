@@ -57,6 +57,9 @@ impl Build {
     fn has(&self, spec: Spec, threshold: u8) -> bool {
         self.points[spec as usize] >= threshold
     }
+    pub(in crate::survivors) fn empowered_shades(&self) -> bool {
+        self.has(Shadow, 20)
+    }
     fn due(&mut self, s: Spec, n: u8, now: f32, cooldown: f32) -> bool {
         if !self.has(s, n) {
             return false;
@@ -334,13 +337,13 @@ pub(in crate::survivors) fn impact(
     }
     if h.damage > 0. {
         let (frac, secs) = if t.has(Fire, 10) && belongs(Fire, key) {
-            (if h.crit { 0.35 } else { 0.15 }, 3.)
+            (if h.crit { 0.35 } else { 0.15 }, 4.)
         } else if t.has(Arms, 10) && h.crit {
             (0.20, 4.)
         } else if t.has(Marksman, 10) && h.crit {
             (0.25, 4.)
         } else if t.has(Assassin, 10) {
-            (0.22, 3.)
+            (0.22, 4.)
         } else if t.has(Holy, 20) && belongs(Holy, key) {
             (0.25, 4.)
         } else if t.has(Feral, 10) && distance <= 8. {
@@ -363,6 +366,7 @@ pub(in crate::survivors) fn impact(
             };
             e.add_dot(enemies::Dot {
                 spell,
+                unit: 0.,
                 dps: h.damage * frac * factor,
                 left: secs * (1. + combat.duration),
                 tick: combat.period() / if poison { 3. } else { 1. },
@@ -985,7 +989,7 @@ pub(in crate::survivors) fn summon_tick(
             Beast => {
                 if t.has(Beast, 20) {
                     h.dot = damage * 0.25;
-                    h.dot_dur = 3. * (1. + stats.combat.duration);
+                    h.dot_dur = 4. * (1. + stats.combat.duration);
                 }
                 if t.has(Beast, 30) {
                     h.splash = 4.;

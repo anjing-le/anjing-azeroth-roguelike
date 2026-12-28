@@ -3,7 +3,7 @@ use super::{
     abilities::{Hit, PendingHits},
     enemies::Enemy,
     hero::Hero,
-    styles::SHADE,
+    styles::{SHADE, SHADOW_BLAST, SHADOW_COLOR},
     units::{self, Fx},
     Run, RunEntity,
 };
@@ -127,13 +127,14 @@ pub(super) fn travel(
         };
         f.target = target;
         let offset = tf.translation - body.translation;
-        let step = 44. * time.delta_secs();
+        let step = 68. * time.delta_secs();
         if offset.length() <= step + en.radius || now >= f.expires {
             let mut h = Hit::direct(SHADE, target, f.power, false);
             h.secondary = true;
-            h.color = units::COLOR_SPELL;
+            h.color = SHADOW_COLOR;
+            h.splash = 4.5;
             pending.0.push((now, h));
-            fx.impact(target, 8092);
+            fx.impact(target, SHADOW_BLAST);
             commands.entity(id).try_despawn();
         } else {
             body.translation += offset.normalize_or_zero() * step;

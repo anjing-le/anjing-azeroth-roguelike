@@ -154,6 +154,10 @@ fn pain_crits_spawn_a_settled_player_clone_that_tracks_and_strikes_once() {
     assert_eq!(run.by_spell[&PAIN].crits, 1);
     assert_eq!(run.projections.len(), 1);
     let expected = run.by_spell[&PAIN].total;
+    let released = run.projections[0].1;
+    // Other legacy spells may land on either side of Pain's tick.
+    assert!(released >= expected as f32 * 0.82 * 2. - 0.001);
+    assert!((released / 2. + run.shadow.stored - run.damage_done as f32 * 0.82).abs() < 0.001);
     let dot = app
         .world()
         .get::<Enemy>(target)
@@ -203,7 +207,7 @@ fn pain_crits_spawn_a_settled_player_clone_that_tracks_and_strikes_once() {
             .get::<Transform>(ghost)
             .unwrap()
             .translation
-            .distance(Vec3::Z * 2.2)
+            .distance(Vec3::Z * 3.4)
             < 0.001
     );
     for _ in 0..6 {
@@ -212,8 +216,130 @@ fn pain_crits_spawn_a_settled_player_clone_that_tracks_and_strikes_once() {
     assert!(app.world().get_entity(ghost).is_err());
     let run = app.world().resource::<Run>();
     assert_eq!(run.by_spell[&SHADE].hits, 1);
-    let fraction = run.by_spell[&SHADE].total / run.damage_done;
-    assert!((0.4..=0.5).contains(&fraction), "{fraction}");
+    assert_eq!(run.by_spell[&SHADE].total, f64::from(released));
+}
+
+#[test]
+fn direct_and_tick_deaths_transfer_to_the_nearest_survivor_once_with_a_bounded_pool() {
+    use crate::survivors::enemies::Dot;
+    let mut app = battle(Run::default());
+    app.add_systems(Update, apply_hits);
+    let [a, b, orb, boss, far] =
+        [0., 0.5, 1., 7.5, 15.1].map(|x| enemy(&mut app, Vec3::X * x, Rank::Normal));
+    let w = app.world_mut();
+    w.get_mut::<Enemy>(orb).unwrap().def = &enemies::ORB;
+    w.get_mut::<Enemy>(boss).unwrap().boss = true;
+    let cast = Dot {
+        spell: 172,
+        dps: 50.,
+        unit: 0.,
+        tick: 0.2,
+        left: 1.,
+    };
+    for e in [a, b] {
+        let mut en = w.get_mut::<Enemy>(e).unwrap();
+        en.hp = 10.;
+        en.add_dot(cast.clone());
+    }
+    w.get_mut::<Enemy>(b).unwrap().dots[0].tick = 0.01;
+    w.get_mut::<Enemy>(boss).unwrap().add_dot(Dot {
+        spell: 8921,
+        ..cast.clone()
+    });
+    w.write_message(Hit::direct(133, a, 20., false));
+    advance(&mut app, 0.05);
+    let w = app.world_mut();
+    assert_eq!(w.resource::<Run>().kills, 2);
+    for e in [a, b, orb, far] {
+        assert!(w.get::<Enemy>(e).unwrap().dots.is_empty());
+    }
+    let mut en = w.get_mut::<Enemy>(boss).unwrap();
+    assert_eq!(en.dots.len(), 2);
+    let inherited = en.dots[1].clone();
+    assert_eq!(
+        (
+            inherited.spell,
+            inherited.dps,
+            inherited.left,
+            inherited.unit
+        ),
+        (172, 100., 5., 50.)
+    );
+    assert_eq!(inherited.tick, 0.2);
+    for _ in 0..64 {
+        en.add_dot(inherited.clone());
+    }
+    assert_eq!(en.dots[1].dps, 400.);
+    w.write_message(Hit::direct(133, boss, 10001., false));
+    advance(&mut app, 0.05);
+    assert!(app.world().get::<Enemy>(far).unwrap().dots.is_empty());
+}
+
+#[test]
+fn shadow_evolves_in_one_slot_with_full_per_target_ticks_life_drain_and_two_crit_procs() {
+    use crate::survivors::styles::{PAIN, TOUCH, TOUCH_DRAIN, TOUCH_POWER};
+    let mut r = branch(Spec::Shadow, &["shadow_word_pain"]);
+    r.hp = 1.;
+    r.bonuses.crit = 1.;
+    assert_eq!(r.pool()[0], "shadow_word_pain");
+    assert!(!r.pool().contains(&"devouring_plague"));
+    for def in data::ABILITIES
+        .iter()
+        .filter(|d| d.dot > 0. && d.duration > 0.)
+    {
+        assert!((4. ..=6.).contains(&def.duration), "{}", def.key);
+    }
+    let (mut count, mut dps) = (0, 0.);
+    for rank in 1..=data::MAX_ABILITY_LEVEL {
+        r.abilities[0].level = rank;
+        let o = &r.abilities[0];
+        let p = Params::for_owned(o, &r.stats(), &r.bonuses);
+        assert!(p.dot > dps && p.count > count && (4. ..=6.).contains(&p.duration));
+        assert_eq!(r.evolved_pain(o.def, rank), rank == data::MAX_ABILITY_LEVEL);
+        (count, dps) = (p.count, p.dot);
+    }
+    let period = r.stats().combat.period();
+    let mut app = battle(r);
+    app.add_systems(Update, (cast_abilities, apply_hits).chain());
+    let targets = [1., 2.].map(|x| enemy(&mut app, Vec3::X * x, Rank::Normal));
+    for _ in 0..(period / 0.05).ceil() as u32 {
+        advance(&mut app, 0.05);
+    }
+    for id in targets {
+        let dots = &app.world().get::<Enemy>(id).unwrap().dots;
+        assert_eq!(dots.len(), 2);
+        assert_eq!(dots[0].dps, dps);
+        assert_eq!(dots[1].dps, dps * TOUCH_POWER);
+    }
+    let r = app.world().resource::<Run>();
+    assert_eq!(r.abilities.len(), 1);
+    assert_eq!(r.by_spell[&PAIN].crits, 2);
+    assert_eq!(r.by_spell[&TOUCH].crits, 2);
+    assert_eq!(r.projections.len(), 4);
+    assert!((r.hp - (1. + r.by_spell[&TOUCH].total as f32 * TOUCH_DRAIN)).abs() < 0.001);
+}
+
+#[test]
+fn apparition_blast_hits_the_four_and_a_half_yard_boundary_without_recursive_damage() {
+    use crate::survivors::{apparitions, styles::SHADE};
+    let mut app = battle(branch(Spec::Shadow, &[]));
+    app.add_systems(Update, (apparitions::travel, apply_hits).chain());
+    let [center, edge, outside] =
+        [1., 5.5, 5.51].map(|x| enemy(&mut app, Vec3::X * x, Rank::Normal));
+    app.world_mut()
+        .resource_mut::<Run>()
+        .projections
+        .push((center, 100.));
+    for _ in 0..3 {
+        advance(&mut app, 0.05);
+    }
+    let w = app.world();
+    assert_eq!(w.get::<Enemy>(center).unwrap().hp, 9900.);
+    assert_eq!(w.get::<Enemy>(edge).unwrap().hp, 9930.);
+    assert_eq!(w.get::<Enemy>(outside).unwrap().hp, 10000.);
+    let r = w.resource::<Run>();
+    assert_eq!(r.by_spell[&SHADE].hits, 2);
+    assert!(r.projections.is_empty() && r.shadow.stored == 0.);
 }
 
 #[test]
@@ -247,7 +373,8 @@ fn assassination_ticks_then_eviscerate_detonates_a_four_second_poison_pool() {
             .write_message(Hit::direct(53, e, 10., false));
     }
     advance(&mut app, 0.35);
-    assert_eq!(app.world().resource::<Run>().by_spell[&POISON].hits, 3);
+    // Three applications share a single tick timer and a single damage number.
+    assert_eq!(app.world().resource::<Run>().by_spell[&POISON].hits, 1);
     app.world_mut()
         .write_message(Hit::direct(2098, e, 42., false));
     advance(&mut app, 0.05);

@@ -375,6 +375,9 @@ impl Owned {
         math::cadence(self.base_cooldown(), stats.haste).0
     }
     pub fn count(&self) -> u32 {
+        if self.def.spell == styles::PAIN {
+            return self.def.count + u32::from(self.level.saturating_sub(1));
+        }
         let extra = [3u8, 5, 7].iter().filter(|&&l| self.level >= l).count() as u32;
         self.def.count + extra
     }
@@ -667,6 +670,12 @@ impl Default for Run {
 }
 
 impl Run {
+    fn evolved_pain(&self, def: &AbilityDef, rank: u8) -> bool {
+        def.spell == styles::PAIN
+            && rank >= data::MAX_ABILITY_LEVEL
+            && self.primary() == talents::Spec::Shadow
+    }
+
     fn primary(&self) -> talents::Spec {
         draft::main_spec(
             self.class.id,

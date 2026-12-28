@@ -234,6 +234,7 @@ fn dummy() -> Enemy {
         weaken: 1.,
         weaken_t: 0.,
         dots: vec![Dot {
+            unit: 0.,
             spell: 116,
             dps: 1.,
             left: 2.,

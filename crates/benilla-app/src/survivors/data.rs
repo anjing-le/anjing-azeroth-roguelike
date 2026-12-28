@@ -82,6 +82,8 @@ pub(crate) struct AbilityDef {
     pub damage: f32,
     /// Damage over time, per second, for `duration`.
     pub dot: f32,
+    /// Compress flat periodic bonuses along with the original cast budget.
+    pub dot_flat: f32,
     pub cooldown: f32,
     pub range: f32,
     /// Splash for single hits, area for the area kinds, the jump for a chain.
@@ -105,6 +107,7 @@ const fn ab(key: &'static str, spell: u32, kind: Kind) -> AbilityDef {
         kind,
         damage: 0.0,
         dot: 0.0,
+        dot_flat: 1.,
         cooldown: 2.0,
         range: 20.0,
         radius: 0.0,
@@ -117,9 +120,23 @@ const fn ab(key: &'static str, spell: u32, kind: Kind) -> AbilityDef {
     }
 }
 
+// Preserve the damage budget of the original long casts (including flat
+// bonuses). Zero-duration traps use a separate five-second burn on detonation.
+const fn short_dot(mut d: AbilityDef) -> AbilityDef {
+    if d.dot > 0. && d.duration > 6. {
+        d.dot_flat = d.duration / 5.;
+        d.dot *= d.dot_flat;
+        d.duration = 5.;
+    }
+    if d.dot > 0. && d.duration > 0. && d.duration < 4. {
+        d.duration = 4.;
+    }
+    d
+}
+
 macro_rules! ability {
     ($key:literal, $spell:literal, $kind:ident { $($f:ident: $v:expr),* $(,)? }) => {
-        AbilityDef { $($f: $v,)* ..ab($key, $spell, Kind::$kind) }
+        short_dot(AbilityDef { $($f: $v,)* ..ab($key, $spell, Kind::$kind) })
     };
 }
 
@@ -404,11 +421,11 @@ pub(crate) static ABILITIES: &[AbilityDef] = &[
         "shadow_word_pain",
         589,
         Dot {
-            dot: 4.0,
-            cooldown: 3.0,
-            range: 18.0,
+            dot: 11.0,
+            cooldown: 2.6,
+            range: 22.0,
             count: 3,
-            duration: 9.0
+            duration: 5.0
         }
     ),
     ability!(

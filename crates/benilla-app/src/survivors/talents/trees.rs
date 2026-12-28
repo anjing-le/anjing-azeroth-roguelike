@@ -50,7 +50,7 @@ pub(super) const TREES: &[Branch; 27] = &[
         Milestone { name: ("Arcane Power", "奥术强化"), effect: ("Every 16s gain 50% damage and 15% haste for 6s.", "每16秒强化6秒，伤害提高50%，急速提高15%。") },
     ]},
     Branch { spec: Spec::Fire, tab: 41, zh: "火焰", spells: &["fireball","flamestrike","fire_blast","blast_wave","pyroblast"], milestones: [
-        Milestone { name: ("Ignite", "点燃"), effect: ("Fire hits pool their burn over 3s. Pyroblast doubles it. Fire Blast spreads it.", "火焰伤害积累 3 秒点燃池，炎爆术点燃翻倍，火焰冲击扩散。") },
+        Milestone { name: ("Ignite", "点燃"), effect: ("Fire hits pool their burn over 4s. Pyroblast doubles it. Fire Blast spreads it.", "火焰伤害积累 4 秒点燃池，炎爆术点燃翻倍，火焰冲击扩散。") },
         Milestone { name: ("Hot Streak", "法术连击"), effect: ("Two consecutive crits or five fire casts launch a free Pyroblast at the strongest foe.", "连续两次暴击或累计5次火焰施法，免费向强敌发射炎爆术。") },
         Milestone { name: ("Fire Impact", "火焰冲撞"), effect: ("Every 8s stun nearby foes for 2s and leave a 4s Flamestrike.", "每8秒在目标脚下引爆，眩晕2秒并留下4秒烈焰风暴。") },
     ]},
@@ -119,7 +119,7 @@ pub(super) const TREES: &[Branch; 27] = &[
         Milestone { name: ("Preparation", "伺机待发"), effect: ("Every 12s reset your automatic defense and cut cooldowns by 2s.", "每12秒刷新自动防御技能，并使所有技能冷却缩短2秒。") },
         Milestone { name: ("Shadow Dance", "暗影之舞"), effect: ("Every 12s push back and slow nearby foes, take 70% less damage and run 40% faster for 3s. +50% damage for 5s.", "每12秒消失，击退减速近敌，减伤70%、加速40%持续3秒，伤害提高50%持续5秒。") },
     ]},
-    Branch { spec: Spec::Discipline, tab: 201, zh: "戒律", spells: &["power_word_shield","psychic_scream","flash_heal"], milestones: [
+    Branch { spec: Spec::Discipline, tab: 201, zh: "戒律", spells: &["power_word_shield","psychic_scream","flash_heal","devouring_plague"], milestones: [
         Milestone { name: ("Divine Aegis", "神圣庇护"), effect: ("Crits shield for 20% of damage, stacking to 30% of max health.", "暴击时获得相当于伤害20%的护盾，最多叠加至生命的30%。") },
         Milestone { name: ("Rapture", "全神贯注"), effect: ("A broken shield heals 8% and cuts all cooldowns by 2s.", "护盾被击破时恢复8%生命并缩短所有冷却2秒。") },
         Milestone { name: ("Penance", "苦修"), effect: ("Every 5s channel three bolts at the strongest foe, draining 15% each.", "每5秒对强敌连射3道圣光，每道吸血15%。") },
@@ -129,9 +129,9 @@ pub(super) const TREES: &[Branch; 27] = &[
         Milestone { name: ("Purifying Fire", "净化之焰"), effect: ("Holy spells scorch enemies for 4s.", "神圣技能命中后灼烧敌人4秒。") },
         Milestone { name: ("Chastise", "惩戒"), effect: ("Every 5s smite the three strongest foes, stunning them for 2s.", "每5秒以圣火击晕最强的3个敌人2秒。") },
     ]},
-    Branch { spec: Spec::Shadow, tab: 203, zh: "暗影", spells: &["shadow_word_pain","mind_blast","mind_flay","devouring_plague"], milestones: [
+    Branch { spec: Spec::Shadow, tab: 203, zh: "暗影", spells: &["shadow_word_pain","mind_blast","mind_flay"], milestones: [
         Milestone { name: ("Shadow Weaving", "暗影之波"), effect: ("Shadow attacks expose foes for 5s, increasing damage taken by 20%.", "暗影攻击使敌人易伤5秒，承受伤害提高20%。") },
-        Milestone { name: ("Shadowy Apparition", "暗影幻灵"), effect: ("Pain crits launch homing apparitions. +15% crit and +30% tick speed.", "痛的暴击召唤高速幻灵。暴击率提高 15%，持续伤害跳速提高 30%。") },
+        Milestone { name: ("Shadowy Apparition", "暗影幻灵"), effect: ("+15% crit, +15% more for Pain and Touch, +30% tick speed. Their crits always launch a stronger apparition that bursts within 4.5 yd.", "暴击+15%，痛和触另加15%，跳速+30%。两者暴击必出强化幻灵，撞击时引爆4.5码暗影伤害。") },
         Milestone { name: ("Shadowform", "暗影形态"), effect: ("Shadow spells gain 50% power. Drain 4% of all direct damage.", "暗影技能强度提高50%，所有直接伤害吸血4%。") },
     ]},
     Branch { spec: Spec::Elemental, tab: 261, zh: "元素", spells: &["lightning_bolt","chain_lightning","flame_shock","fire_nova_totem"], milestones: [
