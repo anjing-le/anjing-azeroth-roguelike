@@ -812,14 +812,14 @@ pub(super) fn drop_loot(
     for d in drops.read() {
         xp = xp.saturating_add(d.xp);
         if d.elite && super::rare::index(d.name).is_some() {
-            super::rare::reward(&mut run, &mut account);
+            super::rare::reward(&mut run);
         }
         if d.name == super::events::THIEF.name {
-            run.coins(&mut account, 175);
+            run.coins(175);
             run.events.escape = 0.;
             let necklace = rng.f32() < 0.35;
             if super::gear::draw(&mut run, &mut account, &mut rng, necklace).is_none() {
-                run.coins(&mut account, 100);
+                run.coins(100);
             }
         }
         if !d.boss {
@@ -956,7 +956,7 @@ pub(super) fn collect_gems(
         if dist < 0.9 {
             match g.kind {
                 GemKind::Gold(n) => {
-                    run.coins(&mut account, u64::from(n));
+                    run.coins(u64::from(n));
                 }
                 GemKind::Heal(hp) => run.hp = (run.hp + hp).min(stats.max_hp),
                 GemKind::Relic(necklace) => {

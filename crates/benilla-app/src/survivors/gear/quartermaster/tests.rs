@@ -12,6 +12,42 @@ fn no_write(_: &AccountSave) -> io::Result<()> {
 }
 
 #[test]
+fn tome_price_is_cubic_and_failed_or_replayed_orders_never_debit() {
+    let mut a = AccountSave {
+        gold: 500_000,
+        ..default()
+    };
+    assert_eq!([0, 1, 2, 3].map(Tome::price), [5000, 40000, 135000, 320000]);
+    assert!(Tome::price(u16::MAX) > Tome::price(u16::MAX - 1));
+    let items = stock(&a, Group::Tomes, 0);
+    assert_eq!(items.len(), 5);
+    for product in items {
+        let o = Order { class: 0, product };
+        let before = a.clone();
+        assert_eq!(
+            o.buy(&mut a, |_| Err(io::Error::other("full"))),
+            Err(Failure::Save)
+        );
+        assert_eq!(before, a);
+        o.buy(&mut a, |_| Ok(())).unwrap();
+        assert_eq!(o.buy(&mut a, no_write), Err(Failure::Unavailable));
+        assert_eq!(a.gold, before.gold - 5000);
+    }
+    let code = save_code::encode_account(&a).unwrap();
+    let mut a = save_code::decode_account(&code).unwrap();
+    a.active_class = 6;
+    assert_eq!(a.tomes, [1; 5]);
+    let o = order(&a, Group::Tomes);
+    assert_eq!(o.product.price(), 40_000);
+    a.gold = 39_999;
+    assert_eq!(o.buy(&mut a, no_write), Err(Failure::Short(1)));
+    assert_eq!(a.tomes, [1; 5]);
+    assert_eq!(a.gold, 39_999);
+    a.tomes = [u16::MAX; 5];
+    assert!(stock(&a, Group::Tomes, 0).is_empty());
+}
+
+#[test]
 fn stock_matches_class_sources_and_ownership_including_mount_restrictions() {
     let mut a = AccountSave::default();
     assert!(ARMOR_GOLD.windows(2).all(|p| p[0] < p[1]));

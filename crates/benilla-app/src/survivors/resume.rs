@@ -106,9 +106,6 @@ struct Snapshot {
     #[serde(default)]
     jump: [f32; 2],
     run: Run,
-    // The account was durably flushed before writing this snapshot. Its gold
-    // is authoritative (lobby purchases while away must survive a resume).
-    gold: u64,
     gear_misses: HashMap<String, u32>,
     rng: u64,
     player: [f32; 3],
@@ -480,7 +477,6 @@ impl Field<'_, '_> {
             origin: Some(data::MAPS[r.arena_index()].center),
             jump: [body.vy, body.air],
             run: r.clone(),
-            gold: a.gold,
             gear_misses: a.gear_misses.clone(),
             rng: self.rng.0,
             player: tf.translation.to_array(),

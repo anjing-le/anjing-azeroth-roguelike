@@ -1312,7 +1312,7 @@ fn account_caption(t: Theme, a: &AccountSave) -> String {
         "{who}   ·   {}   ·   {} {}",
         t.lang.class(&data::CLASSES[a.active_class]),
         a.gold,
-        t.t("gold", "金币")
+        t.t("expedition coins", "远征币")
     )
 }
 

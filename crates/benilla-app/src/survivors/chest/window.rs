@@ -117,7 +117,7 @@ fn describe(prize: Prize, r: &Run, a: &AccountSave, l: Locale) -> Row {
     let (title, note, tint, art) = match prize {
         Prize::Coins => (
             format!("{} {}", endgame::purse_gold(r), l.text("gold", "金币")),
-            l.text("Shared gold and boss marks", "账号共享金币 · 首领印记")
+            l.text("Run gold and boss marks", "局内金币 · 首领印记")
                 .into(),
             GOLD,
             Art::Coins,
@@ -576,11 +576,13 @@ mod tests {
         interact(&mut a, coins, Interaction::Pressed);
         interact(&mut a, coins, Interaction::Hovered);
         assert!(a.world().get_entity(coins).is_err());
-        assert_eq!(a.world().resource::<AccountSave>().gold, 55);
+        assert_eq!(a.world().resource::<AccountSave>().gold, 0);
+        assert_eq!(a.world().resource::<Run>().run_gold, 55);
         let mount = row(&mut a, Prize::Mount(4));
         interact(&mut a, mount, Interaction::Pressed);
         interact(&mut a, mount, Interaction::Hovered);
-        assert_eq!(a.world().resource::<AccountSave>().gold, 55);
+        assert_eq!(a.world().resource::<AccountSave>().gold, 0);
+        assert_eq!(a.world().resource::<Run>().run_gold, 55);
         assert!(a.world().resource::<AccountSave>().mounts.owns(4));
         assert!(matches!(
             *a.world().resource::<NextState<Phase>>(),

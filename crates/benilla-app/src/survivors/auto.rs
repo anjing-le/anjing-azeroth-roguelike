@@ -337,7 +337,7 @@ pub(super) fn drive(
                 auto.capture_once(&mut commands, "over".into());
             }
             if auto.trial != Trial::Off && auto.wait > 2.2 {
-                info!("survivors auto: settled victory={} bosses={} regions={} floor={} packs={} gold={} marks={} earned_xp={} pets={} queue={}/{}",run.won,run.boss_kills,run.journey.regions,run.journey.floor,run.journey.packs,run.journey.gold,run.journey.marks,run.journey.floor_xp,run.journey.pet_pickups,run.pending_levels,run.pending_chests);
+                info!("survivors auto: settled victory={} bosses={} regions={} floor={} packs={} gold={} marks={} earned_xp={} pets={} queue={}/{}",run.won,run.boss_kills,run.journey.regions,run.journey.floor,run.journey.packs,run.run_gold,run.journey.marks,run.journey.floor_xp,run.journey.pet_pickups,run.pending_levels,run.pending_chests);
                 exit.write(AppExit::Success);
             } else if auto.wait > 6.0 {
                 next.set(Phase::Menu);

@@ -38,7 +38,11 @@ pub(super) struct Journey {
     pub sent: bool,
     pub remaining: u8,
     pub marks: u64,
-    pub gold: u64,
+    #[serde(default)]
+    pub defeated_floors: u32,
+    /// Lock the premium at the difficulty actually beaten before crossing a portal.
+    #[serde(default)]
+    completed_bonus: u64,
     pub regions: u32,
     pub floor_xp: u32,
     pub pet_pickups: u32,
@@ -63,9 +67,11 @@ impl Run {
         }
         rules
     }
-    pub(super) fn coins(&mut self, a: &mut AccountSave, n: u64) {
-        self.journey.gold = self.journey.gold.saturating_add(n);
-        a.gold = a.gold.saturating_add(n);
+    pub(super) fn coins(&mut self, n: u64) {
+        if self.training || self.settlement.is_some() {
+            return;
+        }
+        self.run_gold = self.run_gold.saturating_add(n);
     }
     fn earn_marks(&mut self, a: &mut AccountSave, n: u32) {
         let gain = (n as f32 * self.difficulty.marks()).round() as u64;
@@ -74,7 +80,64 @@ impl Run {
     }
 }
 
+/// Only completed encounters create permanent value. A new endless wave
+/// is not a victory, and re-entering the result screen cannot pay twice.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Settlement {
+    pub progress: u64,
+    pub endless: u64,
+    pub converted: u64,
+}
+impl Settlement {
+    pub fn total(self) -> u64 {
+        self.progress
+            .saturating_add(self.endless)
+            .saturating_add(self.converted)
+    }
+}
+impl Run {
+    fn region_bonus(&self) -> u64 {
+        let bosses = u64::from(self.boss_kills.saturating_sub(self.journey.boss_start));
+        let rate = [0, 25, 60, 100, 150, 225][self.difficulty.rank() as usize];
+        (12 * bosses + 100 * u64::from(self.journey.cleared)) * rate / 100
+    }
+
+    pub(super) fn payout(&self) -> Settlement {
+        if self.training {
+            return Settlement::default();
+        }
+        let bosses = u64::from(self.boss_kills);
+        let clears = u64::from(self.journey.regions);
+        let floors = u64::from(self.journey.defeated_floors);
+        // A tier every three completed floors, bounded marginal bonus.
+        let endless = floors * 30
+            + (1..=10)
+                .map(|i| floors.saturating_sub(i * 3) * 12)
+                .sum::<u64>();
+        let cap = (bosses * 18 + clears * 35 + floors * 12).min(120);
+        Settlement {
+            progress: (12 * bosses + 100 * clears + self.region_bonus())
+                .saturating_add(self.journey.completed_bonus),
+            endless,
+            converted: ((60. * (self.run_gold as f64 / 120.).ln_1p()).floor() as u64).min(cap),
+        }
+    }
+
+    fn settle(&mut self, a: &mut AccountSave) {
+        if self.training || self.settlement.is_some() {
+            return;
+        }
+        let payout = self.payout();
+        a.gold = a.gold.saturating_add(payout.total());
+        self.settlement = Some(payout);
+    }
+}
+fn settle(mut run: ResMut<Run>, mut a: ResMut<AccountSave>) {
+    run.settle(&mut a);
+}
+
 pub(super) fn plugin(app: &mut App) {
+    app.add_systems(OnEnter(Phase::GameOver), settle);
     app.add_systems(OnEnter(Phase::Cleared), (super::pause, show_choice))
         .add_systems(OnExit(Phase::Cleared), remove_overlay)
         .add_systems(OnEnter(Phase::Portal), (super::unpause, open_gate))
@@ -119,7 +182,7 @@ fn extract(
     next.set(Phase::GameOver);
     info!(
         "survivors: extraction floor {} gold={} marks={} XP={}",
-        r.journey.floor, r.journey.gold, r.journey.marks, r.journey.floor_xp
+        r.journey.floor, r.run_gold, r.journey.marks, r.journey.floor_xp
     );
 }
 
@@ -127,7 +190,7 @@ fn opened(r: &mut Run, a: &mut AccountSave, event: &BossChestOpened) {
     let z = r.journey.zone;
     if r.journey.hall == Some(event.map) {
         r.earn_marks(a, 12);
-        r.coins(a, 55);
+        r.coins(55);
         return;
     }
     if zones::index(event.map) != Some(z) {
@@ -135,7 +198,7 @@ fn opened(r: &mut Run, a: &mut AccountSave, event: &BossChestOpened) {
     }
     if ZONES[z].bosses[..4].iter().any(|b| b.0 == event.boss) {
         r.earn_marks(a, 4);
-        r.coins(a, 15);
+        r.coins(15);
     }
 }
 
@@ -154,7 +217,7 @@ pub(super) fn purse_gold(r: &Run) -> u64 {
 /// The purse is a row like any other. Continuing to another floor must not
 /// award the floor a second time, and extracting must not forfeit its bonus.
 pub(super) fn claim_purse(r: &mut Run, a: &mut AccountSave) {
-    r.coins(a, 55);
+    r.coins(55);
     r.earn_marks(a, 12);
     award_floor(r, a);
 }
@@ -198,10 +261,11 @@ pub(super) fn after_offers(r: &Run) -> Phase {
 fn award_floor(r: &mut Run, a: &mut AccountSave) {
     let f = r.journey.floor;
     if f > 0 {
+        r.journey.defeated_floors = r.journey.defeated_floors.saturating_add(1);
         let xp = ((120. + 20. * f as f32) * r.difficulty.drops()).round() as u32;
         talents::award(a, xp);
         r.journey.floor_xp = r.journey.floor_xp.saturating_add(xp);
-        r.coins(a, floor_gold(f));
+        r.coins(floor_gold(f));
         r.earn_marks(a, 10 + 2 * f.min(1000));
     }
 }
@@ -217,7 +281,7 @@ pub(super) fn next_floor(r: &mut Run, a: &mut AccountSave) {
     r.banners.push_front((Notice::Floor(n), 2.2));
     info!(
         "survivors: floor {n}, gold={} marks={} floor_xp={}",
-        r.journey.gold, r.journey.marks, r.journey.floor_xp
+        r.run_gold, r.journey.marks, r.journey.floor_xp
     );
 }
 
@@ -241,7 +305,9 @@ pub(super) fn rounds(
     }
     if r.journey.remaining == 0 || r.elapsed - r.journey.floor_began >= FLOOR_SECONDS {
         let before = r.rules();
-        award_floor(&mut r, &mut a);
+        if r.journey.remaining == 0 {
+            award_floor(&mut r, &mut a);
+        }
         next_floor(&mut r, &mut a);
         let after = r.rules();
         // Carry over the current wave at the new floor's strength. Preserve
@@ -407,12 +473,17 @@ fn show_choice(
                     p,
                     at(20., 124., 626., 24.),
                     format!(
-                        "{}   +{} {}     ·     +{} {}",
-                        t.t("Banked", "已入账"),
-                        r.journey.gold,
-                        t.t("gold", "金币"),
+                        "{} {}   ·   +{} {}   ·   {} {}",
+                        r.run_gold,
+                        t.t("run gold", "局内金币"),
                         r.journey.marks,
-                        t.t("marks", "印记")
+                        t.t("marks", "印记"),
+                        t.t("Settle now", "现在结算可得"),
+                        format!(
+                            "{} {}",
+                            r.payout().total(),
+                            t.t("expedition coins", "远征币")
+                        )
                     ),
                     17.,
                     GREEN,
@@ -656,6 +727,7 @@ fn travel(
     sel.stage = sel.map;
     sel.version += 1;
     a.active_map = sel.map;
+    r.journey.completed_bonus = r.journey.completed_bonus.saturating_add(r.region_bonus());
     if !r.difficulty.playable(&a, z) {
         r.difficulty = default();
     }
@@ -696,6 +768,85 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_afk_income_bounded_log_conversion_and_once_only_settlement() {
+        let mut r = Run {
+            elapsed: 60_000.,
+            kills: 200000,
+            ..default()
+        };
+        r.coins(u64::MAX);
+        r.coins(1);
+        assert_eq!(r.payout(), Settlement::default());
+        r.boss_kills = 1;
+        assert_eq!(
+            r.payout(),
+            Settlement {
+                progress: 12,
+                endless: 0,
+                converted: 18
+            }
+        );
+        r.boss_kills = 5;
+        r.journey.cleared = true;
+        r.journey.regions = 1;
+        let [a, b, c, d, e] = [0, 120, 240, 360, u64::MAX].map(|n| {
+            r.run_gold = n;
+            r.payout().converted
+        });
+        assert_eq!((a, b, c, d, e), (0, 41, 65, 83, 120));
+        assert!(b - a > c - b && c - b > d - c);
+        let mut wallet = AccountSave {
+            gold: 19,
+            ..default()
+        };
+        r.training = true;
+        r.settle(&mut wallet);
+        assert_eq!(wallet.gold, 19);
+        r.training = false;
+        r.settle(&mut wallet);
+        r.settle(&mut wallet);
+        assert_eq!(wallet.gold, 19 + 160 + 120);
+        assert_eq!(r.settlement.unwrap().total(), 280);
+        let mut new = Run {
+            boss_kills: 1,
+            ..default()
+        };
+        wallet.gold = u64::MAX - 2;
+        new.settle(&mut wallet);
+        assert_eq!(wallet.gold, u64::MAX);
+    }
+    #[test]
+    fn heroic_rates_survive_a_lower_rank_portal_and_only_defeated_floors_pay() {
+        use crate::survivors::difficulty::Difficulty;
+        let mut r = Run {
+            boss_kills: 5,
+            ..default()
+        };
+        r.journey.cleared = true;
+        r.journey.regions = 1;
+        let rates: Vec<_> = Difficulty::all()
+            .map(|d| {
+                r.difficulty = d;
+                r.payout().progress
+            })
+            .collect();
+        assert_eq!(rates, [160, 200, 256, 320, 400, 520, 520]);
+        r.journey.completed_bonus = r.region_bonus();
+        r.journey.boss_start = 5;
+        r.journey.cleared = false;
+        r.difficulty = default();
+        r.boss_kills += 1;
+        assert_eq!(r.payout().progress, 532);
+        r.journey.floor = 18;
+        assert_eq!(r.payout().endless, 0);
+        let earned = [1, 3, 4, 6, 7].map(|n| {
+            r.journey.defeated_floors = n;
+            r.payout().endless
+        });
+        assert_eq!(earned, [30, 90, 132, 216, 270]);
+    }
+
+    #[test]
     fn the_fork_after_loot_fits_the_mobile_safe_area_with_thumb_sized_buttons() {
         for (w, h) in [
             (568., 320.),
@@ -733,11 +884,11 @@ mod tests {
         event.map = zones::map(0);
         event.boss = ZONES[0].bosses[3].0;
         opened(&mut r, &mut a, &event);
-        assert_eq!((a.gold, a.marks), (15, 4));
+        assert_eq!((r.run_gold, a.gold, a.marks), (15, 0, 4));
         assert!(!r.won && !r.journey.cleared);
         event.boss = ZONES[0].bosses[4].0;
         opened(&mut r, &mut a, &event);
-        assert_eq!((a.gold, a.marks), (15, 4));
+        assert_eq!((r.run_gold, a.gold, a.marks), (15, 0, 4));
         assert!(!r.won);
         claim_purse(&mut r, &mut a);
         finish_cache(&mut r, &mut a);
@@ -745,14 +896,14 @@ mod tests {
         assert_eq!(after_offers(&r), Phase::Cleared);
         next_floor(&mut r, &mut a);
         assert_eq!((r.level, r.journey.floor, r.journey.floor_xp), (39, 1, 0));
-        assert_eq!((a.gold, a.marks), (70, 16));
+        assert_eq!((r.run_gold, a.gold, a.marks), (70, 0, 16));
         opened(&mut r, &mut a, &event);
         assert_eq!(r.journey.regions, 1);
         assert_eq!(after_offers(&r), Phase::Playing);
         assert!(!r.won);
     }
     #[test]
-    fn a_timed_out_or_defeated_round_pays_once_and_records_double_boss_floors() {
+    fn defeated_floors_pay_once_and_a_timeout_only_advances_the_wave() {
         let mut a = AccountSave::default();
         let mut r = Run::default();
         next_floor(&mut r, &mut a);
@@ -784,10 +935,13 @@ mod tests {
         let r = app.world().resource::<Run>();
         let a = app.world().resource::<AccountSave>();
         assert_eq!(r.journey.remaining, 2);
-        assert_eq!(r.journey.floor_xp, 680);
+        assert_eq!(
+            (r.journey.floor_xp, r.journey.defeated_floors, r.run_gold),
+            (480, 3, 450)
+        );
         assert_eq!(
             (a.shared_talent_points, a.talent_xp, a.gold, a.marks),
-            (6, 80, 650, 60)
+            (4, 80, 0, 42)
         );
         assert_eq!(
             AccountSave::from_json(&a.to_json().unwrap())
@@ -894,7 +1048,7 @@ mod tests {
             keys.press(KeyCode::Escape);
             let mut r = Run::default();
             r.journey.floor = 5;
-            r.journey.gold = 500;
+            r.run_gold = 500;
             app.insert_resource(r)
                 .insert_resource(keys)
                 .insert_resource(State::new(p))
@@ -903,7 +1057,7 @@ mod tests {
             app.update();
             let r = app.world().resource::<Run>();
             assert!(r.won);
-            assert_eq!(r.journey.gold, 500);
+            assert_eq!(r.run_gold, 500);
             assert!(matches!(
                 app.world().resource::<NextState<Phase>>(),
                 NextState::Pending(Phase::GameOver)

@@ -280,7 +280,7 @@ pub(in crate::survivors) fn interact(
         Phase::Playing if auto.trial == Trial::Hand && *step >= 9 => {
             info!(
                 "survivors auto: hand finished gold={} picks={} queue={}",
-                run.journey.gold, run.picks, run.pending_levels
+                run.run_gold, run.picks, run.pending_levels
             );
             exit.write(AppExit::Success);
             return;

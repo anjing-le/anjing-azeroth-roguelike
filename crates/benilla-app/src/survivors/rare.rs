@@ -9,7 +9,6 @@ use super::{
     i18n::Locale,
     minimap::RareStar,
     panel::at,
-    profile::AccountSave,
     zones::ground::Ground,
     Notice, Rng, Run,
 };
@@ -100,11 +99,11 @@ pub(super) fn encounter(
     r.banners.push_front((Notice::Rare(i), 3.));
 }
 
-pub(super) fn reward(r: &mut Run, a: &mut AccountSave) {
+pub(super) fn reward(r: &mut Run) {
     if r.training {
         return;
     }
-    r.coins(a, GOLD);
+    r.coins(GOLD);
     r.hunt.pending = r.hunt.pending.saturating_add(1);
 }
 pub(super) fn grade(r: &mut Run, rng: &mut Rng) -> Rarity {
@@ -266,6 +265,7 @@ pub(super) fn refresh(
 mod tests {
     use super::*;
     use crate::survivors::abilities::{apply_hits, tests::battle, Hit};
+    use crate::survivors::profile::AccountSave;
 
     #[test]
     fn silver_star_kill_pays_once_and_offers_only_epic_or_legendary() {
@@ -291,9 +291,9 @@ mod tests {
         }
         app.update();
         let w = app.world_mut();
-        assert_eq!(w.resource::<AccountSave>().gold, gold + GOLD);
+        assert_eq!(w.resource::<AccountSave>().gold, gold);
         let mut r = w.resource_mut::<Run>();
-        assert_eq!((r.journey.gold, r.hunt.pending, r.kills), (GOLD, 1, 1));
+        assert_eq!((r.run_gold, r.hunt.pending, r.kills), (GOLD, 1, 1));
         let mut rng = Rng(911);
         let mut offer = hud::Offer::default();
         offer.roll(&mut r, &mut rng);
@@ -325,11 +325,10 @@ mod tests {
             ..default()
         };
         r.bonuses.dry_cards = 4;
-        let mut a = AccountSave::default();
-        let before = a.gold;
+        let before = r.run_gold;
         let mut rng = Rng(483);
-        reward(&mut r, &mut a);
-        assert_eq!(a.gold, before + GOLD);
+        reward(&mut r);
+        assert_eq!(r.run_gold, before + GOLD);
         let mut offer = hud::Offer::default();
         offer.roll(&mut r, &mut rng);
         assert_eq!(offer.kind, hud::OfferKind::SilverRare);

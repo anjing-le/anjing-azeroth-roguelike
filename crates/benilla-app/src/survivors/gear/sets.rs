@@ -419,12 +419,10 @@ impl Piece {
         }
     }
     /// A successful roll occupies one collection slot forever. Only real
-    /// duplicates pay gold. Clearing a zone calls promote(), never collect().
+    /// duplicates return a run-gold amount for the caller to credit.
     pub(in crate::survivors) fn collect(self, a: &mut AccountSave, heroic: u8) -> Acquisition {
         let result = self.preview(a, heroic);
-        if let Acquisition::Duplicate(coins) = result {
-            a.gold = a.gold.saturating_add(coins);
-        } else {
+        if !matches!(result, Acquisition::Duplicate(_)) {
             let h = &mut a.heroes[self.class];
             let key = self.key();
             h.collected_gear.insert(key.clone());

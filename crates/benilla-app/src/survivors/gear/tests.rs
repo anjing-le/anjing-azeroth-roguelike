@@ -252,7 +252,7 @@ fn prd_converges_and_pity_is_keyed_by_boss_item_and_character() {
     assert_eq!(e.next(&a, 1.), base);
     assert!(e.piece.owned(a.hero()));
     assert!(!e.roll(&mut a, 1., 0.));
-    assert_eq!(a.gold, 30);
+    assert_eq!((a.gold, e.piece.duplicate_gold()), (0, 30));
     a.perks.insert("sharp_eye".into(), 3);
     assert!((e.target(&a, 1.7) - 0.40).abs() < 1e-6);
     assert!(e.next(&a, 1.) > base);
@@ -420,7 +420,7 @@ fn white_purchase_and_legacy_collections_take_distinct_migration_paths() {
         Acquisition::Duplicate(later.duplicate_gold())
     );
     assert_eq!(later.rank(&a), 3);
-    assert_eq!(a.gold, 2 * later.duplicate_gold());
+    assert_eq!(a.gold, 0);
     assert_eq!(a.hero().collected_gear.len(), 3);
     let mut a = AccountSave::from_json(&a.to_json().unwrap()).unwrap();
     assert_eq!(weapon.collect(&mut a, 5), Acquisition::Duplicate(300));
@@ -455,7 +455,7 @@ fn a_process_roll_upgrades_only_its_bound_part_at_this_runs_rank() {
     assert_eq!(a.gold, 0);
     assert_eq!(found, vec![p, p]);
     loot_table::open(&mut r, &mut a, &mut rng, &here, &mut found);
-    assert_eq!(a.gold, p.duplicate_gold());
+    assert_eq!((a.gold, r.run_gold), (0, p.duplicate_gold()));
     assert_eq!(a.hero().collected_gear.len(), 1);
 }
 

@@ -1584,7 +1584,7 @@ fn fallback(body: &mut ChildSpawnerCommands, t: Theme, tab: ArmoryTab, a: &Accou
         ),
         ArmoryTab::Rewards => (
             r"Interface\Icons\INV_Misc_Coin_02",
-            t.t("Gold", "金币"),
+            t.t("Expedition coins", "远征币"),
             a.gold,
         ),
         ArmoryTab::Character | ArmoryTab::Mounts => return,

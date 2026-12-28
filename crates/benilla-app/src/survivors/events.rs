@@ -332,7 +332,8 @@ mod tests {
                 w.write_message(Hit::direct(53, id, 1e7, false));
                 app.update();
                 let a = app.world().resource::<AccountSave>();
-                assert_eq!(a.gold, before + 175);
+                assert_eq!(a.gold, before);
+                assert_eq!(app.world().resource::<Run>().run_gold, 175);
                 assert_eq!(a.codex_discovered.len(), 1);
                 assert_eq!(app.world().resource::<Run>().events.escape, 0.);
             }

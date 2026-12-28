@@ -299,8 +299,8 @@ pub(in crate::survivors) fn refresh(
                 "{} {}%    ·    {} {}    ·    {} {}",
                 l.text("Rush", "屠戮"),
                 (progress * 100.) as u32,
-                hud::compact(r.journey.gold as f64),
-                l.text("gold", "金币"),
+                hud::compact(r.run_gold as f64),
+                l.text("run gold", "局内金币"),
                 hud::compact(r.journey.marks as f64),
                 l.text("marks", "印记")
             ),

@@ -160,7 +160,67 @@ pub(super) fn plugin(app: &mut App) {
             draw.after(hud::fill_icons).run_if(in_state(Phase::Menu)),
         );
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tome {
+    Might,
+    Stamina,
+    Haste,
+    Luck,
+    Crit,
+}
+impl Tome {
+    pub const ALL: [Self; 5] = [
+        Self::Might,
+        Self::Stamina,
+        Self::Haste,
+        Self::Luck,
+        Self::Crit,
+    ];
+    pub fn rank(self, a: &AccountSave) -> u16 {
+        a.tomes[self as usize]
+    }
+    pub fn icon(self) -> u32 {
+        [6673, 1243, 12042, 13165, 1459][self as usize]
+    }
+    pub fn name(self, l: Locale) -> &'static str {
+        match self {
+            Self::Might => l.text("Tome of Might", "力量秘典"),
+            Self::Stamina => l.text("Tome of Stamina", "耐力秘典"),
+            Self::Haste => l.text("Tome of Haste", "迅捷秘典"),
+            Self::Luck => l.text("Tome of Fortune", "幸运秘典"),
+            Self::Crit => l.text("Tome of Precision", "暴击秘典"),
+        }
+    }
+    pub fn effect(self, l: Locale) -> &'static str {
+        match self {
+            Self::Might => l.text("Damage +1%", "伤害 +1%"),
+            Self::Stamina => l.text("Health +1.5%", "生命 +1.5%"),
+            Self::Haste => l.text("Haste +0.8%", "急速 +0.8%"),
+            Self::Luck => l.text("Luck +1%", "幸运 +1%"),
+            Self::Crit => l.text("Critical chance +0.5%", "暴击 +0.5%"),
+        }
+    }
+    // 5,000 / 40,000 / 135,000 ... The largest u16 rank still fits u64.
+    pub fn price(rank: u16) -> u64 {
+        5_000 * (1 + u64::from(rank)).pow(3)
+    }
+    fn apply(self, run: &mut Run, a: &AccountSave) {
+        let n = f32::from(self.rank(a));
+        let b = &mut run.bonuses;
+        match self {
+            Self::Might => b.might += 0.01 * n,
+            Self::Stamina => b.max_hp += 0.015 * n,
+            Self::Haste => b.haste += 0.008 * n,
+            Self::Luck => b.luck += 0.01 * n,
+            Self::Crit => b.crit += 0.005 * n,
+        }
+    }
+}
+
 fn setup(mut run: ResMut<Run>, a: Res<AccountSave>) {
+    for tome in Tome::ALL {
+        tome.apply(&mut run, &a);
+    }
     run.bonuses.luck += 0.05 * f32::from(rank(&a, "sharp_eye"));
     run.bonuses.rerolls += u32::from(rank(&a, "reroll"));
     run.bonuses.banishes += u32::from(rank(&a, "banish"));
@@ -168,7 +228,7 @@ fn setup(mut run: ResMut<Run>, a: Res<AccountSave>) {
     run.bonuses.first_four |= rank(&a, "first_four") > 0;
 }
 fn observe(mut run: ResMut<Run>, mut a: ResMut<AccountSave>) {
-    if run.training {
+    if run.training || run.settlement.is_some() {
         return;
     }
     for (i, g) in GOALS.iter().enumerate() {
@@ -179,7 +239,7 @@ fn observe(mut run: ResMut<Run>, mut a: ResMut<AccountSave>) {
         a.achievement_points = a.achievement_points.saturating_add(10);
         a.marks = a.marks.saturating_add(3);
         run.journey.marks = run.journey.marks.saturating_add(3);
-        run.coins(&mut a, 45);
+        run.coins(45);
         run.announce(Notice::Achievement(i), 2.1);
     }
 }
@@ -332,19 +392,20 @@ fn draw(
                     {
                         t.button(
                             b,
-                            at(15. + i as f32 * 148., 13., 140., 38.),
+                            at(10. + i as f32 * 110., 13., 105., 38.),
                             Action::Page(section),
                             title,
                             *v == section,
                         );
                     }
+                    super::gear::tomes_button(b, t, 340., 13., 114.);
                     t.center(
                         b,
-                        at(467., 6., w - 480., 52.),
+                        at(458., 6., w - 468., 52.),
                         format!(
                             "{} {}    ·    {} {}    ·    {} {}",
                             a.gold,
-                            t.t("gold", "金币"),
+                            t.t("expedition coins", "远征币"),
                             a.marks,
                             t.t("marks", "印记"),
                             a.achievement_points,
@@ -395,8 +456,8 @@ fn achievements(p: &mut ChildSpawnerCommands, t: Theme, a: &AccountSave, w: f32)
                 b,
                 at(w * 0.5, 12., w * 0.5 - 17., 38.),
                 t.t(
-                    "Each awards 10 points, 45 gold and 3 marks.",
-                    "每项首次达成自动获得 10 成就点、45 金币、3 印记。",
+                    "Each awards 10 points, 45 run gold and 3 marks.",
+                    "每项首次达成自动获得 10 成就点、45 局内金币、3 印记。",
                 ),
                 15.,
                 PALE,
@@ -451,7 +512,7 @@ fn store(p: &mut ChildSpawnerCommands, t: Theme, a: &AccountSave, w: f32) {
         let cost = if max {
             t.t("Max rank", "已满级").into()
         } else {
-            format!("{}  {}", price, t.t("gold", "金币"))
+            format!("{}  {}", price, t.t("expedition coins", "远征币"))
         };
         let left = (i % 3) as f32 * (cw + 12.);
         let top = 78. + (i / 3) as f32 * 158.;
@@ -673,7 +734,11 @@ mod tests {
         app.update();
         app.update();
         let mut a = app.world().resource::<AccountSave>().clone();
-        assert_eq!((a.achievement_points, a.gold, a.marks), (10, 45, 3));
+        assert_eq!((a.achievement_points, a.gold, a.marks), (10, 0, 3));
+        assert_eq!(app.world().resource::<Run>().run_gold, 45);
+        apply(&mut a, Action::Learn(0));
+        assert_eq!(rank(&a, "reroll"), 0);
+        a.gold = 45;
         apply(&mut a, Action::Learn(0));
         apply(&mut a, Action::Learn(0));
         assert_eq!((a.gold, rank(&a, "reroll")), (5, 1));
@@ -714,12 +779,42 @@ mod tests {
     }
 
     #[test]
+    fn tomes_are_shared_by_every_class_and_stack_with_keen_eye() {
+        let mut a = AccountSave {
+            tomes: [1, 2, 3, 4, 5],
+            ..default()
+        };
+        a.perks.insert("sharp_eye".into(), 2);
+        for class in super::super::data::CLASSES {
+            let mut app = App::new();
+            app.insert_resource(a.clone())
+                .insert_resource(Run { class, ..default() })
+                .add_systems(Update, setup);
+            app.update();
+            let b = &app.world().resource::<Run>().bonuses;
+            for (actual, want) in [
+                (b.might, 0.01),
+                (b.max_hp, 0.03),
+                (b.haste, 0.024),
+                (b.crit, 0.025),
+                (b.luck, 0.14),
+            ] {
+                assert!((actual - want).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
     fn spell_icons_can_be_read_from_the_archive() {
         let path = benilla_formats::wow_data_or_skip!();
         let mut c = benilla_formats::open_chain(&path).unwrap();
         let spells = benilla_formats::load_spell_catalog(&mut c).unwrap();
-        for p in PERKS {
-            let icon = spells.get(p.icon).unwrap().icon.as_ref().unwrap();
+        for id in PERKS
+            .iter()
+            .map(|p| p.icon)
+            .chain(Tome::ALL.map(Tome::icon))
+        {
+            let icon = spells.get(id).unwrap().icon.as_ref().unwrap();
             assert!(c.read(&format!("{icon}.blp")).is_ok(), "{icon}");
         }
     }

@@ -134,6 +134,7 @@ mod tests {
             shared_talent_points: 51,
             talent_xp: 87,
             gold: u64::MAX - 1,
+            tomes: [4,2,1,3,8],
             marks: 72,
             active_class: 8,
             endless_best_floor: 14,
@@ -254,6 +255,11 @@ mod tests {
         .unwrap();
         assert_eq!(decoded.hero().name, "林 风");
         assert_eq!(decoded.gold, 321);
+        assert_eq!(decoded.tomes, [0; 5]);
+        assert_eq!(
+            decode_account(&encode_account(&decoded).unwrap()).unwrap(),
+            decoded
+        );
     }
 
     #[test]

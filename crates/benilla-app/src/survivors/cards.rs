@@ -571,7 +571,6 @@ pub(super) enum Control {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn controls(
     mut commands: Commands,
-    a: Res<super::profile::AccountSave>,
     offer: Res<Offer>,
     run: Res<Run>,
     lang: Res<Locale>,
@@ -655,11 +654,11 @@ pub(super) fn controls(
                                 prefs.key_reroll,
                                 t.t("Reroll", "重抽"),
                                 cost,
-                                t.t("g", "金币"),
-                                a.gold
+                                t.t("run gold", "局内金币"),
+                                run.run_gold
                             )
                         },
-                        run.training || b.rerolls > 0 || a.gold >= cost,
+                        run.training || b.rerolls > 0 || run.run_gold >= cost,
                     );
                 }
                 if b.skips > 0 {
@@ -682,7 +681,6 @@ pub(super) fn controls(
 fn act(
     control: Control,
     run: &mut Run,
-    a: &mut super::profile::AccountSave,
     offer: &mut Offer,
     rng: &mut Rng,
     next: &mut NextState<Phase>,
@@ -700,10 +698,10 @@ fn act(
                 run.bonuses.rerolls -= 1;
             } else {
                 let cost = super::draft::price(run.bonuses.paid_rolls);
-                if a.gold < cost {
+                if run.run_gold < cost {
                     return;
                 }
-                a.gold -= cost;
+                run.run_gold -= cost;
                 run.bonuses.paid_rolls = run.bonuses.paid_rolls.saturating_add(1);
             }
             offer.roll(run, rng);
@@ -712,7 +710,7 @@ fn act(
         Control::Skip if run.bonuses.skips > 0 => {
             run.bonuses.skips -= 1;
             if !run.training {
-                run.coins(a, 20);
+                run.coins(20);
             }
             hud::finish_offer(run, offer, rng, next);
         }
@@ -729,7 +727,6 @@ pub(super) fn choose_card(
     touch: Res<super::touch::TouchUi>,
     clicks: Res<crate::glue::GlueClicks>,
     buttons: Query<(Entity, &Control)>,
-    mut a: ResMut<super::profile::AccountSave>,
     mut next: ResMut<NextState<Phase>>,
     mut offer: ResMut<Offer>,
     mut rng: ResMut<Rng>,
@@ -748,7 +745,7 @@ pub(super) fn choose_card(
                 .then_some(Control::Reroll)
         });
     if let Some(c) = action.filter(|_| offer.kind == hud::OfferKind::LevelUp) {
-        act(c, &mut run, &mut a, &mut offer, &mut rng, &mut next);
+        act(c, &mut run, &mut offer, &mut rng, &mut next);
         return;
     }
     let mut pick = cards
@@ -1048,7 +1045,6 @@ mod tests {
         r.bonuses.banishes = 1;
         r.bonuses.rerolls = 1;
         r.bonuses.skips = 2;
-        let mut a = AccountSave::default();
         let mut next = NextState::default();
         let mut rng = Rng(22);
         let mut o = Offer::default();
@@ -1056,14 +1052,7 @@ mod tests {
         let before: Vec<_> = o.choices().iter().map(|c| c.power(&r).unwrap()).collect();
         let rolls = (0..o.len()).map(|i| o.rolled(i)).collect::<Vec<_>>();
         assert_eq!(before.len(), 4);
-        act(
-            Control::Banish(1),
-            &mut r,
-            &mut a,
-            &mut o,
-            &mut rng,
-            &mut next,
-        );
+        act(Control::Banish(1), &mut r, &mut o, &mut rng, &mut next);
         assert_eq!(o.len(), 4);
         for (i, item) in o.choices().iter().enumerate() {
             assert!(item.allowed(&r));
@@ -1075,7 +1064,7 @@ mod tests {
             }
         }
         assert_eq!(r.bonuses.banishes, 0);
-        act(Control::Reroll, &mut r, &mut a, &mut o, &mut rng, &mut next);
+        act(Control::Reroll, &mut r, &mut o, &mut rng, &mut next);
         assert_eq!((r.bonuses.rerolls, r.picks, o.len()), (0, 0, 4));
         for _ in 0..128 {
             o.roll(&mut r, &mut rng);
@@ -1084,13 +1073,16 @@ mod tests {
                 .iter()
                 .all(|c| c.allowed(&r)));
         }
-        act(Control::Skip, &mut r, &mut a, &mut o, &mut rng, &mut next);
-        assert_eq!((r.picks, r.pending_levels, o.len(), a.gold), (1, 1, 3, 20));
-        act(Control::Skip, &mut r, &mut a, &mut o, &mut rng, &mut next);
-        r.bonuses.skips = 1;
-        act(Control::Skip, &mut r, &mut a, &mut o, &mut rng, &mut next);
+        act(Control::Skip, &mut r, &mut o, &mut rng, &mut next);
         assert_eq!(
-            (r.picks, r.pending_levels, r.pending_chests, a.gold),
+            (r.picks, r.pending_levels, o.len(), r.run_gold),
+            (1, 1, 3, 20)
+        );
+        act(Control::Skip, &mut r, &mut o, &mut rng, &mut next);
+        r.bonuses.skips = 1;
+        act(Control::Skip, &mut r, &mut o, &mut rng, &mut next);
+        assert_eq!(
+            (r.picks, r.pending_levels, r.pending_chests, r.run_gold),
             (2, 0, 1, 40)
         );
         assert_eq!(o.kind, hud::OfferKind::BossChest);
@@ -1107,18 +1099,15 @@ mod paid_tests {
             pending_levels: 1,
             ..default()
         };
-        let mut a = super::super::profile::AccountSave {
-            gold: 1499,
-            ..default()
-        };
+        r.run_gold = 1499;
         r.bonuses.rerolls = 1;
         let mut o = Offer::default();
         let mut rng = Rng(31);
         o.roll(&mut r, &mut rng);
         let mut next = NextState::default();
         for gold in [1499, 1399, 1199, 799, 399, 399] {
-            act(Control::Reroll, &mut r, &mut a, &mut o, &mut rng, &mut next);
-            assert_eq!(a.gold, gold);
+            act(Control::Reroll, &mut r, &mut o, &mut rng, &mut next);
+            assert_eq!(r.run_gold, gold);
             assert_eq!(r.pending_levels, 1);
         }
         assert_eq!(r.bonuses.paid_rolls, 4);

@@ -2380,14 +2380,17 @@ pub(super) fn refresh_results(
         } else {
             stats_line.to_string()
         };
-        let line = format!(
-            "{}   ·   +{} {}   ·   +{} {}",
-            stage,
-            run.journey.gold,
-            lang.text("gold", "金币"),
-            run.journey.marks,
-            lang.text("marks", "印记")
-        );
+        let rewards = run.settlement.unwrap_or_default();
+        let total = rewards.total();
+        let converted = rewards.converted;
+        let marks = run.journey.marks;
+        let line = if lang.zh() {
+            format!("{stage}  ·  远征币 +{total}（含金币折算 {converted}）  ·  印记 +{marks}")
+        } else {
+            format!(
+                "{stage}  ·  +{total} expedition coins ({converted} from gold)  ·  +{marks} marks"
+            )
+        };
         if **t != line {
             **t = line;
         }

@@ -4,6 +4,7 @@ mod codex;
 pub(super) mod loot_table;
 mod planner;
 mod quartermaster;
+pub(super) use quartermaster::tomes_button;
 mod sets;
 mod solver;
 #[cfg(test)]
@@ -123,10 +124,9 @@ fn rewards(
             continue;
         }
         let mut receipt = Receipt::default();
-        let before = a.gold;
+        let before = run.run_gold;
         loot_table::open(&mut run, &mut a, &mut rng, event, &mut receipt.items);
-        receipt.gold = a.gold.saturating_sub(before);
-        run.journey.gold = run.journey.gold.saturating_add(receipt.gold);
+        receipt.gold = run.run_gold.saturating_sub(before);
         for relic in boss_relics(&run, &a, &mut rng).into_iter().flatten() {
             relic.gain(&mut run, &mut a);
             receipt.relics.push(relic);

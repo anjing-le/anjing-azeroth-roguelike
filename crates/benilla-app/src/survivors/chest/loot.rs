@@ -91,7 +91,7 @@ impl Prize {
             }
             Self::Gear(p) => match p.collect(a, r.difficulty.rank()) {
                 gear::Acquisition::Duplicate(coins) => {
-                    r.journey.gold = r.journey.gold.saturating_add(coins);
+                    r.coins(coins);
                     None
                 }
                 _ => Some(p.rank(a)),
@@ -157,7 +157,7 @@ mod tests {
         while let Some(p) = pending.pop() {
             let last = pending.is_empty();
             assert_eq!(p.claim(&mut r, &mut a), Some(last));
-            assert_eq!(a.gold, 55);
+            assert_eq!((a.gold, r.run_gold), (0, 55));
             let saved = a.to_json().unwrap();
             r = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
             a = AccountSave::from_json(&saved).unwrap();
@@ -200,9 +200,15 @@ mod tests {
         r.journey.cleared = true;
         r.finale = Some(Finale::Picking(vec![Prize::Coins]));
         assert_eq!(Prize::Coins.claim(&mut r, &mut a), Some(true));
-        assert_eq!((a.gold, a.marks, r.journey.floor_xp), (230, 28, 180));
+        assert_eq!(
+            (a.gold, r.run_gold, a.marks, r.journey.floor_xp),
+            (0, 230, 28, 180)
+        );
         endgame::next_floor(&mut r, &mut a);
-        assert_eq!((a.gold, a.marks, r.journey.floor_xp), (230, 28, 180));
+        assert_eq!(
+            (a.gold, r.run_gold, a.marks, r.journey.floor_xp),
+            (0, 230, 28, 180)
+        );
         assert_eq!(r.journey.floor, 4);
         assert!(!r.won);
     }

@@ -1,4 +1,4 @@
-//! Spend shared gold on missing items. Confirm the exact class/product pair,
+//! Spend expedition coins on missing items and permanent stat tomes.
 //! then publish the new balance only after the account has been saved.
 use super::{
     loot_table::{TIMES, ZONES},
@@ -12,7 +12,8 @@ use crate::{
         i18n::{HudFont, Locale},
         menu, mounts,
         panel::*,
-        perks, privacy,
+        perks::{self, Tome},
+        privacy,
         profile::AccountSave,
         settings::UiFocus,
         touch, Phase,
@@ -32,6 +33,7 @@ enum Group {
     Weapons,
     Mounts,
     Looks,
+    Tomes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +41,8 @@ enum Product {
     Gear(Piece),
     Mount(usize),
     Look(usize),
+    /// Include the quoted rank in the order so a stale click cannot pay more.
+    Tome(Tome, u16),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,12 +65,14 @@ impl Product {
             Self::Gear(p) => ARMOR_GOLD[p.tier],
             Self::Mount(_) => MOUNT_GOLD,
             Self::Look(i) => perks::LOOKS[i].marks * 30,
+            Self::Tome(_, rank) => Tome::price(rank),
         }
     }
 
     fn available(self, a: &AccountSave) -> bool {
         let class = a.active_class;
         match self {
+            Self::Tome(kind, rank) => rank < u16::MAX && kind.rank(a) == rank,
             Self::Gear(p) => {
                 p.class == class
                     && ((p.slot < 9 && p.tier < TIERS) || p.signature())
@@ -86,6 +92,9 @@ impl Product {
             Self::Gear(p) => p.label(l, a.hero().race),
             Self::Mount(i) => mounts::name(i, l).into(),
             Self::Look(i) => text(l, perks::LOOKS[i].name).into(),
+            Self::Tome(kind, rank) => {
+                format!("{}  {} → {}", kind.name(l), rank, rank.saturating_add(1))
+            }
         }
     }
 
@@ -103,6 +112,9 @@ impl Product {
             }
             Self::Mount(i) => mounts::source(i, l),
             Self::Look(_) => l.text("Account appearance", "账号共享外观").into(),
+            Self::Tome(kind, _) => {
+                format!("{} · {}", l.text("All heroes", "全职业"), kind.effect(l))
+            }
         }
     }
 }
@@ -117,6 +129,7 @@ fn stock(a: &AccountSave, group: Group, tier: usize) -> Vec<Product> {
             items.extend(mounts::available(data::CLASSES[class].id).map(Product::Mount))
         }
         Group::Looks => items.extend((0..perks::LOOKS.len()).map(Product::Look)),
+        Group::Tomes => items.extend(Tome::ALL.map(|kind| Product::Tome(kind, kind.rank(a)))),
     }
     items.retain(|p| p.available(a));
     items
@@ -145,6 +158,10 @@ impl Order {
             Product::Gear(p) => p.collect(&mut after, 0) == Acquisition::New,
             Product::Mount(i) => after.mounts.grant(i),
             Product::Look(i) => after.unlocked_cosmetics.insert(perks::LOOKS[i].key.into()),
+            Product::Tome(kind, rank) => {
+                after.tomes[kind as usize] = rank + 1;
+                true
+            }
         };
         if !unlocked {
             return Err(Failure::Unavailable);
@@ -172,6 +189,7 @@ struct Popup;
 #[derive(Clone, Copy, Debug, Component, PartialEq, Eq)]
 enum Action {
     Open,
+    Tomes,
     Back,
     Tab(Group),
     Tier(usize),
@@ -219,6 +237,12 @@ impl Shop {
         self.result = None;
         match action {
             Action::Open => *self = Self::open(a),
+            Action::Tomes => {
+                *self = Self {
+                    group: Group::Tomes,
+                    ..default()
+                }
+            }
             Action::Back => return false,
             Action::Tab(g) => {
                 self.group = g;
@@ -290,7 +314,7 @@ fn click(
     } else {
         return;
     };
-    if (focus.shopping && action == Action::Open) || (!focus.shopping && action != Action::Open) {
+    if focus.shopping == matches!(action, Action::Open | Action::Tomes) {
         return;
     }
     // Only accepting a purchase can change the account. Avoid marking it
@@ -315,6 +339,24 @@ pub(super) fn open_button(p: &mut ChildSpawnerCommands, t: Theme, x: f32, y: f32
         hud::centered_bundle(t.font, t.t("Quartermaster", "军需官"), 16., GOLD),
         FocusPolicy::Pass,
     ));
+}
+
+pub(in crate::survivors) fn tomes_button(
+    p: &mut ChildSpawnerCommands,
+    t: Theme,
+    x: f32,
+    y: f32,
+    w: f32,
+) {
+    button(
+        p,
+        t,
+        at(x, y, w, 38.),
+        Action::Tomes,
+        t.t("Stat Tomes", "属性秘典"),
+        16.,
+        true,
+    );
 }
 
 const HEADER: f32 = 88.;
@@ -396,6 +438,7 @@ fn picture(
             Product::Gear(_) => Color::WHITE,
             Product::Mount(_) => super::quality(6),
             Product::Look(_) => VIOLET,
+            Product::Tome(..) => GOLD,
         },
         Color::BLACK,
     ))
@@ -404,6 +447,15 @@ fn picture(
         let id = match item {
             Product::Gear(piece) => piece.visual(a.hero().race).display,
             Product::Look(i) => perks::LOOKS[i].display,
+            Product::Tome(kind, _) => {
+                c.spawn((
+                    n,
+                    ImageNode::default(),
+                    hud::SpellIcon(kind.icon()),
+                    FocusPolicy::Pass,
+                ));
+                return;
+            }
             Product::Mount(i) => {
                 c.spawn((
                     n,
@@ -465,22 +517,32 @@ fn confirm(
         let cost = item.price();
         let summary = if t.lang.zh() {
             format!(
-                "消耗 {cost} 共享金币    ·    余额 {} → {}",
+                "消耗 {cost} 远征币    ·    余额 {} → {}",
                 a.gold,
                 a.gold.saturating_sub(cost)
             )
         } else {
             format!(
-                "{cost} gold    ·    Balance {} → {}",
+                "{cost} expedition coins    ·    Balance {} → {}",
                 a.gold,
                 a.gold.saturating_sub(cost)
             )
         };
-        t.center(p, f.at(10., 105., w - 20., 32.), summary, 16. * u, GOLD);
+        t.center(
+            p,
+            f.at(10., 105., w - 20., 32.),
+            &summary,
+            fitted(&summary, w - 20., 16.) * u,
+            GOLD,
+        );
         t.center(
             p,
             f.at(14., 139., w - 28., 42.),
             match item {
+                Product::Tome(..) => t.t(
+                    "Permanent for all heroes from the next new run. Each rank costs more.",
+                    "下次新开局起永久生效，全职业共享，每阶价格递增。",
+                ),
                 Product::Gear(piece) if piece.signature() => t.t(
                     "Common quality. Earn legendary at Heroic V in its home region.",
                     "白色普通品质入库。原产地英雄 V 可升为传说橙。",
@@ -526,19 +588,30 @@ fn message(shop: &Shop, a: &AccountSave, l: Locale) -> (String, Color) {
             GREEN,
         ),
         Some(Err(Failure::Unavailable)) => (
-            l.text("No longer available", "已收藏或职业已切换").into(),
+            l.text("Offer changed", "已收藏、等级或职业已变化").into(),
             RED,
         ),
         Some(Err(Failure::Short(n))) => (
-            format!("{} {n}", l.text("Gold shortfall", "金币不足，还差")),
+            format!(
+                "{} {n}",
+                l.text("Expedition coins needed", "远征币不足，还差")
+            ),
             RED,
         ),
         Some(Err(Failure::Save)) => (
-            l.text("Save failed. Gold unchanged.", "保存失败，未扣除金币")
+            l.text("Save failed. Coins unchanged.", "保存失败，未扣除远征币")
                 .into(),
             RED,
         ),
         None => match shop.group {
+            Group::Tomes => (
+                l.text(
+                    "Permanent · price = 5,000 × next rank³",
+                    "永久属性 · 价格为 5,000 × 下一等级的三次方",
+                )
+                .into(),
+                GOLD,
+            ),
             Group::Armor | Group::Weapons => (
                 l.text(
                     "Common quality · upgrade in the region shown",
@@ -579,7 +652,7 @@ fn catalog(
         18. * u,
         GOLD,
     );
-    let purse = format!("{} {}", a.gold, t.t("gold", "共享金币"));
+    let purse = format!("{} {}", a.gold, t.t("expedition coins", "远征币"));
     t.center(
         p,
         f.at(w * 0.5, 3., w * 0.5 - 90., 36.),
@@ -596,12 +669,13 @@ fn catalog(
         15. * u,
         false,
     );
-    let tab = (w - 16.) / 4.;
+    let tab = (w - 16.) / 5.;
     for (i, (group, name)) in [
         (Group::Armor, t.t("Armor", "套装防具")),
         (Group::Weapons, t.t("Weapons", "毕业神兵")),
         (Group::Mounts, t.t("Mounts", "坐骑")),
         (Group::Looks, t.t("Looks", "外观")),
+        (Group::Tomes, t.t("Stat Tomes", "属性秘典")),
     ]
     .into_iter()
     .enumerate()
@@ -652,7 +726,7 @@ fn catalog(
         ))
         .with_children(|b| {
             picture(b, f, f.at(4., 4., 42., 42.), item, a, icons);
-            let text_width = stride - 124.;
+            let text_width = stride - 148.;
             let name = item.name(a, t.lang);
             let source = item.source(t.lang);
             t.label(
@@ -670,11 +744,12 @@ fn catalog(
                 MUTE,
             );
             let price = item.price();
+            let amount = format!("{price} {}", t.t("EC", "币"));
             t.center(
                 b,
-                f.at(stride - 72., 0., 62., 50.),
-                format!("{price} {}", t.t("g", "金")),
-                14. * u,
+                f.at(stride - 94., 0., 86., 50.),
+                &amount,
+                fitted(&amount, 86., 14.) * u,
                 if price <= a.gold { GOLD } else { RED },
             );
         });

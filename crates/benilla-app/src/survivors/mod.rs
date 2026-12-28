@@ -569,6 +569,12 @@ pub(super) struct Run {
     #[serde(default)]
     pub auto_level_at: f32,
     pub boss_kills: u32,
+    // Old snapshots already credited every pickup to AccountSave.gold.
+    // Starting the new wallet at zero prevents doubling legacy income.
+    #[serde(default)]
+    pub run_gold: u64,
+    #[serde(skip)]
+    settlement: Option<endgame::Settlement>,
     pub blessing_damage: f32,
     pub blessing_health: f32,
     pub bosses: u32,
@@ -644,6 +650,8 @@ impl Default for Run {
             hold_levels: false,
             auto_level_at: 0.,
             boss_kills: 0,
+            run_gold: 0,
+            settlement: None,
             blessing_damage: 0.0,
             blessing_health: 0.0,
             bosses: 0,

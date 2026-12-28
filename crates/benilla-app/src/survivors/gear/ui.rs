@@ -947,8 +947,8 @@ fn drops(
                 r,
                 at(18., 550., rw - 36., 30.),
                 t.t(
-                    "Each miss raises the next roll. Equal or lower grades convert to gold.",
-                    "每件独立保底，未出则下次概率提高。只向上升品，同阶或更低品质折为共享金币。",
+                    "Each miss raises the next roll. Equal or lower grades convert to run gold.",
+                    "每件独立保底，未出则下次概率提高。只向上升品，同阶或更低品质折为局内金币。",
                 ),
                 14.,
                 MUTE,

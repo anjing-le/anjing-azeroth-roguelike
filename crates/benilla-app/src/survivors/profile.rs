@@ -131,7 +131,9 @@ pub(super) struct AccountSave {
     pub unlocked_zones: Vec<String>,
     pub max_heroic_by_zone: HashMap<String, u8>,
     pub endless_best_floor: u32,
+    /// Expedition coins. Keep the JSON key "gold" for old accounts and AZS1.
     pub gold: u64,
+    pub tomes: [u16; 5],
     pub marks: u64,
     pub achievement_points: u32,
     pub achievements: HashSet<String>,
@@ -156,6 +158,7 @@ impl Default for AccountSave {
             max_heroic_by_zone: default(),
             endless_best_floor: 0,
             gold: 0,
+            tomes: [0; 5],
             marks: 0,
             achievement_points: 0,
             achievements: default(),
@@ -418,84 +421,61 @@ impl AccountSave {
     }
 }
 
-/// A pet can deliver several gold piles per frame. Only batch gold-only gains
-/// during combat: an item, PRD roll, perk, level, pause or exit flushes at once.
+/// Pickups no longer mutate the account. A settlement, purchase or unlock
+/// is durable immediately. Retry failed writes, including on actual exit.
 #[derive(Default)]
 pub(super) struct AutoSave {
     saved: Option<AccountSave>,
-    deadline: Option<f64>,
-}
-impl AutoSave {
-    fn due(&mut self, account: &AccountSave, now: f64, in_combat: bool) -> bool {
-        let Some(old) = &mut self.saved else {
-            return true;
-        };
-        if *old == *account {
-            self.deadline = None;
-            return false;
-        }
-        if in_combat && old.gold < account.gold {
-            // Compare the rest of the snapshot without cloning the nine profiles.
-            let gold = std::mem::replace(&mut old.gold, account.gold);
-            let coins_only = *old == *account;
-            old.gold = gold;
-            if coins_only {
-                return now >= *self.deadline.get_or_insert(now + 1.);
-            }
-        }
-        true
-    }
+    retry_at: Option<f64>,
 }
 pub(super) fn persist(
     account: Res<AccountSave>,
     time: Res<Time<Real>>,
-    phase: Res<State<super::Phase>>,
-    next: Res<NextState<super::Phase>>,
     mut exits: MessageReader<AppExit>,
     mut state: Local<AutoSave>,
 ) {
     let quitting = exits.read().count() != 0;
-    if !account.is_changed() && state.deadline.is_none() {
-        return;
-    }
-    let playing = !quitting
-        && *phase.get() == super::Phase::Playing
-        && !matches!(&*next, NextState::Pending(_));
     let now = time.elapsed_secs_f64();
-    if !account.is_changed() && playing && state.deadline.is_some_and(|d| now < d) {
+    if !account.is_changed() && !quitting && state.retry_at.is_none_or(|at| now < at) {
         return;
     }
-    if !state.due(&account, now, playing) || local_state::home().is_none() {
+    state.retry_at = None;
+    if state.saved.as_ref() == Some(&*account) || local_state::home().is_none() {
         return;
     }
-    state.deadline = None;
     match account.save() {
         Ok(()) => state.saved = Some(account.clone()),
-        Err(err) => warn!("survivors: could not save account: {err}"),
+        Err(err) => {
+            state.retry_at = Some(now + 1.);
+            warn!("survivors: could not save account: {err}");
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn only_gold_can_wait_and_extraction_forces_it_to_disk() {
-        let mut account = AccountSave::default();
-        let mut state = AutoSave {
-            saved: Some(account.clone()),
-            ..default()
-        };
-        assert!(!state.due(&account, 1., true));
-        account.gold = 9;
-        assert!(!state.due(&account, 2., true));
-        account.gold += 8;
-        assert!(!state.due(&account, 2.7, true));
-        assert!(state.due(&account, 2.7, false));
-        assert!(state.due(&account, 3., true));
-        assert_eq!(state.saved.as_ref().unwrap().gold, 0);
-        state.deadline = None;
-        account.gear_misses.insert("boss".into(), 1);
-        assert!(state.due(&account, 3.1, true));
+    fn old_wallet_migrates_without_crediting_pickups_to_the_account() {
+        let old = AccountSave::from_json(r#"{"gold":780,"heroes":[{}]}"#).unwrap();
+        assert_eq!((old.gold, old.tomes), (780, [0; 5]));
+        let mut r = super::super::Run::default();
+        r.coins(300);
+        let mut json = serde_json::to_value(&r).unwrap();
+        assert_eq!(
+            serde_json::from_value::<super::super::Run>(json.clone())
+                .unwrap()
+                .run_gold,
+            300
+        );
+        json.as_object_mut().unwrap().remove("run_gold");
+        json["journey"]["gold"] = serde_json::json!(300);
+        let restored: super::super::Run = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            (restored.run_gold, restored.payout().converted, old.gold),
+            (0, 0, 780)
+        );
     }
 
     #[test]

@@ -229,10 +229,9 @@ pub(super) fn open(
         return;
     };
     for piece in roll_items(run, a, rng, zi, boss) {
-        if !matches!(
-            piece.collect(a, run.difficulty.rank()),
-            Acquisition::Duplicate(_)
-        ) {
+        if let Acquisition::Duplicate(n) = piece.collect(a, run.difficulty.rank()) {
+            run.coins(n);
+        } else {
             found.push(piece);
             run.announce(Notice::Gear(piece, run.race), 2.8);
         }
