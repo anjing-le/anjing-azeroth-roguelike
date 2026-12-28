@@ -5,6 +5,7 @@ plugins {
 android {
     namespace 'com.anjing.azeroth.roguelike'
     compileSdk 35
+    ndkVersion "28.2.13676358"
     defaultConfig {
         applicationId 'com.anjing.azeroth.roguelike'
         minSdk 26 // cpal uses AAudio
@@ -27,6 +28,8 @@ android {
 }
 
 dependencies {
+    // Align AppCompat's legacy jdk7/jdk8 artifacts with the merged stdlib.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
     // android-activity 0.6.1 provides the native glue. Do not link prefab as well.
     implementation 'androidx.games:games-activity:4.4.0'
     implementation 'androidx.appcompat:appcompat:1.7.0'
