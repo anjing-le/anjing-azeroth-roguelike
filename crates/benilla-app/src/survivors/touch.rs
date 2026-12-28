@@ -109,7 +109,6 @@ pub(super) struct Gestures {
     tap: Option<Tap>,
     previous: Option<Tap>,
     pub recenter: bool,
-    pub cycle: bool,
     pub enabled: bool,
     pub captured: bool,
     pub axis: Vec2,
@@ -186,10 +185,6 @@ fn axis(offset: Vec2, radius: f32) -> Vec2 {
 }
 
 impl Gestures {
-    pub(super) fn looking(&self) -> bool {
-        !self.look.is_empty() || self.pan != Vec2::ZERO
-    }
-
     fn held(&self) -> bool {
         self.stick.is_some() || !self.look.is_empty()
     }
@@ -200,7 +195,6 @@ impl Gestures {
         }
         self.now = now;
         self.recenter = false;
-        self.cycle = false;
         self.enabled = enabled;
         self.captured = self.held();
         self.pan = Vec2::ZERO;
@@ -476,14 +470,12 @@ fn route(
 pub(super) enum Action {
     Levels,
     Black,
-    View,
 }
 
 pub(super) fn shortcuts(
     buttons: Query<(Entity, &Action)>,
     clicks: Res<crate::glue::GlueClicks>,
     prefs: Res<SurvivorsSettings>,
-    mut pad: ResMut<Gestures>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut keyboard: MessageWriter<KeyboardInput>,
     mut touch: MessageReader<TouchInput>,
@@ -529,10 +521,6 @@ pub(super) fn shortcuts(
             return;
         }
         _ if !ui.0 || focus.modal || *phase.get() != Phase::Playing => return,
-        Action::View => {
-            pad.cycle = true;
-            return;
-        }
         Action::Levels => settings::key(prefs.key_banked_levelup),
     };
     if !keys.pressed(key) {
@@ -723,7 +711,6 @@ fn overlay(
     .with_children(|p| {
         for (i, (action, label)) in [
             (Action::Levels, t.t("Level", "升级")),
-            (Action::View, t.t("View", "视角")),
             (Action::Black, t.t("Hide", "黑屏")),
         ]
         .into_iter()
@@ -747,23 +734,7 @@ fn overlay(
                 rect.width() / s,
                 rect.height() / s,
             );
-            let mut button = if action == Action::View {
-                p.spawn((
-                    Button,
-                    Node {
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        border: UiRect::all(px(1. / s)),
-                        border_radius: BorderRadius::MAX,
-                        ..node
-                    },
-                    BackgroundColor(Color::srgba(0.02, 0.017, 0.012, 0.35)),
-                    BorderColor::all(panel::EDGE.with_alpha(0.5)),
-                    action,
-                ))
-            } else {
-                p.spawn((menu::button_frame(node, can_level), action))
-            };
+            let mut button = p.spawn((menu::button_frame(node, can_level), action));
             button.with_child((
                 hud::centered_bundle(t.font, label, rect.height() * 0.255 / s, color),
                 FocusPolicy::Pass,
@@ -1559,11 +1530,8 @@ mod tests {
     }
 
     #[test]
-    fn view_button_cycles_once_per_tap_and_double_tap_faces_the_hero() {
-        use super::super::{
-            hero::{CamRig, Hero},
-            settings::CameraMode,
-        };
+    fn double_tap_faces_the_hero_without_changing_zoom() {
+        use super::super::hero::{CamRig, Hero};
         let (mut app, w) = input_app();
         app.world_mut()
             .resource_mut::<SurvivorsSettings>()
@@ -1576,25 +1544,6 @@ mod tests {
             Transform::from_rotation(Quat::from_rotation_y(1.2)),
         ));
         app.update();
-        let at = locate(&mut app, Action::View, 1);
-        for (dist, mode) in [
-            (11., CameraMode::Follow),
-            (18., CameraMode::Follow),
-            (30., CameraMode::Follow),
-            (30., CameraMode::Fixed),
-            (11., CameraMode::Follow),
-        ] {
-            for phase in [Started, Ended] {
-                event(&mut app, w, 2, phase, at);
-                app.update();
-            }
-            for _ in 0..30 {
-                app.update();
-            }
-            let rig = app.world().resource::<CamRig>();
-            assert!((rig.dist - dist).abs() < 0.001);
-            assert_eq!(rig.mode, mode);
-        }
         let ground = Vec2::new(200., 130.);
         app.world_mut().resource_mut::<CamRig>().yaw = -0.4;
         for id in 1..=2 {
@@ -1606,10 +1555,9 @@ mod tests {
         }
         let rig = app.world().resource::<CamRig>();
         assert!((rig.yaw - 1.2).abs() < 1e-5);
-        assert!((rig.dist - 11.).abs() < 0.001);
+        assert!((rig.dist - 20.).abs() < 0.001);
         let prefs = app.world().resource::<SurvivorsSettings>();
-        assert_eq!(prefs.default_camera_dist, 18.);
-        assert_eq!(prefs.camera_follow_mode, CameraMode::Follow);
+        assert_eq!(prefs.default_camera_dist, 20.);
     }
 
     #[test]

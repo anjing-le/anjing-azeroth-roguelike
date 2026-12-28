@@ -101,14 +101,6 @@ impl TouchLayout {
 }
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum CameraMode {
-    Fixed,
-    Orbit,
-    #[default]
-    Follow,
-}
-
-#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum TextMode {
     #[default]
     Rising,
@@ -161,9 +153,6 @@ pub(super) struct SurvivorsSettings {
     pub touch_sensitivity: f32,
     pub pinch_sensitivity: f32,
     pub click_to_move: bool,
-    pub camera_follow_mode: CameraMode,
-    #[serde(default = "super::touch::mobile_default")]
-    pub smart_camera: bool,
     pub mouse_sensitivity: f32,
     pub invert_mouse: bool,
     pub pin_dps_meter: bool,
@@ -204,12 +193,10 @@ impl Default for SurvivorsSettings {
             click_to_open_chest: false,
             bank_level_ups: false,
             max_camera_dist: 50.0,
-            default_camera_dist: 18.,
+            default_camera_dist: 20.,
             touch_sensitivity: 1.,
             pinch_sensitivity: 1.,
             click_to_move: false,
-            camera_follow_mode: CameraMode::Follow,
-            smart_camera: super::touch::mobile_default(),
             mouse_sensitivity: 1.0,
             invert_mouse: false,
             pin_dps_meter: true,
@@ -284,7 +271,6 @@ pub(super) fn privacy_key(label: &str) -> Option<KeyCode> {
 }
 
 pub(super) const CHARACTER_KEY: KeyCode = KeyCode::KeyC;
-pub(super) const CAMERA_KEY: KeyCode = KeyCode::KeyV;
 pub(super) fn bindable(c: char) -> bool {
     c.is_ascii_uppercase() && !"WASDCGMVPNF".contains(c)
 }
@@ -389,7 +375,6 @@ mod tests {
     #[test]
     fn classic_keys_are_reserved_and_old_conflicts_are_migrated() {
         assert_eq!(CHARACTER_KEY, KeyCode::KeyC);
-        assert_eq!(CAMERA_KEY, KeyCode::KeyV);
         for c in "CVPNMF".chars() {
             assert!(!bindable(c));
             let mut s = SurvivorsSettings {
@@ -405,18 +390,6 @@ mod tests {
     fn performance_loads_v02_switches_and_round_trips_all_profiles() {
         use MobilePerf::*;
         let defaults: SurvivorsSettings = serde_json::from_str("{}").unwrap();
-        assert_eq!(defaults.smart_camera, super::super::touch::mobile_default());
-        for enabled in [true, false] {
-            let prefs = SurvivorsSettings {
-                smart_camera: enabled,
-                ..default()
-            };
-            let json = serde_json::to_string(&prefs).unwrap();
-            assert_eq!(
-                serde_json::from_str::<SurvivorsSettings>(&json).unwrap(),
-                prefs
-            );
-        }
         assert_eq!(
             defaults.mobile_perf,
             if super::super::touch::mobile_default() {

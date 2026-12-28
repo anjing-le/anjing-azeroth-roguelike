@@ -225,14 +225,11 @@ impl Choice {
             _ => None,
         }
     }
-    // Scale only the power contributed by this pick, never multiply prior ranks.
+    // Abilities scale directly through their rarity-rolled affixes with no double-dipping;
+    // passives scale their single stat modestly by card quality.
     fn quality_gain(self, r: &Run, factor: f32) -> f32 {
         let delta = match self {
-            Self::NewAbility(_) | Self::NewPassive(_) => 1.,
-            Self::Upgrade(i, n) => {
-                let ability = &r.abilities[i];
-                ability.power_per_rank() * f32::from(n.saturating_sub(ability.level))
-            }
+            Self::NewPassive(_) => 1.,
             Self::UpPassive(i, n) => f32::from(n.saturating_sub(r.passives[i].1)),
             _ => 0.,
         };
@@ -552,10 +549,18 @@ pub(super) fn setup_hud(
                     align_items: AlignItems::Center,
                     ..super::panel::at(0.,0.,404.,72.)
                 },bevy::ui::FocusPolicy::Pass)).with_children(|col|{
-                    col.spawn((TimerText, centered(f,"00:00",33.,Color::WHITE)));
-                    col.spawn(Node{column_gap:px(14.),..default()}).with_children(|line|{
-                        line.spawn((LevelText,PhoneText(14.,20.),text(f,"Level 1",14.,GOLD)));
-                        line.spawn((KillText,PhoneText(14.,20.),text(f,"Kills 0",14.,Color::WHITE)));
+                    col.spawn((TimerText, centered(f,"00:00",38.,GOLD)));
+                    col.spawn((
+                        Node {
+                            column_gap: px(12.),
+                            padding: UiRect::axes(px(10.), px(2.)),
+                            border_radius: BorderRadius::all(px(3.)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.02, 0.02, 0.025, 0.58)),
+                    )).with_children(|line|{
+                        line.spawn((LevelText,PhoneText(13.,18.),text(f,"Next boss 03:00",13.,Color::srgb(0.86, 0.84, 0.76))));
+                        line.spawn((KillText,PhoneText(13.,18.),text(f,"Kills 0  ·  Gold 0  ·  Chests 0",13.,GOLD)));
                     });
                 });
                 super::zones::ui::bosses(top,f);
@@ -1075,7 +1080,7 @@ pub(super) fn start_run(run: &mut Run, selection: &mut Selection) -> bool {
 fn choices_for(run: &Run, rng: &mut Rng, keep: &[Choice]) -> Vec<Choice> {
     let mut pool: Vec<(Choice, f32)> = Vec::new();
     for (i, o) in run.abilities.iter().enumerate() {
-        if o.level < data::MAX_ABILITY_LEVEL {
+        if o.level < u8::MAX {
             pool.push((
                 Choice::Upgrade(i, o.level + 1),
                 1.2 * super::talents::weight(run, o.def.key),
@@ -1093,7 +1098,7 @@ fn choices_for(run: &Run, rng: &mut Rng, keep: &[Choice]) -> Vec<Choice> {
         }
     }
     for (i, (_, level)) in run.passives.iter().enumerate() {
-        if *level < data::MAX_PASSIVE_LEVEL {
+        if *level < u8::MAX {
             pool.push((Choice::UpPassive(i, level + 1), 0.8));
         }
     }
@@ -1550,7 +1555,7 @@ pub(super) fn describe_card(
             tag: class.into(),
             tag_color: new,
             desc: body(def, &after(def, 1), lang),
-            ranks: Some((0, 1, data::MAX_ABILITY_LEVEL)),
+            ranks: None,
         },
         Choice::Upgrade(k, next) => {
             let o = &run.abilities[k];
@@ -1628,10 +1633,10 @@ pub(super) fn describe_card(
                     o.def.spell
                 },
                 name: rank_name(o.def, next, run, spells, lang),
-                tag: format!("{class}  {} » {next}", o.level),
+                tag: format!("{class}  Lv {} » {next}", o.level),
                 tag_color: Color::WHITE,
                 desc: lines.join("\n"),
-                ranks: Some((o.level, next, data::MAX_ABILITY_LEVEL)),
+                ranks: None,
             }
         }
         Choice::NewPassive(p) => CardText {
@@ -1640,7 +1645,7 @@ pub(super) fn describe_card(
             tag: boon.into(),
             tag_color: new,
             desc: passive_text(p.stat, p.per_level * factor, lang),
-            ranks: Some((0, 1, data::MAX_PASSIVE_LEVEL)),
+            ranks: None,
         },
         Choice::UpPassive(k, next) => {
             let (p, level) = run.passives[k];
@@ -1648,7 +1653,7 @@ pub(super) fn describe_card(
             CardText {
                 spell: p.spell,
                 name: lang.text(p.name, i18n::passive(p.key)).into(),
-                tag: format!("{boon}  {level} » {next}"),
+                tag: format!("{boon}  Lv {level} » {next}"),
                 tag_color: Color::WHITE,
                 desc: format!(
                     "{}\n{} » {}",
@@ -1656,7 +1661,7 @@ pub(super) fn describe_card(
                     fmt(p.per_level * (f32::from(level) + run.bonuses.extra(p.key))),
                     fmt(p.per_level * (f32::from(next) + run.bonuses.extra(p.key) + bonus)),
                 ),
-                ranks: Some((level, next, data::MAX_PASSIVE_LEVEL)),
+                ranks: None,
             }
         }
         Choice::Blessing(chest::Blessing::Lord) => CardText {
@@ -1755,7 +1760,21 @@ pub(super) fn refresh_hud(
         }
     }
     if let Ok(mut t) = texts.p0().single_mut() {
-        **t = format!("{} {}", lang.text("Level", "等级"), run.level);
+        let next_boss = super::gear::loot_table::TIMES
+            .iter()
+            .copied()
+            .find(|&at| (at as f32) > run.elapsed);
+        **t = if let Some(at) = next_boss {
+            let left = ((at as f32) - run.elapsed).max(0.).ceil() as u32;
+            format!(
+                "{} {:02}:{:02}",
+                lang.text("Next boss:", "下个首领:"),
+                left / 60,
+                left % 60
+            )
+        } else {
+            format!("{} {}", lang.text("Level", "等级"), run.level)
+        };
     }
     let secs = run.clock() as u32;
     if let Ok(mut t) = texts.p1().single_mut() {
@@ -1777,7 +1796,11 @@ pub(super) fn refresh_hud(
     }
     let kills = run.kills;
     if let Ok(mut t) = texts.p2().single_mut() {
-        **t = format!("{} {kills}", lang.text("Kills", "击杀"));
+        **t = if lang.zh() {
+            format!("击杀 {kills}  金币 {}  宝箱 {}", run.run_gold, run.boss_kills)
+        } else {
+            format!("Kills {kills}  Gold {}  Chests {}", run.run_gold, run.boss_kills)
+        };
     }
     let title = if run.won {
         lang.text("Victory!", "胜利！")
@@ -2674,7 +2697,7 @@ fn ability_tip(
         let (label, color) = super::cards::badge(stat, value, lang);
         lines.push(TipLine::new(label, color));
     }
-    if o.level < data::MAX_ABILITY_LEVEL {
+    if o.level < u8::MAX {
         let next = cast_at(def, o.level + 1, run);
         lines.push(TipLine::new(
             lang.text("Next rank:", "下一级"),
@@ -2688,8 +2711,6 @@ fn ability_tip(
             },
             GOLD,
         ));
-    } else {
-        lines.push(TipLine::new(lang.text("Highest rank", "已达最高等级"), DIM));
     }
     lines
 }
@@ -2770,7 +2791,7 @@ fn passive_tip(p: &PassiveDef, level: u8, extra: f32, stats: &Stats, lang: Local
             Color::WHITE,
         ),
     ];
-    if level < data::MAX_PASSIVE_LEVEL {
+    if level < u8::MAX {
         lines.push(TipLine::new(
             lang.text("Next rank:", "下一级"),
             Color::WHITE,
@@ -2779,8 +2800,6 @@ fn passive_tip(p: &PassiveDef, level: u8, extra: f32, stats: &Stats, lang: Local
             passive_text(p.stat, p.per_level * (f32::from(level + 1) + extra), lang),
             GOLD,
         ));
-    } else {
-        lines.push(TipLine::new(lang.text("Highest rank", "已达最高等级"), DIM));
     }
     lines
 }

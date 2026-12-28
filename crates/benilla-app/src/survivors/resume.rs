@@ -163,13 +163,9 @@ impl Snapshot {
             && r.level > 0
             && r.elapsed >= 0.
             && (1..=data::MAX_ABILITIES).contains(&r.abilities.len())
-            && r.abilities.iter().all(|o| {
-                (1..=data::MAX_ABILITY_LEVEL).contains(&o.level) && o.affixes.valid(o.level)
-            })
+            && r.abilities.iter().all(|o| o.level >= 1 && o.affixes.valid(o.level))
             && r.passives.len() <= data::MAX_PASSIVES
-            && r.passives
-                .iter()
-                .all(|(_, n)| (1..=data::MAX_PASSIVE_LEVEL).contains(n))
+            && r.passives.iter().all(|(_, n)| *n >= 1)
             && r.bonuses.gear.valid()
             && r.valid_loot()
             && (r.finale.is_none()

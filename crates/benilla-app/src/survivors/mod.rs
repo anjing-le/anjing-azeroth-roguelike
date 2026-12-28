@@ -380,21 +380,21 @@ pub(super) struct Owned {
 }
 
 impl Owned {
-    const DURATION_PER_RANK: f32 = 0.1;
-    /// A duration-only skill scales in seconds. Use the same step for a single
-    /// upgrade, a two-rank chest and the training room's all-ranks preview.
+    const DURATION_PER_RANK: f32 = 0.03;
+    /// Gentle baseline per upgrade. Real spikes come from rolled quality affixes,
+    /// talents and gear rather than explosive automatic scaling every level.
     fn power_per_rank(&self) -> f32 {
         if self.def.damage == 0. && self.def.dot == 0. {
-            Self::DURATION_PER_RANK
+            0.04
         } else {
-            0.3
+            0.08
         }
     }
     pub fn damage_mult(&self) -> f32 {
-        1.0 + self.power_per_rank() * f32::from(self.level - 1)
+        1.0 + self.power_per_rank() * f32::from(self.level.saturating_sub(1))
     }
     fn base_cooldown(&self) -> f32 {
-        self.def.cooldown * 0.93f32.powi(i32::from(self.level) - 1)
+        self.def.cooldown
     }
     #[cfg(test)]
     pub fn cooldown(&self, stats: &Stats) -> f32 {
@@ -403,19 +403,15 @@ impl Owned {
     pub fn count(&self) -> u32 {
         let n = self.def.count + u32::from(self.affixes.targets);
         if self.def.spell == styles::PAIN {
-            return n + u32::from(self.level.saturating_sub(1));
+            return n + u32::from(self.level.saturating_sub(1).min(4));
         }
-        let extra = [3u8, 5, 7].iter().filter(|&&l| self.level >= l).count() as u32;
-        n + extra
+        n
     }
     pub fn radius(&self, stats: &Stats) -> f32 {
-        self.def.radius
-            * (1.0 + 0.08 * f32::from(self.level - 1))
-            * stats.area
-            * (1. + draft::Affixes::percent(self.affixes.area))
+        self.def.radius * stats.area * (1. + draft::Affixes::percent(self.affixes.area))
     }
     pub fn duration(&self) -> f32 {
-        self.def.duration * (1.0 + Self::DURATION_PER_RANK * f32::from(self.level - 1))
+        self.def.duration * (1.0 + Self::DURATION_PER_RANK * f32::from(self.level.saturating_sub(1)))
     }
 }
 

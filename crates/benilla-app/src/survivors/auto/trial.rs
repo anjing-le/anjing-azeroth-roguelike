@@ -368,9 +368,8 @@ pub(in crate::survivors) fn camera(
         return;
     };
     info!(
-        "survivors auto: camera {} {:?} yaw={:.2} facing={:.2} pitch={:.1} distance={:.1} at={:?}",
+        "survivors auto: camera {} yaw={:.2} facing={:.2} pitch={:.1} distance={:.1} at={:?}",
         *step,
-        rig.mode,
         rig.yaw,
         super::super::units::yaw_toward(h.rotation * Vec3::NEG_Z),
         rig.pitch.to_degrees(),
@@ -402,10 +401,7 @@ pub(in crate::survivors) fn camera(
                 window,
             });
         }
-        9 => keys.press(super::super::settings::CAMERA_KEY),
-        10 => keys.release(super::super::settings::CAMERA_KEY),
-        11 => keys.press(super::super::settings::CAMERA_KEY),
-        12 => {
+        9 => {
             exit.write(AppExit::Success);
         }
         _ => return,

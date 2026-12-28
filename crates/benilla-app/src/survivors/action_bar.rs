@@ -436,7 +436,6 @@ mod tests {
             .filter_map(Action::key)
             .collect::<HashSet<_>>();
         assert_eq!(keys.len(), 5);
-        assert!(!keys.contains(&settings::CAMERA_KEY));
         assert_eq!(Action::Character.key(), Some(KeyCode::KeyC));
         assert_eq!(Action::Menu.key(), Some(KeyCode::Escape));
         assert_eq!(Action::Spells.key(), Some(KeyCode::KeyP));

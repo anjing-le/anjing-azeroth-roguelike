@@ -1210,6 +1210,7 @@ pub(crate) fn ability(key: &str) -> &'static AbilityDef {
 }
 
 pub(crate) const MAX_ABILITY_LEVEL: u8 = 8;
+#[allow(dead_code)]
 pub(crate) const MAX_PASSIVE_LEVEL: u8 = 5;
 pub(crate) const MAX_ABILITIES: usize = 6;
 pub(crate) const MAX_PASSIVES: usize = 6;
@@ -1243,7 +1244,7 @@ pub(crate) static PASSIVES: &[PassiveDef] = &[
         name: "War Rune",
         spell: 16666,
         stat: Stat::Might,
-        per_level: 0.10,
+        per_level: 0.08,
     },
     PassiveDef {
         key: "fortitude",
@@ -1271,7 +1272,7 @@ pub(crate) static PASSIVES: &[PassiveDef] = &[
         name: "Rune of Haste",
         spell: 17181,
         stat: Stat::Haste,
-        per_level: 0.08,
+        per_level: 0.04,
     },
     PassiveDef {
         key: "amplify",

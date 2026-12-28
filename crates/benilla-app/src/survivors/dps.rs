@@ -5,11 +5,21 @@ const UP: &str = r"Interface\Buttons\UI-ScrollBar-ScrollUpButton-Up";
 const DOWN: &str = r"Interface\Buttons\UI-ScrollBar-ScrollDownButton-Up";
 #[derive(Component)]
 struct Fold;
+#[derive(Component)]
+struct ResetMeter;
 fn fold(
     clicks: Res<GlueClicks>,
     buttons: Query<Entity, With<Fold>>,
+    resets: Query<Entity, With<ResetMeter>>,
     mut prefs: ResMut<SurvivorsSettings>,
+    mut run: ResMut<Run>,
 ) {
+    if resets.iter().any(|e| clicks.hit(e)) {
+        run.meter_began = run.elapsed;
+        run.damage_done = 0.;
+        run.by_spell.clear();
+        return;
+    }
     if buttons.iter().any(|e| clicks.hit(e)) {
         prefs.dps_collapsed = !prefs.dps_collapsed;
     }
@@ -70,6 +80,10 @@ fn rows(run: &Run) -> Vec<Row> {
     list
 }
 
+fn is_proc(spell: u32) -> bool {
+    !data::ABILITIES.iter().any(|d| d.spell == spell) && spell != 0
+}
+
 fn spell_label(spell: u32, spells: Option<&crate::ui_action::Spells>, lang: Locale) -> String {
     data::ABILITIES
         .iter()
@@ -83,7 +97,14 @@ fn spell_label(spell: u32, spells: Option<&crate::ui_action::Spells>, lang: Loca
                 28158 => lang.text("Venom Pool", "剧毒之池"),
                 12654 => lang.text("Ignite", "点燃"),
                 23056 => lang.text("Infernal", "地狱火"),
-                _ => lang.text("Other", "其他"),
+                12536 => lang.text("Arcane Concentration", "奥术专注"),
+                12043 => lang.text("Presence of Mind", "气定神闲"),
+                11103 => lang.text("Impact", "火焰冲撞"),
+                12721 => lang.text("Deep Wounds", "重伤"),
+                20375 => lang.text("Seal of Command", "命令圣印"),
+                1515 => lang.text("Beast Companion", "野兽伙伴"),
+                31687 => lang.text("Water Elemental", "水元素"),
+                _ => lang.text("Talent Proc", "天赋触发"),
             }
             .into()
         })
@@ -127,7 +148,7 @@ impl Cell {
         match self {
             Cell::Mini => format!(
                 "{} · {} DPS",
-                lang.text("Damage", "伤害统计"),
+                lang.text("Damage", "造成伤害"),
                 number(per_second(run.damage_done, run.elapsed - run.meter_began))
             ),
             Cell::Summary => format!(
@@ -138,10 +159,9 @@ impl Cell {
             Cell::Live(i) => {
                 let r = rows[i];
                 format!(
-                    "{} DPS   {:.0}% {}   {:.1}%",
+                    "{} ({}, {:.0}%)",
+                    number(r.total),
                     number(r.dps),
-                    r.crit_rate(),
-                    lang.text("crit", "暴击"),
                     r.share * 100.
                 )
             }
@@ -201,12 +221,13 @@ fn paint(
     let header = hud_layout::header(phone);
     let pitch = if result { 29. } else { 41. };
     if !result {
-        ui.spawn((Fold, Button, rect(0., 0., width, header)))
+        let reset_w = if folded { 0. } else if phone { 58. } else { 42. };
+        ui.spawn((Fold, Button, rect(0., 0., width - reset_w, header)))
             .with_children(|b| {
                 let side = if phone { 51. } else { 29. };
-                let f = if phone { 21. } else { 16. };
+                let f = if phone { 21. } else { 15. };
                 b.spawn((
-                    rect(width - side - 5., (header - side) * 0.5, side, side),
+                    rect(width - reset_w - side - 5., (header - side) * 0.5, side, side),
                     ImageNode {
                         color: Color::NONE,
                         ..default()
@@ -217,13 +238,35 @@ fn paint(
                 value(
                     b,
                     t,
-                    rect(6., 0., width - side - 20., header),
+                    rect(6., 0., width - reset_w - side - 14., header),
                     Cell::Mini,
                     Cell::Mini.value(run, list, t.lang),
                     f,
                     GOLD,
                 );
             });
+        if !folded {
+            ui.spawn((
+                ResetMeter,
+                Button,
+                Node {
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..rect(width - reset_w, 4., reset_w - 4., header - 8.)
+                },
+                BackgroundColor(Color::srgba(0.18, 0.14, 0.10, 0.72)),
+                BorderColor::all(EDGE),
+            ))
+            .with_child((
+                hud::text_bundle(
+                    t.f(),
+                    t.t("Reset", "重置"),
+                    if phone { 16. } else { 12. },
+                    PALE,
+                ),
+                FocusPolicy::Pass,
+            ));
+        }
         if folded {
             return;
         }
@@ -339,11 +382,12 @@ fn paint(
                 );
             }
         } else {
+            let proc_tag = if is_proc(row.spell) { " [proc]" } else { "" };
             label(
                 ui,
                 t,
                 rect(48., y + 1., width - 64., 18.),
-                name,
+                format!("{}. {name}{proc_tag}", i + 1),
                 if phone { 18. } else { 14. },
                 Color::WHITE,
             );

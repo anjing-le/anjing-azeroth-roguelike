@@ -3,7 +3,7 @@
 use super::super::{
     chest,
     profile::{save_code, BACKUPS, EXCHANGE},
-    settings::{self, CameraMode, MobilePerf, NumberMode, StickMode, TextMode, TouchMode},
+    settings::{self, MobilePerf, NumberMode, StickMode, TextMode, TouchMode},
     touch,
 };
 use super::*;
@@ -97,7 +97,6 @@ enum Field {
     Performance,
     Bar(Bar),
     Key(Binding),
-    Camera,
     TouchMode,
     StickMode,
     Numbers,
@@ -194,8 +193,6 @@ impl Page {
                             "点击移动",
                             Switch(|s| &mut s.click_to_move),
                         ),
-                        ("Camera mode [V]", "镜头模式 [V]", Field::Camera),
-                        ("Smart Camera", "智能视角", Switch(|s| &mut s.smart_camera)),
                         (
                             "Mouse zoom limit",
                             "鼠标最大视距",
@@ -573,13 +570,6 @@ impl Options {
                     TouchMode::Auto => TouchMode::On,
                     TouchMode::On => TouchMode::Off,
                     TouchMode::Off => TouchMode::Auto,
-                }
-            }
-            Field::Camera => {
-                s.camera_follow_mode = match s.camera_follow_mode {
-                    CameraMode::Fixed => CameraMode::Follow,
-                    CameraMode::Follow => CameraMode::Orbit,
-                    CameraMode::Orbit => CameraMode::Fixed,
                 }
             }
             Field::Numbers => {
@@ -1254,15 +1244,6 @@ fn preferences(
                 }
                 .into(),
                 s.touch_controls != TouchMode::Off,
-            ),
-            Field::Camera => (
-                match s.camera_follow_mode {
-                    CameraMode::Fixed => t.t("Top down", "垂直俯视"),
-                    CameraMode::Follow => t.t("Chase", "移动回正"),
-                    CameraMode::Orbit => t.t("Orbit", "自由旋转"),
-                }
-                .into(),
-                false,
             ),
             Field::Numbers => (
                 match s.floating_combat_text {
@@ -2233,15 +2214,6 @@ mod tests {
             .unwrap();
         options.change(unfocus, &mut s);
         assert!(!s.auto_pause_unfocus);
-        options.page = Page::Controls;
-        let smart = Page::Controls
-            .rows()
-            .iter()
-            .position(|r| r.0 == "Smart Camera")
-            .unwrap();
-        let was_on = s.smart_camera;
-        options.change(smart, &mut s);
-        assert_ne!(s.smart_camera, was_on);
         assert_eq!(s.key_privacy, "F9");
         assert!(Binding::Privacy.set(&mut s, 'Z'));
         for key in ['W', 'G', 'C', 'R', '1', 'P', 'M', 'Z'] {

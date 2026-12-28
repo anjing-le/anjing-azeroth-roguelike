@@ -80,7 +80,7 @@ pub(super) enum Rarity {
 
 impl Rarity {
     pub fn factor(self) -> f32 {
-        [1., 1.25, 1.5, 2., 3.][self as usize]
+        [1., 1.15, 1.30, 1.50, 1.80][self as usize]
     }
 }
 
@@ -129,10 +129,10 @@ impl Affixes {
     }
     pub fn valid(self, rank: u8) -> bool {
         let n = u16::from(rank);
-        self.power <= n * 18
+        self.power <= n * 26
             && self.targets <= n * 2
-            && self.haste <= n * 12
-            && self.area <= n * 15
+            && self.haste <= n * 11
+            && self.area <= n * 20
             && self.crit <= n * 9
     }
     pub fn percent(n: u16) -> f32 {
@@ -167,11 +167,11 @@ impl Luck {
         let luck = self.total().clamp(0., 2.);
         let (count, tier) = match grade {
             Common => (1, 0),
-            Uncommon if rng.f32() < 0.30 + 0.30 * luck => (2, 0),
+            Uncommon if rng.f32() < 0.30 + 0.30 * luck => (2, 1),
             Uncommon => (1, 1),
-            Rare => (2, 1),
-            Epic => (2 + usize::from(rng.f32() < 0.40 + 0.25 * luck), 2),
-            Legendary => (3, 3),
+            Rare => (2, 2),
+            Epic => (2 + usize::from(rng.f32() < 0.40 + 0.25 * luck), 3),
+            Legendary => (3, 4),
         };
         let mut eligible = vec![Power, Haste, Crit];
         if matches!(
@@ -189,11 +189,11 @@ impl Luck {
             let high = rng.f32() < 0.15 + 0.30 * luck;
             let premium = u16::from(high || grade == Legendary);
             match stat {
-                Power => result.power = [4, 7, 11, 16][tier] + 2 * premium,
-                Haste => result.haste = [3, 5, 8, 11][tier] + premium,
-                Crit => result.crit = [2, 3, 5, 8][tier] + premium,
-                Area => result.area = [4, 6, 10, 14][tier] + premium,
-                Targets => result.targets = 1 + u16::from(tier >= 2 && premium == 1),
+                Power => result.power = [5, 8, 12, 17, 24][tier] + 2 * premium,
+                Haste => result.haste = [2, 3, 5, 7, 10][tier] + premium,
+                Crit => result.crit = [2, 3, 4, 6, 8][tier] + premium,
+                Area => result.area = [4, 6, 9, 13, 18][tier] + 2 * premium,
+                Targets => result.targets = 1 + u16::from(tier >= 3 && (tier == 4 || premium == 1)),
             }
         }
         result

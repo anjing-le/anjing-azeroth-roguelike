@@ -264,8 +264,6 @@ pub(super) fn present_rewards(
 
 pub(super) fn rarity(choice: Choice, run: &Run) -> Rarity {
     match choice {
-        Choice::Upgrade(_, rank) if rank == data::MAX_ABILITY_LEVEL => Rarity::Legendary,
-        Choice::UpPassive(_, rank) if rank == data::MAX_PASSIVE_LEVEL => Rarity::Legendary,
         Choice::Blessing(_) => Rarity::Legendary,
         Choice::NewAbility(def) if cards::spell_tier(def, run) == Rarity::Epic => Rarity::Legendary,
         _ => Rarity::Epic,
@@ -303,11 +301,8 @@ pub(super) fn rewards(run: &Run, rng: &mut Rng) -> Vec<Choice> {
     let mut learn = Vec::new();
     let mut talents = Vec::new();
     for (i, o) in run.abilities.iter().enumerate() {
-        if o.level < data::MAX_ABILITY_LEVEL {
-            spells.push(Choice::Upgrade(
-                i,
-                (o.level + 2).min(data::MAX_ABILITY_LEVEL),
-            ));
+        if o.level < u8::MAX {
+            spells.push(Choice::Upgrade(i, o.level.saturating_add(1)));
         }
     }
     if run.abilities.len() < data::MAX_ABILITIES {
@@ -321,11 +316,8 @@ pub(super) fn rewards(run: &Run, rng: &mut Rng) -> Vec<Choice> {
         }
     }
     for (i, (_, level)) in run.passives.iter().enumerate() {
-        if *level < data::MAX_PASSIVE_LEVEL {
-            talents.push(Choice::UpPassive(
-                i,
-                (level + 2).min(data::MAX_PASSIVE_LEVEL),
-            ));
+        if *level < u8::MAX {
+            talents.push(Choice::UpPassive(i, level.saturating_add(1)));
         }
     }
     let mut out = Vec::with_capacity(3);
