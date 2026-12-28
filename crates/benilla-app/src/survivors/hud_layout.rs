@@ -6,6 +6,7 @@ use bevy::{prelude::*, window::PrimaryWindow};
 #[derive(Component, Clone, Copy, Debug)]
 pub(super) enum Dock {
     Player,
+    Encounter,
     Map,
     Campaign,
     Meter(usize),
@@ -76,6 +77,7 @@ impl Placement {
 
 pub(super) struct Plan {
     pub player: Placement,
+    pub encounter: Placement,
     pub map: Placement,
     pub campaign: Placement,
     pub meter: Placement,
@@ -100,6 +102,15 @@ impl Plan {
         let player = Placement::new(Vec2::splat(2.), PLAYER, player_scale);
         let map_scale = (h * 0.39 / MAP.y).min(1.);
         let map = Placement::new(Vec2::new(w - MAP.x * map_scale - 4., 0.), MAP, map_scale);
+        let left_edge = if phone {
+            (touch::shortcut_rect(view,0).min.x - touch::safe_area(view).min.x) / scale
+        } else {
+            map.rect.min.x
+        };
+        let header=Vec2::new(404.,240.);
+        let margin=player.rect.max.x.max(w-left_edge)+6.;
+        let hs=((w-2.*margin)/header.x).min(h*0.445/header.y).clamp(0.1,1.);
+        let encounter=Placement::new(Vec2::new((w-header.x*hs)*0.5,1.),header,hs);
         let cs = (side / CAMPAIGN.x).min(1.);
         let campaign = Placement::new(Vec2::new(3., h - CAMPAIGN.y * cs - 3.), CAMPAIGN, cs);
         let min_y = if phone {
@@ -136,6 +147,7 @@ impl Plan {
         let mobility = Placement::new(at, Vec2::splat(MOVE), move_edge / MOVE);
         Self {
             player,
+            encounter,
             map,
             campaign,
             meter,
@@ -167,6 +179,7 @@ fn arrange(
     for (dock, mut node, mut tf) in &mut nodes {
         let target = match dock {
             Dock::Player => plan.player,
+            Dock::Encounter => plan.encounter,
             Dock::Map => plan.map,
             Dock::Campaign => plan.campaign,
             Dock::Meter(_) => plan.meter,

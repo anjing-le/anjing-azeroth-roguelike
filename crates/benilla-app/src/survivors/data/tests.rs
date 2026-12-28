@@ -232,6 +232,8 @@ fn ui_atlases_and_button_states_decode_from_the_install() {
         r"Buttons\UI-Panel-MinimizeButton-Down",
         r"Buttons\WHITE8X8",
         r"Buttons\UI-Quickslot2",
+        r"CastingBar\UI-CastingBar-Border",
+        r"CastingBar\UI-CastingBar-Spark",
         r"TargetingFrame\UI-StatusBar",
         r"Tooltips\UI-Tooltip-Border",
         r"TargetingFrame\UI-TargetingFrame-Rare",

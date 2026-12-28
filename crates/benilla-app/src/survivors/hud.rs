@@ -79,8 +79,6 @@ pub(super) struct HpFill;
 #[derive(Component)]
 pub(super) struct ShieldFill;
 #[derive(Component)]
-pub(super) struct BannerText;
-#[derive(Component)]
 pub(super) struct AbilityRow;
 #[derive(Component)]
 pub(super) struct PassiveRow;
@@ -391,6 +389,7 @@ pub(super) fn setup_hud(
 
     let map = MiniMap::new(&mut images);
 
+    super::alerts::edges(&mut commands);
     // --- The in-run HUD. ---
     commands
         .spawn((
@@ -499,7 +498,7 @@ pub(super) fn setup_hud(
                 });
             });
             minimap::spawn_cluster(root, f, &map);
-            super::zones::ui::spawn(root, f);
+            super::zones::ui::campaign(root, f);
             super::player_frame::spawn(root, f);
             let size = super::hud_layout::MOVE;
             root.spawn((
@@ -543,61 +542,24 @@ pub(super) fn setup_hud(
                     bevy::ui::FocusPolicy::Pass,
                 ));
             });
-            root.spawn(Node {
-                width: Val::Percent(100.0),
-                padding: UiRect::all(Val::Px(10.0)),
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::FlexStart,
-                ..default()
-            })
-            .with_children(|row| {
-                row.spawn(Node {
-                    width: px(300.),
-                    ..default()
-                });
-                // The clock, with the level and the kill count on one line under it.
-                row.spawn(Node {
+            root.spawn((
+                super::hud_layout::Dock::Encounter,
+                Node::default(),
+                bevy::ui::FocusPolicy::Pass,
+            )).with_children(|top|{
+                top.spawn((Node{
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    row_gap: Val::Px(0.0),
-                    ..default()
-                })
-                .with_children(|col| {
-                    col.spawn((TimerText, centered(f, "00:00", 34.0, Color::WHITE)));
-                    col.spawn(Node {
-                        column_gap: Val::Px(14.0),
-                        ..default()
-                    })
-                    .with_children(|line| {
-                        line.spawn((
-                            LevelText,
-                            PhoneText(14., 21.),
-                            text(f, "Level 1", 14.0, GOLD),
-                        ));
-                        line.spawn((
-                            KillText,
-                            PhoneText(14., 21.),
-                            text(f, "Kills 0", 14.0, Color::WHITE),
-                        ));
+                    ..super::panel::at(0.,0.,404.,72.)
+                },bevy::ui::FocusPolicy::Pass)).with_children(|col|{
+                    col.spawn((TimerText, centered(f,"00:00",33.,Color::WHITE)));
+                    col.spawn(Node{column_gap:px(14.),..default()}).with_children(|line|{
+                        line.spawn((LevelText,PhoneText(14.,20.),text(f,"Level 1",14.,GOLD)));
+                        line.spawn((KillText,PhoneText(14.,20.),text(f,"Kills 0",14.,Color::WHITE)));
                     });
                 });
-                // The minimap cluster's column.
-                row.spawn(Node {
-                    width: Val::Px(300.0),
-                    ..default()
-                });
-            });
-            root.spawn(Node {
-                position_type: PositionType::Absolute,
-                top: Val::Percent(23.5),
-                min_height: px(42),
-                margin: UiRect::top(px(8.)),
-                width: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                ..default()
-            })
-            .with_children(|n| {
-                n.spawn((BannerText, centered(f, "", 30.0, GOLD)));
+                super::zones::ui::bosses(top,f);
+                super::alerts::banner(top,f);
             });
             // The hero's health as a nameplate (`CGNamePlateFrame`): the bar under the border that
             // caps it, the level in the border's seat; [`hero_plate`] sizes and seats it.
@@ -1756,9 +1718,8 @@ pub(super) fn describe_card(
 pub(super) fn refresh_hud(
     mut commands: Commands,
     account: Res<super::profile::AccountSave>,
-    time: Res<Time>,
     phase: Res<State<Phase>>,
-    mut run: ResMut<Run>,
+    run: Res<Run>,
     selection: Res<Selection>,
     font: Res<HudFont>,
     lang: Res<Locale>,
@@ -1767,7 +1728,6 @@ pub(super) fn refresh_hud(
         Query<&mut Text, With<LevelText>>,
         Query<&mut Text, With<TimerText>>,
         Query<&mut Text, With<KillText>>,
-        Query<(&mut Text, &mut TextColor), With<BannerText>>,
         Query<&mut Text, With<OverTitle>>,
         Query<&mut Text, With<OverStats>>,
         Query<&mut Text, With<XpText>>,
@@ -1781,7 +1741,7 @@ pub(super) fn refresh_hud(
     if let Ok(mut n) = xp_fill.single_mut() {
         n.width = Val::Percent((run.xp / need * 100.0).clamp(0.0, 100.0));
     }
-    if let Ok(mut t) = texts.p6().single_mut() {
+    if let Ok(mut t) = texts.p5().single_mut() {
         let xp = format!(
             "{} {}   ·   {} / {}   ({:.1}%)",
             lang.text("Level", "等级"),
@@ -1819,37 +1779,13 @@ pub(super) fn refresh_hud(
     if let Ok(mut t) = texts.p2().single_mut() {
         **t = format!("{} {kills}", lang.text("Kills", "击杀"));
     }
-    let mut banner = String::new();
-    let mut color = GOLD;
-    if *phase.get() == Phase::Playing {
-        if let Some((notice, t)) = run.banners.front_mut() {
-            color = match *notice {
-                super::Notice::Gear(p, _) => p.tint(&account),
-                super::Notice::Relic(r) => {
-                    super::gear::quality(if r.skill().is_some() { 6 } else { 3 })
-                }
-                _ => GOLD,
-            };
-            banner = lang.notice(*notice, settings.click_to_open_chest);
-            *t -= time.delta_secs();
-            if *t <= 0.0 {
-                run.banners.pop_front();
-            }
-        }
-    }
-    if let Ok((mut t, mut c)) = texts.p3().single_mut() {
-        c.0 = color;
-        if **t != banner {
-            **t = banner;
-        }
-    }
     let title = if run.won {
         lang.text("Victory!", "胜利！")
     } else {
         lang.text("You have fallen", "你已阵亡")
     }
     .to_string();
-    if let Ok(mut t) = texts.p4().single_mut() {
+    if let Ok(mut t) = texts.p3().single_mut() {
         **t = title;
     }
     let summary = if let Some(day) = run
@@ -1872,7 +1808,7 @@ pub(super) fn refresh_hud(
             lang.text("Press Enter to play again", "按回车键再来一局"),
         )
     };
-    if let Ok(mut t) = texts.p5().single_mut() {
+    if let Ok(mut t) = texts.p4().single_mut() {
         if **t != summary {
             **t = summary;
         }

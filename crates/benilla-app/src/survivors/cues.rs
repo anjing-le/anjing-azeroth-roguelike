@@ -14,6 +14,8 @@ impl Cue {
     }
 }
 const LEVEL: Cue = Cue("LEVELUPSOUND", r"Sound\Spells\LevelUp.wav");
+const RAID: Cue = Cue("RaidWarning", r"Sound\interface\RaidWarning.wav");
+const LEVEL_MODEL: &str = r"Spells\LevelUp\LevelUp.m2";
 const PICK_LOCK: Cue = Cue("Item - Lockpick", r"Sound\Item\UseSounds\UseLockPick01.wav");
 const OPEN: Cue = Cue("ChestOpen", r"Sound\Doodad\ChestOpen.wav");
 const EPIC: Cue = Cue(
@@ -56,6 +58,7 @@ const VOICES:&[(&str,Cue)]=&[
 pub(super) struct Feedback {
     boss: Option<Cue>,
     pub level: bool,
+    pub raid: bool,
     pub chest: bool,
     pub unlocking: bool,
     pickup: Option<Cue>,
@@ -92,6 +95,7 @@ impl Feedback {
     }
     fn empty(&self) -> bool {
         !self.level
+            && !self.raid
             && !self.chest
             && !self.unlocking
             && self.pickup.is_none()
@@ -121,6 +125,31 @@ fn audible(prefs: &SurvivorsSettings, config: &SoundConfig) -> bool {
         && config.sfx > 0.
 }
 
+/// Use the same one-shot and foot attachment as the streamed level-up. Local
+/// progress must not overwrite the equipped avatar's network UNIT_FIELD_LEVEL.
+fn pillar(visuals:&crate::creature_anim::SpellVisuals,entity:Entity) -> Option<crate::creature_anim::SpellKitFx> {
+    use crate::creature_anim::{spell_visual::FxSlot, FxClass,FxStage,SpellKitFx};
+    let (effect,path)=visuals.0.hardcoded_effect("HARDCODED Unit Level Up")?;
+    Some(SpellKitFx::Begin{entity, spell_id:0,persistent:false,class:FxClass::Hold,stage:FxStage::OneShot,
+        effects:vec![FxSlot{tag:0x13,effect,path:path.into()}]})
+}
+
+pub(super) fn level_pillar(
+    mut r:ResMut<Run>,prefs:Res<SurvivorsSettings>,
+    visuals:Option<Res<crate::creature_anim::SpellVisuals>>, assets:Option<Res<WorldAssets>>,
+    hero:Query<Entity,With<super::hero::Hero>>,
+    mut fx:MessageWriter<crate::creature_anim::SpellKitFx>,
+){
+    if !r.sounds.level || !prefs.level_up_glow || prefs.disable_spell_fx {return;}
+    let (Some(v),Some(assets),Ok(entity))=(visuals,assets,hero.single()) else{return};
+    let Some(pillar)=pillar(&v,entity) else{return};
+    if assets.chain.lock().is_ok_and(|c|c.contains(LEVEL_MODEL)) {
+        fx.write(pillar);
+        // The 1.12.1 pillar plays $SND(888). Keep the direct cue only as a fallback.
+        r.sounds.level=false;
+    }
+}
+
 pub(super) fn drain(
     mut r: ResMut<Run>,
     a: Res<AccountSave>,
@@ -147,6 +176,7 @@ pub(super) fn drain(
     for cue in [
         batch.boss,
         batch.pickup,
+        batch.raid.then_some(RAID),
         batch.level.then_some(LEVEL),
         batch.chest.then_some(OPEN),
         batch.unlocking.then_some(PICK_LOCK),
@@ -183,7 +213,7 @@ mod tests {
         let mut chain = benilla_formats::open_chain(&p).unwrap();
         let cat = benilla_formats::load_sound_kit_catalog(&mut chain).unwrap();
         let mut sources = std::collections::BTreeMap::new();
-        for cue @ Cue(name, path) in [LEVEL, OPEN, EPIC, ORANGE, TREASURE, PICK_LOCK, COINS, ARMOR]
+        for cue @ Cue(name, path) in [RAID, LEVEL, OPEN, EPIC, ORANGE, TREASURE, PICK_LOCK, COINS, ARMOR]
             .into_iter()
             .chain(VOICES.iter().map(|r| r.1))
         {
@@ -226,9 +256,25 @@ mod tests {
             .resolve(&chain)
             .is_none());
         eprintln!(
-            "survivors: decoded {} voices + 8 SFX kits from {sources:?}",
+            "survivors: decoded {} voices + 9 SFX kits from {sources:?}",
             VOICES.len()
         );
+    }
+
+    #[test]
+    fn pillar_is_the_local_one_shot_with_its_own_ding(){
+        use crate::creature_anim::{SpellVisuals,SpellKitFx,FxStage};
+        let p=benilla_formats::wow_data_or_skip!();
+        let mut c=benilla_formats::open_chain(&p).unwrap();
+        let v=SpellVisuals(benilla_formats::load_spell_visual_catalog(&mut c).unwrap());
+        let Some(SpellKitFx::Begin{stage:FxStage::OneShot,persistent:false,effects,..})=pillar(&v,Entity::PLACEHOLDER) else {panic!("missing level-up visual")};
+        assert_eq!((effects[0].tag,effects[0].effect),(0x13,21));
+        assert_eq!(effects[0].path.replace(".mdl",".m2"),LEVEL_MODEL);
+        assert!(benilla_formats::load_m2_animation_summary(&mut c,&effects[0].path).unwrap().sequence_count>0);
+        let raw=c.read(LEVEL_MODEL).unwrap();
+        assert!(raw.windows(8).any(|v| &v[..4]==b"$SND" && v[4..]==888u32.to_le_bytes()));
+        let cat=benilla_formats::load_sound_kit_catalog(&mut c).unwrap();
+        assert_eq!(cat.get(888).unwrap().files[0].0,LEVEL.1);
     }
 
     #[test]
@@ -242,6 +288,7 @@ mod tests {
             .add_systems(Update, drain);
         let mut f = Feedback {
             level: true,
+            raid: true,
             chest: true,
             ..default()
         };

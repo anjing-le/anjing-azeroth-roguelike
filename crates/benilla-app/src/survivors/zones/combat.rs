@@ -38,13 +38,14 @@ impl Skill {
             Self::Guard => 3.,
         }
     }
-    fn warning(self) -> f32 {
-        match self {
+    pub(super) fn warning(self, pressure:bool) -> f32 {
+        let lead = match self {
             Self::Rain => 1.65,
             Self::Rift => 1.8,
             Self::Charge => 1.35,
             Self::Guard => 2.,
-        }
+        };
+        lead * if pressure { 0.88 } else { 1. }
     }
 }
 
@@ -219,7 +220,7 @@ pub(in crate::survivors) fn wind_up(
             en.damage *= 1.35;
             en.radius *= 1.14;
             boss.next = boss.next.min(2.1);
-            r.banners.push_front((Notice::Frenzy, 1.8));
+            r.alert(Notice::Frenzy);
             fx.cast(id, ENRAGE, &[id], None);
             info!(
                 "survivors: enrage {} at {:.0}%",
@@ -252,7 +253,7 @@ pub(in crate::survivors) fn wind_up(
             continue;
         }
         let kind = boss.select(&r);
-        let lead = kind.warning() * if rules.pressure { 0.88 } else { 1. };
+        let lead = kind.warning(rules.pressure);
         let arena = &data::MAPS[r.arena_index()];
         let radius = kind.radius()
             * rules.area

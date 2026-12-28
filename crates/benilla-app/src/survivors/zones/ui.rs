@@ -12,17 +12,28 @@ use crate::survivors::{
 };
 use bevy::{prelude::*, ui::FocusPolicy};
 
+pub(super) const CAST_BORDER: &str = r"Interface\CastingBar\UI-CastingBar-Border";
+pub(super) const CAST_SPARK: &str = r"Interface\CastingBar\UI-CastingBar-Spark";
+const CAST_BAR_W: f32 = 240.;
+const CAST_BAR_H: f32 = 18.;
+
 #[derive(Component)]
 pub(in crate::survivors) enum Meter {
     Strip(usize),
     Hp(usize),
+    CastBox,
+    CastFill,
+    CastSpark,
     Slaughter,
     Campaign,
 }
 #[derive(Component)]
+pub(in crate::survivors) struct CastIcon;
+#[derive(Component)]
 pub(in crate::survivors) enum Label {
     Name(usize),
     Health(usize),
+    Cast,
     Status,
     Money,
 }
@@ -47,7 +58,7 @@ fn label(
         let phone = match id {
             Label::Status | Label::Money => size + 2.,
             Label::Health(_) => 15.,
-            Label::Name(_) => size,
+            Label::Name(_) | Label::Cast => size,
         };
         b.spawn((
             id,
@@ -57,18 +68,32 @@ fn label(
         ));
     });
 }
-pub(in crate::survivors) fn spawn(root: &mut ChildSpawnerCommands, f: &Handle<Font>) {
+fn cast_top(live_bosses: usize) -> f32 {
+    74. + live_bosses.clamp(1, 2) as f32 * 31. + 6.
+}
+fn cast_progress(skill: Skill, deadline: f32, now: f32, pressure: bool) -> f32 {
+    let total = skill.warning(pressure).max(0.01);
+    (1. - (deadline - now) / total).clamp(0., 1.)
+}
+fn skill_name(skill: Skill, l: Locale) -> &'static str {
+    match skill {
+        Skill::Rain => l.text("Rain of Fire", "火焰之雨"),
+        Skill::Rift => l.text("Shadow Rift", "暗影裂隙"),
+        Skill::Charge => l.text("Charge", "冲锋"),
+        Skill::Guard => l.text("Guards", "召唤护卫"),
+    }
+}
+pub(in crate::survivors) fn bosses(root: &mut ChildSpawnerCommands, f: &Handle<Font>) {
     for i in 0..2 {
         root.spawn((
             Meter::Strip(i),
             frame(
                 Node {
                     position_type: PositionType::Absolute,
-                    left: percent(50),
-                    margin: UiRect::left(px(-199)),
+                    left: px(3.),
                     top: px(74. + i as f32 * 31.),
-                    width: px(398),
-                    height: px(28),
+                    width: px(398.),
+                    height: px(28.),
                     display: Display::None,
                     ..default()
                 },
@@ -86,7 +111,14 @@ pub(in crate::survivors) fn spawn(root: &mut ChildSpawnerCommands, f: &Handle<Fo
                     height: percent(100),
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.75, 0.43, 0.08)),
+                ImageNode {
+                    color: Color::NONE,
+                    ..default()
+                },
+                hud::UiArt::tinted(
+                    r"Interface\TargetingFrame\UI-StatusBar",
+                    Color::srgb(0.75, 0.43, 0.08),
+                ),
                 FocusPolicy::Pass,
             ));
             label(
@@ -109,6 +141,105 @@ pub(in crate::survivors) fn spawn(root: &mut ChildSpawnerCommands, f: &Handle<Fo
             );
         });
     }
+    // Classic WoW 1.12.1 golden Boss CastingBar anchored directly under the active boss frames.
+    root.spawn((
+        Meter::CastBox,
+        Node {
+            position_type: PositionType::Absolute,
+            left: px((404. - CAST_BAR_W) * 0.5 + 10.),
+            top: px(cast_top(1)),
+            width: px(CAST_BAR_W),
+            height: px(CAST_BAR_H),
+            display: Display::None,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.03, 0.02, 0.01, 0.85)),
+        FocusPolicy::Pass,
+    ))
+    .with_children(|bar| {
+        bar.spawn((
+            Meter::CastFill,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0.),
+                top: px(0.),
+                width: percent(0),
+                height: percent(100),
+                ..default()
+            },
+            ImageNode {
+                color: Color::NONE,
+                ..default()
+            },
+            hud::UiArt::tinted(
+                r"Interface\TargetingFrame\UI-StatusBar",
+                Color::srgb(1., 0.72, 0.08),
+            ),
+            FocusPolicy::Pass,
+        ));
+        bar.spawn((
+            Meter::CastSpark,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(-12.),
+                top: px(-8.),
+                width: px(24.),
+                height: px(34.),
+                ..default()
+            },
+            ImageNode {
+                color: Color::NONE,
+                ..default()
+            },
+            hud::UiArt::crop(CAST_SPARK, [0., 1., 0., 1.]),
+            FocusPolicy::Pass,
+        ));
+        // Stock 256×64 border scales proportionally over the 195×13 bar interior.
+        bar.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(-37.5),
+                top: px(-29.),
+                width: px(315.),
+                height: px(78.),
+                ..default()
+            },
+            ImageNode {
+                color: Color::NONE,
+                ..default()
+            },
+            hud::UiArt::crop(CAST_BORDER, [0., 1., 0., 1.]),
+            FocusPolicy::Pass,
+        ));
+        bar.spawn((
+            at(-29., -3., 24., 24.),
+            BorderColor::all(GOLD),
+            BackgroundColor(DARK),
+            FocusPolicy::Pass,
+        ))
+        .with_child((
+            CastIcon,
+            Node {
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+            ImageNode::default(),
+            hud::SpellIcon(Skill::Rain.spell()),
+            FocusPolicy::Pass,
+        ));
+        label(
+            bar,
+            f,
+            at(6., -1., CAST_BAR_W - 12., CAST_BAR_H + 1.),
+            Label::Cast,
+            13.,
+            Color::WHITE,
+            JustifyContent::Center,
+        );
+    });
+}
+pub(in crate::survivors) fn campaign(root: &mut ChildSpawnerCommands, f: &Handle<Font>) {
     root.spawn((
         Meter::Campaign,
         crate::survivors::hud_layout::Dock::Campaign,
@@ -164,29 +295,23 @@ pub(in crate::survivors) fn spawn(root: &mut ChildSpawnerCommands, f: &Handle<Fo
         });
     });
 }
-fn name(e: &Enemy, b: &Boss, l: Locale, now: f32) -> String {
+fn name(e: &Enemy, b: &Boss, l: Locale) -> String {
     let mut title = l.text(e.def.name, i18n::boss(e.def.name)).to_owned();
     if b.frenzy {
         title.push_str(l.text("   Enraged", "   狂暴"));
     }
-    if let Some((skill, deadline)) = b.casting {
-        let cast = match skill {
-            Skill::Rain => l.text("Rain of Fire", "火焰之雨"),
-            Skill::Rift => l.text("Shadow Rift", "暗影裂隙"),
-            Skill::Charge => l.text("Charge", "冲锋"),
-            Skill::Guard => l.text("Guards", "召唤护卫"),
-        };
-        title += &format!("   {cast} {:.1}s", (deadline - now).max(0.));
-    }
     title
 }
+#[allow(clippy::too_many_arguments)]
 pub(in crate::survivors) fn refresh(
+    mut commands: Commands,
     r: Res<Run>,
     l: Res<Locale>,
     phase: Res<State<Phase>>,
     bosses: Query<(Entity, &Enemy, &Boss)>,
     orbs: Query<(&Enemy, &Explosive)>,
-    mut meters: Query<(&Meter, &mut Node, Option<&mut BackgroundColor>)>,
+    mut meters: Query<(&Meter, &mut Node, Option<&mut ImageNode>)>,
+    mut cast_icon: Query<(Entity, &mut hud::SpellIcon), With<CastIcon>>,
     mut labels: Query<(&Label, &mut Text)>,
 ) {
     if matches!(phase.get(), Phase::Menu | Phase::GameOver) {
@@ -195,8 +320,14 @@ pub(in crate::survivors) fn refresh(
     let mut live: Vec<_> = bosses.iter().filter(|(_, e, _)| !e.dead).collect();
     // With overlapping arrivals, show the next imminent casts first.
     live.sort_unstable_by_key(|(id, _, b)| (b.casting.is_none(), !b.lord, !b.frenzy, *id));
+    let rules = r.rules();
+    let active_cast = live.iter().find_map(|(_, _, b)| {
+        b.casting
+            .filter(|(_, deadline)| *deadline > r.elapsed)
+            .map(|(skill, deadline)| (skill, deadline, b.frenzy))
+    });
     let progress = (r.journey.slaughter / SLAUGHTER).clamp(0., 1.);
-    for (m, mut n, bg) in &mut meters {
+    for (m, mut n, img) in &mut meters {
         match *m {
             Meter::Campaign => {
                 // Practice has no boss timer, economy or slaughter wave.
@@ -225,15 +356,57 @@ pub(in crate::survivors) fn refresh(
                     if n.width != w {
                         n.width = w;
                     }
-                    if let Some(mut bg) = bg {
+                    if let Some(mut img) = img {
                         let color = if b.frenzy {
-                            Color::srgb(1., 0.055, 0.035)
+                            Color::srgb(1., 0.14, 0.08)
                         } else {
-                            Color::srgb(0.75, 0.43, 0.08)
+                            Color::srgb(0.82, 0.45, 0.08)
                         };
-                        if bg.0 != color {
-                            bg.0 = color;
+                        if img.image != Handle::default() && img.color != color {
+                            img.color = color;
                         }
+                    }
+                }
+            }
+            Meter::CastBox => {
+                let mode = if active_cast.is_some() {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+                if n.display != mode {
+                    n.display = mode;
+                }
+                let top = px(cast_top(live.len()));
+                if n.top != top {
+                    n.top = top;
+                }
+            }
+            Meter::CastFill => {
+                if let Some((skill, deadline, frenzy)) = active_cast {
+                    let frac = cast_progress(skill, deadline, r.elapsed, rules.pressure);
+                    let w = percent(frac * 100.);
+                    if n.width != w {
+                        n.width = w;
+                    }
+                    if let Some(mut img) = img {
+                        let color = if frenzy {
+                            Color::srgb(1., 0.42, 0.08)
+                        } else {
+                            Color::srgb(1., 0.72, 0.08)
+                        };
+                        if img.image != Handle::default() && img.color != color {
+                            img.color = color;
+                        }
+                    }
+                }
+            }
+            Meter::CastSpark => {
+                if let Some((skill, deadline, _)) = active_cast {
+                    let frac = cast_progress(skill, deadline, r.elapsed, rules.pressure);
+                    let left = px(frac * CAST_BAR_W - 12.);
+                    if n.left != left {
+                        n.left = left;
                     }
                 }
             }
@@ -245,12 +418,18 @@ pub(in crate::survivors) fn refresh(
             }
         }
     }
-    let rules = r.rules();
+    if let (Some((skill, _, _)), Ok((entity, mut icon))) = (active_cast, cast_icon.single_mut()) {
+        let spell = skill.spell();
+        if icon.0 != spell {
+            icon.0 = spell;
+            commands.entity(entity).remove::<hud::IconDone>();
+        }
+    }
     for (kind, mut text) in &mut labels {
         let value = match *kind {
             Label::Name(i) => live
                 .get(i)
-                .map(|(_, e, b)| name(e, b, *l, r.elapsed))
+                .map(|(_, e, b)| name(e, b, *l))
                 .unwrap_or_default(),
             Label::Health(i) => live
                 .get(i)
@@ -259,6 +438,15 @@ pub(in crate::survivors) fn refresh(
                         "{}   {:.0}%",
                         hud::compact(e.hp.into()),
                         100. * e.hp / e.max_hp
+                    )
+                })
+                .unwrap_or_default(),
+            Label::Cast => active_cast
+                .map(|(skill, deadline, _)| {
+                    format!(
+                        "{}   {:.1}s",
+                        skill_name(skill, *l),
+                        (deadline - r.elapsed).max(0.)
                     )
                 })
                 .unwrap_or_default(),
@@ -427,5 +615,28 @@ pub(in crate::survivors) fn warnings(
         if *phase.get() == Phase::Playing {
             *vis = Visibility::Inherited;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boss_cast_bar_tracks_pressure_and_fits_above_raid_banner() {
+        for skill in [Skill::Rain, Skill::Rift, Skill::Charge, Skill::Guard] {
+            let normal = skill.warning(false);
+            let fast = skill.warning(true);
+            assert!(fast < normal);
+            assert!((cast_progress(skill, 10. + normal, 10., false) - 0.).abs() < 1e-4);
+            assert!((cast_progress(skill, 10. + normal, 10. + normal * 0.5, false) - 0.5).abs() < 1e-4);
+            assert!((cast_progress(skill, 10. + fast, 10. + fast * 0.5, true) - 0.5).abs() < 1e-4);
+            assert_eq!(cast_progress(skill, 10., 12., false), 1.);
+            assert!(!skill_name(skill, Locale::En).is_empty());
+            assert!(!skill_name(skill, Locale::Zh).is_empty());
+        }
+        // Under 1 or 2 boss bars, the cast bar clears the raid warning banner at y=190.
+        assert!(cast_top(1) + CAST_BAR_H < 190.);
+        assert!(cast_top(2) + CAST_BAR_H < 190.);
     }
 }

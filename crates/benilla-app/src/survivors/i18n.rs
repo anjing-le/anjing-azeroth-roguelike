@@ -143,6 +143,7 @@ impl Locale {
                     "首领狂暴！躲开连续攻击！",
                 )
                 .into(),
+            Notice::FinalCache => self.text("The final chest is ready!", "首领宝箱已可开启！").into(),
             Notice::Explosive => self
                 .text("Destroy the explosive orb!", "易爆！击破火球！")
                 .into(),

@@ -71,6 +71,7 @@ pub(in crate::survivors) fn boss_drop(
         return Some(name);
     }
     r.finale = Some(Finale::Approach);
+    r.alert(Notice::FinalCache);
     Some(last.unwrap_or(name))
 }
 

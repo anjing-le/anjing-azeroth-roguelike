@@ -406,7 +406,7 @@ pub(super) fn spawn_enemies(
             if lord { Rank::Lord } else { Rank::Boss },
         );
         run.sounds.arrival(def.name);
-        run.banners.push_front((Notice::Approaching(def.name), 2.2));
+        run.alert(Notice::Approaching(def.name));
         info!("survivors: {} at {:.1}s, floor {floor}", def.name, elapsed);
     };
     if floor > 0 {
@@ -837,7 +837,9 @@ pub(super) fn drop_loot(
             let Some(boss) = chest::boss_drop(&mut run, d.name, &mut remaining) else {
                 continue;
             };
-            run.banners.push_front((Notice::Slain(boss), 2.5));
+            if run.finale.is_none() {
+                run.banners.push_front((Notice::Slain(boss), 2.5));
+            }
             let arena = &data::MAPS[run.arena_index()];
             let pos = ground(&world, confine(arena, d.pos), d.pos.y);
             chest::spawn(&mut commands, &mut run, pos, boss);

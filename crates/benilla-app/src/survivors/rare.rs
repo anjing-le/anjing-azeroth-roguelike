@@ -96,7 +96,7 @@ pub(super) fn encounter(
         rng.range(24., 32.),
     );
     enemies::spawn_enemy(cmd, r, &RARES[i], p, h, Rank::Elite);
-    r.banners.push_front((Notice::Rare(i), 3.));
+    r.alert(Notice::Rare(i));
 }
 
 pub(super) fn reward(r: &mut Run) {

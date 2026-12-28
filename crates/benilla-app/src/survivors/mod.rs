@@ -6,6 +6,7 @@
 
 mod abilities;
 mod action_bar;
+mod alerts;
 mod apparitions;
 mod auto;
 mod cards;
@@ -107,7 +108,8 @@ impl Plugin for SurvivorsPlugin {
                     .after(hero::hero_vitals)
                     .after(hud::refresh_hud),
             )
-            .add_systems(PostUpdate, cues::drain)
+            .add_systems(PostUpdate, (cues::level_pillar,cues::drain).chain())
+            .add_systems(Update,(alerts::show,alerts::vignette).after(hero::hero_vitals).after(hud::refresh_hud))
             .add_systems(
                 Update,
                 events::buffs
@@ -451,6 +453,7 @@ pub(super) enum Notice {
     Floor(u32),
     Slaughter,
     Frenzy,
+    FinalCache,
     Explosive,
     Achievement(usize),
     Mount(usize),
