@@ -1,143 +1,238 @@
-<div align="center">
+<p align="center">
+  <a href="#开始游戏"><img src="assets/readme/01-cover.webp" alt="艾泽拉斯幸存者 · Azeroth Survivors，点击查看安装方法" width="100%" /></a>
+</p>
 
-# ⚔️ Anjing Azeroth Roguelike
+<p align="center">
+  <strong>十分钟，五场首领战</strong><br />
+  你来走位、选技能，英雄自动施法。
+</p>
 
-**基于 Rust + Bevy 与魔兽世界 1.12.1 原版素材引擎打造的 3D 艾泽拉斯暗黑肉鸽**
+<p align="center">
+  <a href="docs/screenshots/combat.jpg"><img src="docs/screenshots/combat.jpg" alt="阿拉希盆地实机画面，冰霜法师和水元素抵挡兽群，右下角是各技能的伤害统计" width="100%" /></a><br />
+  <sub>阿拉希盆地 · 冰霜法师 · 距第一位首领还有 12 秒</sub>
+</p>
 
-*10 分钟一局 · 纯自动爽刷 · 104 技能 × 27 系天赋 · 1:1 复刻原版战场/首饰/词条 · 跨端互通 · 摸鱼老板键*
+<p align="center">
+  <a href="#电脑端"><img src="assets/readme/desktop.webp" width="49%" alt="电脑端安装指南 · macOS 和 Windows" /></a>
+  <a href="#手机端"><img src="assets/readme/mobile.webp" width="49%" alt="手机端安装指南 · iOS 和 Android" /></a>
+</p>
 
-[![Rust](https://img.shields.io/badge/Rust-Bevy%200.18-orange?logo=rust)](https://www.rust-lang.org/)
-[![Desktop](https://img.shields.io/badge/Desktop-macOS%20%7C%20Windows-black?logo=apple)](https://github.com/anjing-le/anjing-azeroth-roguelike/releases)
-[![Mobile](https://img.shields.io/badge/Mobile-iOS%20%7C%20Android-1f6feb)](https://github.com/anjing-le/anjing-azeroth-roguelike/releases)
-[![WebGPU](https://img.shields.io/badge/Web-WebGPU-blueviolet)](web/README.md)
-[![License](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue)](LICENSE-MIT)
-[![Assets](https://img.shields.io/badge/Blizzard%20Assets-0%25%20Included-brightgreen)](#版权与致谢)
+<p align="center">
+  自备 WoW 1.12.1（5875）<code>Data</code> 目录<br />
+  <a href="#常用操作">常用操作</a> · <a href="#存档与续玩">存档</a> · <a href="#玩法速查">玩法速查</a> · <a href="#开发与构建">构建</a>
+</p>
 
-<br/>
+## 从艾尔文森林出发
 
-<img src="docs/screenshots/combat.jpg" alt="艾泽拉斯 3D 实机激战 — 法术轰炸、银龙稀有精英、学派伤害统计与小地图雷达" width="100%" />
+<p align="center">
+  <a href="assets/readme/02-adventure.webp"><img src="assets/readme/02-adventure.webp" alt="选择职业、升级选技、开箱寻宝、挑战首领" width="100%" /></a>
+</p>
 
-</div>
+《艾泽拉斯幸存者》是一款单人 3D Roguelike。进入森林 90 秒后，霍格就会找上门。撑到第 10 分钟，迎战艾德温·范克里夫。
 
----
-
-## ✨ 核心亮点
-
-- **⚔️ 9 大职业 × 27 系专精 × 104 个原版技能**：纯自动施放、零操作负担。355 节点 7×3 三系天赋树 + 左侧流派二选一，全账号共享天赋点，支持 3 套预设秒切（暗牧双跳幻灵爆炸、火法点燃扩散、痛苦术腐蚀连爆等 27 套招牌流派）。
-- **💍 技能与局内首饰彻底分离（1:1 原版机制）**：升级三选一 **100% 纯技能**，由幸运值与 PRD 保底驱动白→橙品质与单词条成长；地上世界宝箱（阶梯金币开启 `30 → 55 → 80...`）、首领宝箱与银龙 **100% 纯首饰**，收录 **39 件魔兽经典首饰**（9 枚戒指 + 14 件饰品 + 16 条通用项链）与 **104 条橙色职业传说改造项链**，严格遵循 **2 戒 / 2 饰 / 1 唯一替换项链** 槽位规则。
-- **🛡️ 4+4 双套装与 27 把毕业神兵**：7 套经典防具自由混搭，风剑、炎魔锤、鸡腿杖等 27 把神兵可在原产地随英雄难度原地升品至橙装流光；内置自动配装求解器与军需官远征币补件。
-- **🗺️ 13 大原版战役图 + 3 大隐藏终局殿堂**：1:1 对齐《艾泽拉斯幸存者》全 13 区（含安戈洛环形山、菲拉斯、通灵学院、黑石山、纳克萨玛斯）与 3 大隐藏无尽殿堂——**奥妮克希亚的巢穴**（黑龙公主坐镇，通关黑石山解锁）、**黑暗之门**、**海加尔山**，外加主城木桩训练场。
-- **🎨 暴雪原味 UI × 跨端摸鱼神器**：1.12.1 原生石雕金边 UI、经典六区 HUD、Details! 可折叠伤害统计、首领金色施法条与 17 条原声语音 + 66 位首领开战喊话；支持 **macOS / Windows / iOS / Android** 共用一份 `Data/` 与跨端存档码同步、断点暂离续玩及 `F9` **一键老板键**。
-
----
-
-## 🖼️ 实机画面
+**升级选技能，开箱挑首饰**。图里的火法在第 3 秒就能强化炎爆术，第 33 秒又开出了专属项链「落日」。戴上它，炎爆术对半血以下的敌人伤害翻倍，还能斩杀生命值不超过 40% 的小怪。
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/menu.jpg" alt="黑金三栏军械库大厅" /><br/>
-      <sub><b>黑金军械库大厅</b> · 9 职业捏脸换装 · 16 张经典战场 · 推荐配装</sub>
+      <a href="docs/screenshots/menu.jpg"><img src="docs/screenshots/menu.jpg" alt="大厅内选择人类法师，右侧显示艾尔文森林的五位首领与登场时间" width="100%" /></a><br />
+      <b>选好职业和战场</b>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/talents.jpg" alt="27 系 355 节点双树天赋" /><br/>
-      <sub><b>27 系双树天赋</b> · 355 节点 7×3 天赋树 · 全账号共享天赋点</sub>
+      <a href="docs/screenshots/level-up.jpg"><img src="docs/screenshots/level-up.jpg" alt="火法升级，在强化炎爆术、学习火焰冲击和冰霜新星之间选择" width="100%" /></a><br />
+      <b>三选一学技能</b>
     </td>
   </tr>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/collection.jpg" alt="4+4 双套装与 27 把神兵" /><br/>
-      <sub><b>4+4 双套装与 27 神兵</b> · 右键秒穿 · 独立幻化 · 首领掉落表</sub>
+    <td align="center">
+      <a href="docs/screenshots/chest.jpg"><img src="docs/screenshots/chest.jpg" alt="战场装备箱里开出了炎爆术的传说项链「落日」、法术能量之戒与特效灵魂石" width="100%" /></a><br />
+      <b>开箱挑一件首饰</b>
     </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/level-up.jpg" alt="品质暴击三选一与金币重抽" /><br/>
-      <sub><b>幸运驱动选牌</b> · 技能/首饰分池 · 白至橙品质暴击 · PRD 保底</sub>
+    <td align="center">
+      <a href="docs/screenshots/boss.jpg"><img src="docs/screenshots/boss.jpg" alt="奥特兰克山谷首领战演示，艾索雷苟斯正在施法，地面红圈提示攻击范围" width="100%" /></a><br />
+      <b>躲开蓝龙的法术</b>
     </td>
   </tr>
 </table>
 
----
+<p align="center"><sub>点图放大 · 升级与开箱来自同一局 · 蓝龙战为实机演示</sub></p>
 
-## 🚀 30 秒开玩
+<details>
+<summary><b>回到大厅，怎么配天赋和装备？</b></summary>
 
-> **自备 `Data/` 目录（跨端通用）**<br/>
-> 请准备 WoW 1.12.1（build 5875）完整 `Data/` 文件夹（14 个 `.MPQ`）。macOS、Windows、iOS、Android 共用同一份数据，**仓库与发布包不含任何游戏素材**。
+9 个职业、27 系天赋，共 355 个节点。账号共享最多 51 点，每个职业能保存 3 套方案，随时免费重置。想先试伤害，可以去木桩训练场，临时换技能、品质和首饰，不影响正式对局。
 
-### 方式一：下载独立应用（推荐）
-1. 前往 [Releases](https://github.com/anjing-le/anjing-azeroth-roguelike/releases) 下载对应平台安装包并解压。
-2. 将 `Data/`（或 `wow-data/Data/`）放在 `Azeroth Survivors.app` / `.exe` 同级目录，启动后自动校验开玩；若放在其他位置，可在首次引导页直接选择或拖入。
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/talents.jpg"><img src="docs/screenshots/talents.jpg" alt="法师三系天赋，奥术 20 点、火焰 0 点、冰霜 31 点" width="100%" /></a><br />
+      <b>三系自由配点</b>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/collection.jpg"><img src="docs/screenshots/collection.jpg" alt="装备收藏页，按部位展示七套防具，下方可保存和载入配装" width="100%" /></a><br />
+      <b>换装与幻化</b>
+    </td>
+  </tr>
+</table>
 
-### 方式二：源码编译
-```bash
+7 套防具可以混搭。想打群怪，可以凑 4 件熔火和 4 件黑翼，扩大法术范围、叠加易伤，再靠暴击收尾。也可以点「推荐配装」预览组合，确认后再穿上。幻化只改外观。
+
+</details>
+
+## 开始游戏
+
+电脑和手机共用同一份 **WoW 1.12.1（build 5875）客户端数据**。请保留完整的 `Data/` 目录和其中的 MPQ 文件，无需解包。仓库和构建脚本都不提供这些文件。
+
+### 电脑端
+
+先装好 [Git](https://git-scm.com/) 和 [Rust](https://rustup.rs/)。macOS 还需要 Xcode 命令行工具，Windows 需要 MSVC 的 C++ 生成工具和 Windows SDK。然后在终端运行以下命令。
+
+```sh
 git clone https://github.com/anjing-le/anjing-azeroth-roguelike.git
 cd anjing-azeroth-roguelike
-
-# 直接启动（未检测到 Data 时自动弹出引导页）
-WOW_DATA="/path/to/WoW/Data" cargo run --release -p warcraft-survivors
-
-# 打包独立无素材 macOS .app（含本机签名）
-make macos-app && open "Azeroth Survivors.app"
+cargo run --locked --release -p warcraft-survivors
 ```
 
-- **移动端中文字体**：将简体中文静态字体 `cjk.ttf` 放入 `Data/`（iPhone 路径：`文件 → 我的 iPhone → Azeroth Survivors → Data`），即可显示完整中文。
-- **跨平台存档同步**：在「选项 → 存档」点击「复制存档码」，到另一台设备粘贴导入即可完整迁移进度。
-
----
-
-## ⌨️ 常用操作
-
-| 按键 / 手势 | 功能 |
-| :--- | :--- |
-| **WASD / 鼠标双键** | 移动；**左键拖动**环视，**右键拖动**转向，**滚轮**缩放视距，**`V`** 切换俯视/第三人称 |
-| **`1` `2` `3` / `R` / `L`** | 选牌 / 重抽（免费次数用尽后花局内金币追加） / 展开保留升级 |
-| **`M` / `C` / `P` / `N`** | 战术大地图 / 实时人物面板（也可点头像） / 法术书与构筑 / 天赋与里程碑 |
-| **`F` / `Esc` / `F9`** | 位移技（5 级遇险自动放） / 暂停与断点暂离（无尽在此撤离结算） / **一键老板键** |
-| **手机横屏触控** | 左手浮动摇杆、右手滑屏转视角、松杆双指捏合缩放（4～55 码）、双击回正、智能视角与切后台自动暂停 |
-
----
+首次启动时，按提示选择客户端根目录或 `Data/`。校验通过后游戏会记住路径。也可以把数据放到项目下的 `wow-data/Data/`，或将 `WOW_DATA` 指向已有的 `Data/` 目录。
 
 <details>
-<summary><b>📖 展开查看：完整 16 张地图推进链、局内首饰与核心机制速查</b></summary>
+<summary>已有 macOS 或 Windows 安装包</summary>
 
-- **13 区战役 + 3 隐藏终局**：艾尔文森林 → 暮色森林 → 战歌峡谷 → 安戈洛环形山 → 阿拉希盆地 → 菲拉斯 → 古拉巴什竞技场 → 血色修道院 → 奥特兰克山谷 → 黑石山（通关解锁隐藏图 **奥妮克希亚的巢穴**）→ 通灵学院 → 安其拉之门 → 纳克萨玛斯（通关解锁 **黑暗之门** 与 **海加尔山** 无尽殿堂）。
-- **技能升级与幸运系统**：击杀经验直接入条；升级只出本职业技能单词条强化（伤害 / 急速 / 暴击 / 范围 / 目标数）。幸运值由**局内时间 + 英雄难度/无尽层数 + 装备/天赋幸运**共同构成，直接提升蓝/紫/橙出率与单卡高档加成，并带 PRD 连续未出保底（最多 5 次必出史诗）。
-- **地上宝箱与 2/2/1 首饰槽**：地图周期性刷新地上世界宝箱，需花费局内金币开启（30 起步，每次 +25，顶部 HUD 实时显示下个宝箱费用），三选一均衡出 **戒指（上限 2） / 饰品（上限 2） / 项链（唯一 1 条）**。戒指与饰品满槽后只刷已有件无限强化；选新项链会干净移除旧项链属性/法术改造并替换，职业传说项链固定为橙卡。
-- **10 分钟首领战与英雄 I–V**：前四位首领在 `1:30 / 3:30 / 5:30 / 7:30` 登场并各带指定防具掉落；`10:00` 关底首领掉落压轴大件、毕业神兵与坐骑（开终箱读条 2 秒后手动逐格拾取），通关后可选胜利撤离、原地无尽（第 3 层起双首领）或远征下一区。任一区域打通英雄 N 后全已解锁区域共享该难度，支持跳级补齐与装备原地升品（神兵英雄 V 升至传说橙流光）。
-- **金币与远征币**：局内金币用于开地上宝箱与追加重抽（100 / 200 / 400）；结算按首领数、通关数、难度与无尽击破层数发放账号共享远征币，可在军需官直买缺件防具、毕业神兵、坐骑、外观及全职业属性秘典。
-- **底层无溢出公式与坐骑**：急速 `CD = max(0.2, 基础 ÷ (1 + 急速))`（溢出转增伤）、暴击 >100% 转暴伤、减伤封顶 80% 溢出转反伤；8 只 60 级传奇坐骑脱战自动骑乘提速 45%。
-- **存档路径**：独立 `.app` 默认存档位于 `~/Library/Application Support/Azeroth Survivors/benilla-config/`（源码模式用项目下 `benilla-config/`，带 5 份防损坏轮转备份；可设 `BENILLA_HOME` 自定义）。
+解压后打开 `Azeroth Survivors.app` 或 `Azeroth-Survivors.exe`。如果 `Data/` 和程序放在同一目录，启动时就会自动识别。其他位置的文件可以通过首次启动引导选择。
+
+在 [GitHub Releases](https://github.com/anjing-le/anjing-azeroth-roguelike/releases) 查看发布记录。Apple 芯片选 `macOS-arm64`，Intel Mac 选 `macOS-x86_64`，Windows 选 `Windows-x86_64`。若暂无对应安装包，请使用上面的源码启动方式。
+
+</details>
+
+### 手机端
+
+准备 iOS 15 及以上设备，或支持 arm64 的 Android 8.0 及以上设备。先按[移动端打包说明](#开发与构建)构建并安装应用，再导入数据。
+
+- **iPhone / iPad**　把整个 `Data` 文件夹放入「文件 → 我的 iPhone / iPad → Azeroth Survivors」。确认文件已下载到本机，再从应用切换器关闭并重开游戏。
+- **Android**　点「选择并导入 Data 文件夹」。游戏会复制一份数据到本机，请预留空间，导入时保持应用打开。
+
+如果中文显示成方块，把支持简体中文的静态字体命名为 `cjk.ttf`，放入 `Data/` 后重新导入。
+
+<details>
+<summary>查看横屏触控界面与手势</summary>
+
+<p align="center">
+  <a href="docs/screenshots/touch.jpg"><img src="docs/screenshots/touch.jpg" alt="桌面端开启横屏触控布局，右侧是升级和菜单按钮，底部是技能栏" width="100%" /></a><br />
+  <sub>阿拉希盆地 · 桌面端触控模式演示</sub>
+</p>
+
+左手按住并拖动摇杆移动，右手滑动转视角。松开摇杆后双指捏合可缩放，双击回正镜头。
+
+</details>
+
+### 常用操作
+
+| 操作 | 默认按键 |
+| --- | --- |
+| 移动、跳跃 | `WASD` 或方向键移动，按住鼠标双键向前跑，`空格` 跳跃 |
+| 调整视角 | 左键拖动环视，右键拖动转身，滚轮缩放 |
+| 选牌、重抽 | 按卡面数字 `1` 至 `4` 选牌，`R` 重抽，`L` 展开保留的升级 |
+| 查看战况 | `M` 大地图，`C` 人物，`P` 法术书，`N` 天赋 |
+| 防御技 | `F` 查看说明。5 级习得后，遇险时自动触发 |
+| 暂停 | `Esc` 打开暂停菜单。老板键 `F9` 黑屏、静音并暂停，再按一次恢复 |
+
+### 存档与续玩
+
+**在本机接着打**　暂停后选「保存进度并暂离」，下次在大厅点「继续上次冒险」。
+
+**换设备继续养角色**　在「选项 → 存档」点「复制存档码」，到另一台设备选「粘贴存档码导入」。存档码只带走账号进度。**确认导入会覆盖目标设备的账号并清除该设备的暂离进度**，有未结算的对局请先打完。
+
+<details>
+<summary>本机存档路径与备份</summary>
+
+- 从源码启动或直接运行仓库根目录下的应用时，使用项目中的 `benilla-config/`。
+- macOS 独立应用默认使用 `~/Library/Application Support/Azeroth Survivors/benilla-config/`。
+- Windows 独立程序默认使用 `%APPDATA%\Azeroth Survivors\benilla-config`。
+
+独立程序旁已有 `benilla-config` 时优先使用它，也可设置 `BENILLA_HOME` 指定目录。账号保存在 `survivors-save.json`，另有 5 份轮转备份。暂离进度单独保存在 `survivors-resume.json`。
+
+</details>
+
+## 玩法速查
+
+<details>
+<summary><b>什么时候打首领？通关后还能接着玩吗？</b></summary>
+
+战役的五位首领分别在 `1:30`、`3:30`、`5:30`、`7:30`、`10:00` 登场。击杀首领立即升一级。走近关底宝箱，等 2 秒读条结束后逐件拾取战利品。
+
+游戏为 66 位首领准备了中英文开场喊话，其中 17 位可播放本地客户端语音。缺少对应音频时仍会显示文字。
+
+- **胜利撤离**　结算本局，带着远征币回大厅。
+- **无尽模式**　保留本局技能和首饰，原地继续。第 3 层起同时迎战两名首领，可从暂停菜单撤离结算。
+- **远征传送门**　还有下一区域可去时，穿过传送门继续这趟冒险。
 
 </details>
 
 <details>
-<summary><b>🛠️ 展开查看：多端打包、本地 1.12.1 全量测试与源码导航</b></summary>
+<summary><b>13 个战役区域与 3 张隐藏地图</b></summary>
 
-- **多端构建脚本**：
-  - macOS：`make macos-app` / `make macos-release`
-  - Windows：`scripts/build-windows.ps1`
-  - iOS：`IOS_TEAM_ID=<TEAM_ID> scripts/build-ios.sh`
-  - Android：`scripts/build-android.sh`
-  - WebGPU：`make build && make start`（访问 `http://127.0.0.1:8090/`）
-- **本地 1.12.1 数据单测**：
-  ```bash
-  WOW_DATA="$PWD/wow-data/Data" BENILLA_REQUIRE_DATA=1 cargo test -p benilla-app --lib survivors
-  ```
-  自动校验全部 16 张地图地形可行走性、WMO 避让、怪物/坐骑 M2+BLP 解码、104 技能与 143 首饰图标、17 条语音解码及中文字体字形。
-- **核心模块（`crates/benilla-app/src/survivors/`）**：
-  - `mod.rs` / `math.rs` / `draft.rs` / `cards.rs` — 局内循环、幸运与 PRD 卡池、公式
-  - `talents/` — 9 职业 27 系 355 节点 7×3 天赋树与流派二选一
-  - `abilities.rs` / `styles.rs` / `apparitions.rs` — 104 技能、DoT 继承叠加与 27 系招牌机制
-  - `gear/` — 7 套防具、27 神兵、39 经典首饰 + 104 职业传说项链、2/2/1 槽位、配装求解与军需官
-  - `chest.rs` / `chest/` — 金币世界宝箱、首领 2 秒开箱与逐格拾取
-  - `zones.rs` / `zones/` / `difficulty.rs` / `endgame.rs` — 13 战役区 + 3 隐藏终局、66 首领机制与无尽远征
-  - `hud.rs` / `action_bar.rs` / `combat_text.rs` / `alerts.rs` / `touch.rs` — 原味 UI、六区 HUD、4 档跳字、警报与横屏触控
-  - `resume.rs` / `save_code.rs` / `privacy.rs` / `cues.rs` / `mounts.rs` / `rare.rs` / `daily.rs` / `training.rs` — 断点续玩、存档码、老板键、语音、坐骑、银龙、每日挑战与木桩场
+| 战役 | 行进路线 |
+| --- | --- |
+| 01–04 | 艾尔文森林 → 暮色森林 → 战歌峡谷 → 安戈洛环形山 |
+| 05–08 | 阿拉希盆地 → 菲拉斯 → 古拉巴什竞技场 → 血色修道院 |
+| 09–13 | 奥特兰克山谷 → 黑石山 → 通灵学院 → 安其拉之门 → 纳克萨玛斯 |
+
+打通黑石山，解锁**奥妮克希亚的巢穴**。打通纳克萨玛斯，解锁**黑暗之门**和**海加尔山**。这三张图都能直接进入无尽模式。
+
+普通之上有英雄 I 至 V。任一区域通过英雄难度，其他已解锁区域就能直接挑战同阶。还可以试试每天更换词缀的每日挑战。
 
 </details>
 
----
+<details>
+<summary><b>技能、首饰和装备，哪些能带到下一局？</b></summary>
+
+**本局技能**　9 个职业共有 104 个技能。主专精决定起手技能和 8 个候选技能，每局最多携带 6 个。升级通常三选一，解锁特权后首次可四选一。强化可增加伤害、急速、暴击、范围或目标数。
+
+- 卡牌从普通到传说分五档。时间、难度、无尽层数和装备天赋会影响幸运值。连续 5 张新卡都低于精良，下一张至少是史诗。
+- 免费重抽用完后，前两次付费重抽分别花 100、200 金币，从第三次起每次 400。开启战场宝箱也花金币，首箱 30，此后每箱贵 25。
+- 冷却时间为 `max(0.2 秒, 基础冷却 ÷ (1 + 急速))`。超过上限的急速转为伤害，超过 100% 的暴击率转为暴击伤害，固定减伤超过 80% 的部分转为反伤。
+
+**本局首饰**　戒指和饰品各戴 2 件，项链只戴 1 条。戒指和饰品满槽后只会强化已有的，换项链会移除旧效果。图鉴保留发现记录，共 9 枚戒指、14 件饰品、16 条通用项链和 104 条职业传说项链。职业项链只匹配已学技能。
+
+**长期收藏**　7 套防具、27 把神兵和 8 只坐骑可以跨局使用。提高装备产地的通关难度能为装备升品，英雄 V 可升至传说。远征币可在军需官处补齐缺件。选好坐骑后，脱战赶路会自动上马，移速提高 45%。
+
+</details>
+
+## 开发与构建
+
+<details>
+<summary>从源码构建 macOS、Windows、iOS、Android 和 WebGPU 版本</summary>
+
+在仓库根目录执行对应命令。桌面发布包输出到 `target/releases/`，移动端安装包输出到 `target/mobile/`。
+
+- [macOS](scripts/build-macos-app.sh)　`make macos-app` 在根目录生成 `Azeroth Survivors.app`。`make macos-release` 生成 ZIP 与 SHA-256 校验文件。
+- [Windows x64](scripts/build-windows.ps1)　在 PowerShell 中运行 `powershell -NoProfile -File .\scripts\build-windows.ps1`，使用 `x86_64-pc-windows-msvc` 工具链。
+- [iOS](scripts/build-ios.sh)　准备好 Xcode 和 XcodeGen，运行 `rustup target add aarch64-apple-ios` 和 `scripts/build-ios.sh`。默认 IPA 需要重新签名。有本机签名配置时，可以设置 `IOS_TEAM_ID` 后构建。
+- [Android arm64](scripts/build-android.sh)　需要 JDK 17、Gradle 8.11.1 以上的 8.x 版本、SDK 35、NDK r28 和 cargo-ndk 4。运行 `rustup target add aarch64-linux-android` 和 `scripts/build-android.sh`。
+- [WebGPU](web/README.md)　准备好本地数据后，运行 `make build && make start`，在支持 WebGPU 的浏览器打开 [本地页面](http://127.0.0.1:8090/)。
+
+</details>
+
+<details>
+<summary>检查代码、运行本地数据测试与查找源码</summary>
+
+```sh
+cargo check -p warcraft-survivors
+WOW_DATA="$PWD/wow-data/Data" BENILLA_REQUIRE_DATA=1 cargo test -p benilla-app --lib survivors
+```
+
+第二条命令需要本地客户端数据，覆盖地图地形、模型、技能与首饰图标、首领语音等检查。
+
+玩法代码集中在 [`crates/benilla-app/src/survivors/`](crates/benilla-app/src/survivors/)。
+
+- [战斗循环](crates/benilla-app/src/survivors/mod.rs) · [伤害公式](crates/benilla-app/src/survivors/math.rs) · [卡池与幸运](crates/benilla-app/src/survivors/draft.rs) · [技能](crates/benilla-app/src/survivors/abilities.rs) · [天赋](crates/benilla-app/src/survivors/talents/)
+- [装备与推荐配装](crates/benilla-app/src/survivors/gear/) · [宝箱](crates/benilla-app/src/survivors/chest.rs) · [首领掉落表](crates/benilla-app/src/survivors/gear/loot_table.rs) · [地图](crates/benilla-app/src/survivors/zones.rs) · [无尽与远征](crates/benilla-app/src/survivors/endgame.rs)
+- [战斗界面](crates/benilla-app/src/survivors/hud.rs) · [触控](crates/benilla-app/src/survivors/touch.rs) · [续玩](crates/benilla-app/src/survivors/resume.rs) · [存档码](crates/benilla-app/src/survivors/save_code.rs) · [首次启动](crates/benilla-app/src/survivors/install.rs)
+
+</details>
 
 ## 版权与致谢
 
-- 基于开源项目 [OutThisLife/azeroth-survivors-re](https://github.com/OutThisLife/azeroth-survivors-re) 二次开发，玩法灵感源自 **Aethus** 的免费粉丝作品 [*Azeroth Survivors*](https://wow.aethus.pl/)，底层运行于开源 WoW 1.12.1 引擎 `benilla` / `wenilla`。
-- 引擎与玩法代码采用 **[MIT](LICENSE-MIT) / [Apache-2.0](LICENSE-APACHE)** 双开源协议。本项目与暴雪娱乐（Blizzard Entertainment）无任何隶属关系，**仓库与发布包绝不托管或分发任何暴雪版权数据文件**。
+Anjing Azeroth Roguelike 基于 [OutThisLife/azeroth-survivors-re](https://github.com/OutThisLife/azeroth-survivors-re) 二次开发，玩法灵感来自 Aethus 的粉丝作品 [Azeroth Survivors](https://wow.aethus.pl/)。项目使用 Rust、Bevy 和 `benilla` / `wenilla`，代码采用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 许可。
+
+本项目与暴雪娱乐无隶属关系，不分发魔兽世界客户端数据。页面插画由 ImageGen 生成，实机截图来自本地运行的游戏。
