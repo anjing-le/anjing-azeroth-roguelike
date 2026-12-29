@@ -1306,7 +1306,13 @@ impl Offer {
             }
             return super::rare::grade(r, rng);
         }
-        if matches!(choice, Choice::Relic(_)) {
+        if let Choice::Relic(relic) = choice {
+            if relic.skill().is_some() {
+                if kind != OfferKind::BossChest {
+                    r.sounds.roll(Rarity::Legendary);
+                }
+                return Rarity::Legendary;
+            }
             if r.training {
                 return r.training_quality;
             }
@@ -1556,9 +1562,26 @@ pub(super) fn pick(
         Choice::NewPassive(p) => run.passives.push((p, 1)),
         Choice::UpPassive(k, rank) => run.passives[k].1 = rank,
         Choice::Relic(relic) => {
-            let rank = relic.upgrade(run, roll.grade.factor());
+            let (rank, replaced) = relic.upgrade(run, roll.grade.factor());
+            let slot_zh = relic.slot_name(Locale::Zh);
+            let msg = if let Some(old) = replaced {
+                format!(
+                    "已佩戴{}：{}（替换了 {}）。",
+                    slot_zh,
+                    relic.name(Locale::Zh),
+                    old.name(Locale::Zh)
+                )
+            } else if rank > 1 {
+                format!(
+                    "{} {} 强化至等级 {rank}。",
+                    slot_zh,
+                    relic.name(Locale::Zh)
+                )
+            } else {
+                format!("已装备{}：{}。", slot_zh, relic.name(Locale::Zh))
+            };
             run.push_chat_line(
-                format!("你获得了遗物：{}（等级 {rank}）。", relic.name(Locale::Zh)),
+                msg,
                 if relic.skill().is_some() {
                     super::cards::LEGENDARY
                 } else {
@@ -1906,34 +1929,100 @@ pub(super) fn describe_card(
             }
         }
         Choice::Relic(relic) => {
-            let have = run.bonuses.gear.relic_rank(relic);
+            use super::gear::{RelicSlot, MAX_AMULETS, MAX_RINGS, MAX_TRINKETS};
+            let gear = &run.bonuses.gear;
+            let have = gear.relic_rank(relic);
             let next = have.saturating_add(1);
-            let is_sigil = relic.skill().is_some();
+            let slot = relic.slot();
+            let worn_amulet = gear.worn_amulet();
+            let replacing_amulet = slot == RelicSlot::Amulet
+                && worn_amulet.is_some_and(|old| old != relic);
+            let tag = if let Some(def) = relic.skill() {
+                let spell = if lang.zh() {
+                    i18n::ability(def.key)
+                } else {
+                    def.key
+                };
+                if have == 0 {
+                    format!(
+                        "{} · {}",
+                        lang.text("LEGENDARY AMULET", "传说项链"),
+                        spell
+                    )
+                } else {
+                    format!(
+                        "{} · {} {have} » {next}",
+                        lang.text("LEGENDARY AMULET", "传说项链"),
+                        lang.text("Lv", "等级")
+                    )
+                }
+            } else if have == 0 {
+                relic.slot_name(lang).into()
+            } else {
+                format!(
+                    "{} · {} {have} » {next}",
+                    relic.slot_name(lang),
+                    lang.text("Lv", "等级")
+                )
+            };
+            let footer = match slot {
+                RelicSlot::Ring if have == 0 => format!(
+                    "{} · {}/{}",
+                    lang.text("Takes a ring slot", "占用戒指槽"),
+                    gear.ring_count(),
+                    MAX_RINGS
+                ),
+                RelicSlot::Ring => lang
+                    .text("Upgrades a ring you wear", "强化已佩戴的戒指")
+                    .into(),
+                RelicSlot::Trinket if have == 0 => format!(
+                    "{} · {}/{}",
+                    lang.text("Takes a trinket slot", "占用饰品槽"),
+                    gear.trinket_count(),
+                    MAX_TRINKETS
+                ),
+                RelicSlot::Trinket => lang
+                    .text("Upgrades a trinket you wear", "强化已佩戴的饰品")
+                    .into(),
+                RelicSlot::Amulet if have > 0 => {
+                    lang.text("Empowers your amulet", "强化当前佩戴的项链").into()
+                }
+                RelicSlot::Amulet if replacing_amulet => {
+                    let old = worn_amulet.unwrap().name(lang);
+                    if lang.zh() {
+                        format!("将替换当前项链：{old}")
+                    } else {
+                        format!("Replaces {old}")
+                    }
+                }
+                RelicSlot::Amulet => format!(
+                    "{} · 0/{MAX_AMULETS}",
+                    lang.text("Takes the amulet slot", "占用项链槽")
+                ),
+            };
             CardText {
                 spell: relic.skill().map_or(0, |d| d.spell),
                 item_icon: relic.display(),
                 name: relic.name(lang).into(),
-                tag: if have == 0 {
-                    if is_sigil {
-                        lang.text("Class Necklace", "职业传说项链").into()
-                    } else {
-                        lang.text("Relic · Ring / Trinket", "遗物 · 戒指 / 饰品").into()
-                    }
+                tag,
+                tag_color: if relic.skill().is_some() {
+                    super::cards::LEGENDARY
+                } else if replacing_amulet {
+                    Color::srgb(1.0, 0.72, 0.32)
+                } else if have == 0 {
+                    new
                 } else {
-                    format!("{} {have} » {next}", lang.text("Level", "等级"))
+                    Color::WHITE
                 },
-                tag_color: if have == 0 { new } else { Color::WHITE },
-                corner: if have == 0 {
+                corner: if replacing_amulet {
+                    lang.text("SWAP", "替换").into()
+                } else if have == 0 {
                     lang.text("NEW", "新").into()
                 } else {
                     format!("{} {next}", lang.text("Lv", "等级"))
                 },
-                corner_new: have == 0,
-                footer: if have == 0 {
-                    lang.text("Adds relic to this run", "本局装备此遗物").into()
-                } else {
-                    lang.text("Upgrades owned relic", "再次强化已有遗物").into()
-                },
+                corner_new: have == 0 && !replacing_amulet,
+                footer,
                 desc: relic.scaled_effect(factor, lang),
                 ranks: None,
             }
@@ -2331,7 +2420,11 @@ pub(super) fn refresh_extras(
                         let edge = if relic.skill().is_some() {
                             super::cards::LEGENDARY
                         } else {
-                            super::cards::RARE
+                            match relic.slot() {
+                                super::gear::RelicSlot::Amulet => super::cards::EPIC,
+                                super::gear::RelicSlot::Ring => super::cards::RARE,
+                                super::gear::RelicSlot::Trinket => super::cards::UNCOMMON,
+                            }
                         };
                         r.spawn((
                             Interaction::default(),
@@ -3571,13 +3664,21 @@ pub(super) fn icon_tooltip(
             let col = if r.skill().is_some() {
                 super::cards::LEGENDARY
             } else {
-                super::cards::RARE
+                match r.slot() {
+                    super::gear::RelicSlot::Amulet => super::cards::EPIC,
+                    super::gear::RelicSlot::Ring => super::cards::RARE,
+                    super::gear::RelicSlot::Trinket => super::cards::UNCOMMON,
+                }
             };
             let rank = run.bonuses.gear.relic_rank(r);
-            let mut out = vec![TipLine::new(r.name(*lang), col)
-                .header()
-                .right(format!("{} {rank}", lang.text("Lv", "等级")), TIP_GREY)];
-            for line in r.effect(*lang).lines() {
+            let total_factor = run.bonuses.gear.relic_factor(r);
+            let mut out = vec![
+                TipLine::new(r.name(*lang), col)
+                    .header()
+                    .right(format!("{} {rank}", lang.text("Lv", "等级")), TIP_GREY),
+                TipLine::new(r.slot_name(*lang), TIP_GREY),
+            ];
+            for line in r.scaled_effect(total_factor, *lang).lines() {
                 out.push(TipLine::new(line, Color::srgb(0.25, 1.0, 0.42)));
             }
             out

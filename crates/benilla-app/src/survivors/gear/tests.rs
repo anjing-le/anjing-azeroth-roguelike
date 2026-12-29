@@ -1206,3 +1206,70 @@ fn simultaneous_chests_show_each_receipt_once_and_in_order() {
     assert!(r.bonuses.gear.relics.len() >= 4);
     assert_eq!(r.pending_chests, 0);
 }
+
+#[test]
+fn in_run_jewelry_slots_enforce_two_rings_two_trinkets_and_single_replaceable_amulet() {
+    let mut r = Run::default();
+    r.abilities.push(Owned {
+        affixes: Default::default(),
+        def: data::ability(r.class.start),
+        level: 1,
+        cd: 0.,
+    });
+    let rings = codex::category(1, 0);
+    let trinkets = codex::category(2, 0);
+    let amulets = codex::category(3, 0);
+    let class_amulet = codex::category(0, 0)[0];
+    assert_eq!(rings[0].name(Locale::En), "Heavy Dark Iron Ring");
+    assert_eq!(trinkets[4].name(Locale::En), "Hand of Justice");
+    assert_eq!(amulets[0].name(Locale::En), "Onyxia Tooth Pendant");
+
+    // Fill 2 ring slots and 2 trinket slots.
+    assert_eq!(rings[0].upgrade(&mut r, 1.0), (1, None));
+    assert_eq!(rings[1].upgrade(&mut r, 1.0), (1, None));
+    assert_eq!(trinkets[0].upgrade(&mut r, 1.0), (1, None));
+    assert_eq!(trinkets[1].upgrade(&mut r, 1.0), (1, None));
+    assert_eq!(r.bonuses.gear.ring_count(), MAX_RINGS);
+    assert_eq!(r.bonuses.gear.trinket_count(), MAX_TRINKETS);
+
+    // Once 2 rings and 2 trinkets are worn, chest drafts never offer a 3rd ring or 3rd trinket.
+    let mut rng = Rng(42);
+    for _ in 0..40 {
+        let picks = chest_relic_choices(&r, &mut rng);
+        assert_eq!(picks.len(), 3);
+        for p in picks {
+            match p.slot() {
+                RelicSlot::Ring => assert!(p == rings[0] || p == rings[1]),
+                RelicSlot::Trinket => assert!(p == trinkets[0] || p == trinkets[1]),
+                RelicSlot::Amulet => {}
+            }
+        }
+    }
+
+    // Equip general amulet -> empower it -> replace with a different general amulet -> replace with Legendary class amulet.
+    let base_elite = r.bonuses.combat.elite_damage;
+    let base_speed = r.bonuses.speed;
+    assert_eq!(amulets[0].upgrade(&mut r, 1.3), (1, None));
+    assert_eq!(r.bonuses.gear.worn_amulet(), Some(amulets[0]));
+    assert!(r.bonuses.combat.elite_damage > base_elite);
+
+    assert_eq!(amulets[0].upgrade(&mut r, 1.5), (2, None));
+    assert_eq!(r.bonuses.gear.relic_rank(amulets[0]), 2);
+
+    // Swapping to amulets[1] cleanly removes amulets[0]'s elite bonus!
+    assert_eq!(amulets[1].upgrade(&mut r, 1.15), (1, Some(amulets[0])));
+    assert_eq!(r.bonuses.gear.worn_amulet(), Some(amulets[1]));
+    assert!(!r.bonuses.gear.relics.contains(&amulets[0]));
+    assert!((r.bonuses.combat.elite_damage - base_elite).abs() < 1e-4);
+    assert!(r.bonuses.speed > base_speed);
+
+    // Swapping to a Legendary Class Amulet removes amulets[1]'s speed bonus and installs the spell mutation.
+    assert_eq!(class_amulet.upgrade(&mut r, 1.8), (1, Some(amulets[1])));
+    assert_eq!(r.bonuses.gear.worn_amulet(), Some(class_amulet));
+    assert!((r.bonuses.speed - base_speed).abs() < 1e-4);
+    assert!(r
+        .bonuses
+        .gear
+        .mutations
+        .contains_key(&class_amulet.skill().unwrap().spell));
+}

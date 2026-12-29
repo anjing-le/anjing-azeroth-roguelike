@@ -152,49 +152,63 @@ static SIGILS:[Sigil;104]=[
 struct Charm(u32, Name, (Boon, u8), (Boon, u8));
 #[rustfmt::skip]
 static CHARMS:[Charm;39]=[
-    Charm(33537, ("Granite Band", "花岗岩指环"), (Armor, 2), (MaxHp, 8)),
-    Charm(31908, ("Ruby Coil", "红玉指环"), (CritDamage, 25), (Crit, 6)),
-    Charm(31906, ("Band of Tides", "潮汐指环"), (Regen, 2), (Speed, 5)),
-    Charm(31905, ("Swift Current", "急流指环"), (Repeat, 10), (Speed, 6)),
-    Charm(33534, ("Harvest Seal", "收获徽戒"), (Growth, 20), (Magnet, 20)),
-    Charm(32335, ("Sunfire Loop", "日炎之环"), (Elite, 20), (Area, 12)),
-    Charm(32657, ("Hunter's Eye", "猎手之眼"), (Crit, 8), (CritDamage, 24)),
-    Charm(33728, ("Oakheart", "橡树之心"), (MaxHp, 20), (Regen, 1)),
-    Charm(32323, ("Spellweaver", "织法者之戒"), (Haste, 6), (Area, 16)),
-    Charm(35429, ("Plague Stone", "瘟疫之石"), (Might, 18), (Armor, 1)),
-    Charm(35400, ("Phylactery", "巫妖护符"), (MaxHp, 15), (Haste, 6)),
-    Charm(35442, ("Crypt Seal", "地穴封印"), (Area, 22), (Targets, 1)),
-    Charm(35361, ("Spider Idol", "蜘蛛神像"), (Speed, 12), (Armor, 2)),
-    Charm(35439, ("Frozen Tear", "冰冻之泪"), (Repeat, 9), (Haste, 6)),
-    Charm(35445, ("Soul Cage", "灵魂牢笼"), (Magnet, 40), (Might, 10)),
-    Charm(32745, ("Blood God Charm", "血神护符"), (Crit, 10), (CritDamage, 18)),
-    Charm(19658, ("Gnomish Watch", "侏儒怀表"), (Haste, 10), (Speed, 5)),
-    Charm(22911, ("Timekeeper", "时光守望者"), (Haste, 14), (Speed, 6)),
-    Charm(33018, ("Azure Globe", "碧蓝宝珠"), (Area, 20), (MaxHp, 10)),
-    Charm(28493, ("Orb of Plenty", "丰饶宝珠"), (Luck, 20), (Magnet, 18)),
-    Charm(31953, ("Orb of Foresight", "预见宝珠"), (Luck, 25), (Growth, 18)),
-    Charm(33547, ("Stone Idol", "岩石神像"), (Armor, 4), (Regen, 1)),
-    Charm(36471, ("Sun Idol", "太阳神像"), (Repeat, 12), (Haste, 5)),
-    Charm(31604, ("Lion's Pride", "狮王之傲"), (Elite, 25), (MaxHp, 10)),
-    Charm(33207, ("Sea Breeze", "海风"), (Speed, 14), (Area, 16)),
-    Charm(31899, ("Starry Night", "星夜"), (Crit, 9), (Haste, 5)),
-    Charm(32173, ("Dawn Pendant", "黎明坠饰"), (Regen, 2), (Growth, 20)),
-    Charm(32333, ("Sunken Treasure", "沉没的宝藏"), (Magnet, 45), (Luck, 15)),
-    Charm(34318, ("Winter's Grace", "寒冬恩典"), (Armor, 3), (Speed, 8)),
-    Charm(34510, ("Cinder Chain", "烬火之链"), (Might, 21), (Crit, 4)),
-    Charm(34034, ("Giant's Heart", "巨人之心"), (MaxHp, 24), (Armor, 2)),
-    Charm(32713, ("Jade Charm", "翡翠护符"), (Haste, 8), (Magnet, 28)),
-    Charm(32714, ("Storm Choker", "风暴颈环"), (Haste, 7), (Repeat, 12)),
-    Charm(32715, ("Redemption", "救赎坠饰"), (MaxHp, 20), (Growth, 14)),
-    Charm(32716, ("Wild Wisdom", "荒野智慧"), (Targets, 1), (Area, 24)),
-    Charm(34869, ("Mist Walker", "踏雾者"), (Speed, 16), (Magnet, 24)),
-    Charm(34871, ("Black Pearl", "黑珍珠"), (CritDamage, 30), (Armor, 2)),
-    Charm(34870, ("Ember Spirit", "火灵"), (Elite, 22), (Regen, 2)),
-    Charm(34868, ("Dragon's Scale", "龙鳞"), (Armor, 3), (Area, 18)),
+    // 9 Classic WoW Rings (1:1 Azeroth Survivors)
+    Charm(33537, ("Heavy Dark Iron Ring", "重型黑铁戒指"), (Armor, 2), (MaxHp, 8)),
+    Charm(31908, ("Band of Accuria", "埃古雷亚指环"), (CritDamage, 25), (Crit, 6)),
+    Charm(31906, ("Band of the Blooddrinker", "饮血指环"), (Regen, 2), (Speed, 5)),
+    Charm(31905, ("Quick Strike Ring", "迅击指环"), (Repeat, 10), (Speed, 6)),
+    Charm(33534, ("Royal Seal of Eldre'Thalas", "埃雷萨拉斯皇家徽记"), (Growth, 20), (Magnet, 20)),
+    Charm(32335, ("Master Dragonslayer's Ring", "屠龙大师之戒"), (Elite, 20), (Area, 12)),
+    Charm(32657, ("Archimtiros' Ring of Reckoning", "阿基迪罗斯的清算之戒"), (Crit, 8), (CritDamage, 24)),
+    Charm(33728, ("Ring of the Devoured", "吞噬者之戒"), (MaxHp, 20), (Regen, 1)),
+    Charm(32323, ("Ring of Spell Power", "法术能量之戒"), (Haste, 6), (Area, 16)),
+    // 14 Classic WoW Trinkets (1:1 Azeroth Survivors)
+    Charm(35429, ("Seal of the Damned", "诅咒徽记"), (Might, 18), (Armor, 1)),
+    Charm(35400, ("Major Soulstone", "特效灵魂石"), (MaxHp, 15), (Haste, 6)),
+    Charm(35442, ("Earthstrike", "大地之击"), (Area, 22), (Targets, 1)),
+    Charm(35361, ("Carrot on a Stick", "棍子上的胡萝卜"), (Speed, 12), (Armor, 2)),
+    Charm(35439, ("Hand of Justice", "正义之手"), (Repeat, 9), (Haste, 6)),
+    Charm(35445, ("Warchief's War Horn", "酋长战角"), (Magnet, 40), (Might, 10)),
+    Charm(32745, ("Blackhand's Breadth", "黑手饰物"), (Crit, 10), (CritDamage, 18)),
+    Charm(19658, ("Gnomish Universal Remote", "侏儒万能遥控器"), (Haste, 10), (Speed, 5)),
+    Charm(22911, ("Talisman of Ephemeral Power", "瞬逝能量护符"), (Haste, 14), (Speed, 6)),
+    Charm(33018, ("Onyxia Blood Talisman", "奥妮克希亚鲜血护符"), (Area, 20), (MaxHp, 10)),
+    Charm(28493, ("Insignia of the Horde", "部落徽记"), (Luck, 20), (Magnet, 18)),
+    Charm(31953, ("Star of Mystaria", "密斯塔利亚之星"), (Luck, 25), (Growth, 18)),
+    Charm(33547, ("Lifegiving Gem", "生命宝石"), (Armor, 4), (Regen, 1)),
+    Charm(36471, ("Mark of the Chosen", "天选者印记"), (Repeat, 12), (Haste, 5)),
+    // 16 Classic WoW General Amulets (1:1 Azeroth Survivors)
+    Charm(31604, ("Onyxia Tooth Pendant", "奥妮克希亚龙牙坠饰"), (Elite, 25), (MaxHp, 10)),
+    Charm(33207, ("Prestor's Talisman of Connivery", "普瑞斯托的阴谋饰物"), (Speed, 14), (Area, 16)),
+    Charm(31899, ("Eye of Hakkar", "哈卡之眼"), (Crit, 9), (Haste, 5)),
+    Charm(32173, ("Mark of Fordring", "弗丁印记"), (Regen, 2), (Growth, 20)),
+    Charm(32333, ("Amulet of the Darkmoon", "暗月护符"), (Magnet, 45), (Luck, 15)),
+    Charm(34318, ("Animated Chain Necklace", "活化链条项链"), (Armor, 3), (Speed, 8)),
+    Charm(34510, ("Choker of the Fire Lord", "火焰之王的项圈"), (Might, 21), (Crit, 4)),
+    Charm(34034, ("Medallion of Steadfast Might", "坚定力量勋章"), (MaxHp, 24), (Armor, 2)),
+    Charm(32713, ("Choker of Enlightenment", "启迪项圈"), (Haste, 8), (Magnet, 28)),
+    Charm(32714, ("Amulet of Vek'nilash", "维克尼拉斯的护符"), (Haste, 7), (Repeat, 12)),
+    Charm(32715, ("Jeklik's Opaline Talisman", "耶克里克的蛋白石护符"), (MaxHp, 20), (Growth, 14)),
+    Charm(32716, ("Talvash's Enhancing Necklace", "塔瓦什的强化项链"), (Targets, 1), (Area, 24)),
+    Charm(34869, ("Pristine Enchanted South Seas Kelp", "原始附魔南海海藻"), (Speed, 16), (Magnet, 24)),
+    Charm(34871, ("Malice Stone Pendant", "恶意石坠饰"), (CritDamage, 30), (Armor, 2)),
+    Charm(34870, ("Woven Ivy Necklace", "编织常春藤项链"), (Elite, 22), (Regen, 2)),
+    Charm(34868, ("Pendant of the Fallen Dragon", "堕落巨龙坠饰"), (Armor, 3), (Area, 18)),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Relic(pub(super) usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::survivors) enum RelicSlot {
+    Amulet,
+    Ring,
+    Trinket,
+}
+
+pub(in crate::survivors) const MAX_RINGS: usize = 2;
+pub(in crate::survivors) const MAX_TRINKETS: usize = 2;
+pub(in crate::survivors) const MAX_AMULETS: usize = 1;
 
 pub(super) const TOTAL: usize = SIGILS.len() + CHARMS.len();
 pub(super) const CATEGORIES: [Name; 4] = [
@@ -245,6 +259,28 @@ fn add_scaled(b: &mut RunBonuses, (stat, v): (Boon, u8), factor: f32) {
         Growth => b.growth += pct,
         Armor => b.armor += scaled,
         Crit => b.crit += pct,
+    }
+}
+
+fn sub_scaled(b: &mut RunBonuses, (stat, v): (Boon, u8), factor: f32, targets_delta: usize) {
+    let scaled = f32::from(v) * factor;
+    let pct = scaled / 100.;
+    match stat {
+        Repeat => b.combat.repeat = (b.combat.repeat - pct).max(0.),
+        CritDamage => b.combat.crit_bonus = (b.combat.crit_bonus - pct).max(0.),
+        Elite => b.combat.elite_damage = (b.combat.elite_damage - pct).max(0.),
+        Targets => b.combat.extra_targets = b.combat.extra_targets.saturating_sub(targets_delta),
+        Luck => b.luck = (b.luck - pct).max(0.),
+        Might => b.combat.independent = (b.combat.independent - pct).max(0.),
+        MaxHp => b.max_hp = (b.max_hp - pct).max(0.),
+        Speed => b.speed = (b.speed - pct).max(0.),
+        Regen => b.regen = (b.regen - scaled).max(0.),
+        Haste => b.haste = (b.haste - pct).max(0.),
+        Area => b.area = (b.area - pct).max(0.),
+        Magnet => b.magnet = (b.magnet - pct).max(0.),
+        Growth => b.growth = (b.growth - pct).max(0.),
+        Armor => b.armor = (b.armor - scaled).max(0.),
+        Crit => b.crit = (b.crit - pct).max(0.),
     }
 }
 
@@ -312,6 +348,28 @@ fn label(lang: Locale, (s, v): (Boon, u8)) -> String {
 impl Relic {
     fn charm(self) -> Option<&'static Charm> {
         CHARMS.get(self.0.checked_sub(SIGILS.len())?)
+    }
+    pub(in crate::survivors) fn slot(self) -> RelicSlot {
+        let n = SIGILS.len();
+        if self.0 < n {
+            RelicSlot::Amulet
+        } else if self.0 < n + 9 {
+            RelicSlot::Ring
+        } else if self.0 < n + 23 {
+            RelicSlot::Trinket
+        } else {
+            RelicSlot::Amulet
+        }
+    }
+    pub(in crate::survivors) fn slot_name(self, lang: Locale) -> &'static str {
+        match self.slot() {
+            RelicSlot::Ring => lang.text("Ring", "戒指"),
+            RelicSlot::Trinket => lang.text("Trinket", "饰品"),
+            RelicSlot::Amulet if self.skill().is_some() => {
+                lang.text("Legendary Amulet", "传说项链")
+            }
+            RelicSlot::Amulet => lang.text("Amulet", "项链"),
+        }
     }
     pub(in crate::survivors) fn display(self) -> Option<u32> {
         self.charm().map(|c| c.0)
@@ -421,36 +479,103 @@ impl Relic {
             return false;
         }
         run.bonuses.gear.relic_ranks.entry(self).or_insert(1);
+        *run.bonuses.gear.relic_factors.entry(self).or_insert(0.) += 1.0;
         let max = run.stats().max_hp;
         if let Some(c) = self.charm() {
             add(&mut run.bonuses, c.2);
             add(&mut run.bonuses, c.3);
+            if matches!(c.2 .0, Targets) {
+                *run.bonuses.gear.relic_targets.entry(self).or_insert(0) +=
+                    usize::from(c.2 .1).max(1);
+            }
+            if matches!(c.3 .0, Targets) {
+                *run.bonuses.gear.relic_targets.entry(self).or_insert(0) +=
+                    usize::from(c.3 .1).max(1);
+            }
         } else if let Some(d) = self.skill() {
             run.bonuses.gear.mutations.insert(d.spell, SIGILS[self.0].2);
+        }
+        if self.slot() == RelicSlot::Amulet {
+            run.bonuses.gear.worn_amulet = Some(self);
         }
         run.hp += run.stats().max_hp - max;
         run.version += 1;
         true
     }
 
-    /// Acquire or infinitely upgrade a relic from a world chest 3-pick draft (1:1 Azeroth Survivors).
-    pub(in crate::survivors) fn upgrade(self, run: &mut Run, factor: f32) -> u8 {
+    fn unequip(self, run: &mut Run) {
+        if !run.bonuses.gear.relics.remove(&self) {
+            return;
+        }
+        let rank = run.bonuses.gear.relic_ranks.remove(&self).unwrap_or(1);
+        let total_factor = run
+            .bonuses
+            .gear
+            .relic_factors
+            .remove(&self)
+            .unwrap_or_else(|| f32::from(rank));
+        let targets_delta = run.bonuses.gear.relic_targets.remove(&self).unwrap_or(0);
+        if let Some(c) = self.charm() {
+            sub_scaled(&mut run.bonuses, c.2, total_factor, targets_delta);
+            sub_scaled(&mut run.bonuses, c.3, total_factor, targets_delta);
+        } else if let Some(d) = self.skill() {
+            run.bonuses.gear.mutations.remove(&d.spell);
+            let spell_bonus = run.bonuses.gear.sigil_bonus.remove(&self).unwrap_or(0.);
+            if let Some(entry) = run.bonuses.enhancements.get_mut(d.key) {
+                *entry = (*entry - spell_bonus).max(0.);
+            }
+            if rank >= 8 {
+                if let Some(extra) = run.bonuses.talents.spell_targets.get_mut(d.key) {
+                    *extra = extra.saturating_sub(1);
+                }
+            }
+        }
+        if run.bonuses.gear.worn_amulet == Some(self) {
+            run.bonuses.gear.worn_amulet = None;
+        }
+        let cap = run.stats().max_hp.max(1.);
+        run.hp = run.hp.min(cap).max(1.);
+    }
+
+    /// Acquire, upgrade, or (for a different Amulet) replace an in-run jewelry piece (1:1 Azeroth Survivors).
+    /// Returns `(new_rank, replaced_old_amulet)`.
+    pub(in crate::survivors) fn upgrade(self, run: &mut Run, factor: f32) -> (u8, Option<Relic>) {
+        let mut replaced = None;
+        if self.slot() == RelicSlot::Amulet {
+            if let Some(old) = run.bonuses.gear.worn_amulet() {
+                if old != self {
+                    old.unequip(run);
+                    replaced = Some(old);
+                }
+            }
+        }
         let first = run.bonuses.gear.relics.insert(self);
         let rank = {
             let entry = run.bonuses.gear.relic_ranks.entry(self).or_insert(0);
             *entry = entry.saturating_add(1);
             *entry
         };
+        *run.bonuses.gear.relic_factors.entry(self).or_insert(0.) += factor;
         let max = run.stats().max_hp;
         if let Some(c) = self.charm() {
             add_scaled(&mut run.bonuses, c.2, factor);
             add_scaled(&mut run.bonuses, c.3, factor);
+            if matches!(c.2 .0, Targets) {
+                let inc = (f32::from(c.2 .1) * factor).round().max(1.) as usize;
+                *run.bonuses.gear.relic_targets.entry(self).or_insert(0) += inc;
+            }
+            if matches!(c.3 .0, Targets) {
+                let inc = (f32::from(c.3 .1) * factor).round().max(1.) as usize;
+                *run.bonuses.gear.relic_targets.entry(self).or_insert(0) += inc;
+            }
         } else if let Some(d) = self.skill() {
             run.bonuses.gear.mutations.insert(d.spell, SIGILS[self.0].2);
+            let add_bonus = if first { 0.12 } else { 0.14 } * factor;
             *run.bonuses
                 .enhancements
                 .entry(d.key.to_owned())
-                .or_default() += if first { 0.12 } else { 0.14 } * factor;
+                .or_default() += add_bonus;
+            *run.bonuses.gear.sigil_bonus.entry(self).or_insert(0.) += add_bonus;
             if rank == 8 {
                 *run.bonuses
                     .talents
@@ -459,9 +584,12 @@ impl Relic {
                     .or_default() += 1;
             }
         }
+        if self.slot() == RelicSlot::Amulet {
+            run.bonuses.gear.worn_amulet = Some(self);
+        }
         run.hp += (run.stats().max_hp - max).max(0.);
         run.version += 1;
-        rank
+        (rank, replaced)
     }
     pub(in crate::survivors) fn valid(self) -> bool {
         self.0 < TOTAL
@@ -506,43 +634,104 @@ pub(in crate::survivors) fn boss_relics(
     [first, choose(run, a, rng, false, first)]
 }
 
-/// Pick 3 distinct relics (class necklaces for learned spells, owned relics to infinitely upgrade,
-/// or new rings/trinkets) for a world chest 3-pick draft.
+/// Pick 3 distinct jewelry cards obeying 1:1 Azeroth Survivors slot rules:
+/// - Rings: up to 2 slots (once full, only worn rings can roll to upgrade)
+/// - Trinkets: up to 2 slots (once full, only worn trinkets can roll to upgrade)
+/// - Amulet: 1 slot (worn amulet can empower, or a new general / Legendary class amulet can replace it)
+/// Aims to offer a balanced Ring + Trinket + Amulet spread in every cache.
 pub(in crate::survivors) fn chest_relic_choices(run: &Run, rng: &mut Rng) -> Vec<Relic> {
-    let mut pool: Vec<Relic> = Vec::new();
-    // Class sigils matching currently learned spells (can upgrade infinitely).
-    for o in &run.abilities {
-        if let Some(s) = sigil(o.def.key) {
-            if !pool.contains(&s) {
-                pool.push(s);
-            }
-        }
-    }
-    // Existing owned charms (can upgrade infinitely).
-    for r in run.bonuses.gear.relic_list() {
-        if r.charm().is_some() && !pool.contains(&r) {
-            pool.push(r);
-        }
-    }
-    // New charms (rings, trinkets, general necks) so early chests always offer fresh choices.
-    let owned_charms = run
-        .bonuses
-        .gear
+    let n = SIGILS.len();
+    let gear = &run.bonuses.gear;
+
+    let mut rings: Vec<Relic> = gear
         .relic_list()
         .into_iter()
-        .filter(|r| r.charm().is_some())
-        .count();
-    if owned_charms < 6 || pool.len() < 3 {
-        for i in SIGILS.len()..TOTAL {
+        .filter(|r| r.slot() == RelicSlot::Ring)
+        .collect();
+    if gear.ring_count() < MAX_RINGS {
+        for i in n..n + 9 {
             let r = Relic(i);
-            if !pool.contains(&r) {
-                pool.push(r);
+            if !rings.contains(&r) {
+                rings.push(r);
             }
         }
     }
+
+    let mut trinkets: Vec<Relic> = gear
+        .relic_list()
+        .into_iter()
+        .filter(|r| r.slot() == RelicSlot::Trinket)
+        .collect();
+    if gear.trinket_count() < MAX_TRINKETS {
+        for i in n + 9..n + 23 {
+            let r = Relic(i);
+            if !trinkets.contains(&r) {
+                trinkets.push(r);
+            }
+        }
+    }
+
+    let mut amulets: Vec<Relic> = Vec::new();
+    // Legendary class amulets matching learned spells.
+    for o in &run.abilities {
+        if let Some(s) = sigil(o.def.key) {
+            if !amulets.contains(&s) {
+                amulets.push(s);
+            }
+        }
+    }
+    // General WoW amulets (including currently worn amulet so it can be empowered).
+    for i in n + 23..TOTAL {
+        let r = Relic(i);
+        if !amulets.contains(&r) {
+            amulets.push(r);
+        }
+    }
+    if let Some(worn) = gear.worn_amulet() {
+        if !amulets.contains(&worn) {
+            amulets.push(worn);
+        }
+    }
+
     let mut out = Vec::new();
-    while out.len() < 3 && !pool.is_empty() {
-        out.push(pool.swap_remove(rng.index(pool.len())));
+    // Offer one Ring, one Trinket, and one Amulet first (1:1 "Choose a ring, a trinket or an amulet").
+    if !rings.is_empty() {
+        out.push(rings.swap_remove(rng.index(rings.len())));
+    }
+    if !trinkets.is_empty() {
+        out.push(trinkets.swap_remove(rng.index(trinkets.len())));
+    }
+    if !amulets.is_empty() {
+        // Slight preference for a Legendary Class Amulet (~45%) when the player knows spells.
+        let class_amulets: Vec<usize> = amulets
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.skill().is_some())
+            .map(|(i, _)| i)
+            .collect();
+        let pick = if !class_amulets.is_empty() && rng.f32() < 0.45 {
+            let ci = class_amulets[rng.index(class_amulets.len())];
+            amulets.swap_remove(ci)
+        } else {
+            amulets.swap_remove(rng.index(amulets.len()))
+        };
+        out.push(pick);
+    }
+    // Top up to 3 if any bucket was empty.
+    let mut rest = Vec::new();
+    rest.extend(rings);
+    rest.extend(trinkets);
+    rest.extend(amulets);
+    while out.len() < 3 && !rest.is_empty() {
+        let r = rest.swap_remove(rng.index(rest.len()));
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    // Shuffle the 3 slots so Ring/Trinket/Amulet order varies naturally.
+    for i in (1..out.len()).rev() {
+        let j = rng.index(i + 1);
+        out.swap(i, j);
     }
     out
 }

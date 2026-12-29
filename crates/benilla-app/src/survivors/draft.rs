@@ -294,7 +294,7 @@ mod tests {
         assert!((r.luck(false).bonus - 0.35).abs() < 1e-6);
         let charm = gear::practice_pool(0)
             .into_iter()
-            .find(|c| c.name(Locale::En) == "Orb of Plenty")
+            .find(|c| c.name(Locale::En) == "Insignia of the Horde")
             .unwrap();
         assert!(charm.apply(&mut r));
         r.elapsed = 119.9;

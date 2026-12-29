@@ -28,7 +28,9 @@ use super::{
 };
 use bevy::prelude::*;
 use codex::Mutation::{self, *};
-pub(super) use codex::{boss_relics, chest_relic_choices, draw, Relic};
+pub(super) use codex::{
+    boss_relics, chest_relic_choices, draw, Relic, RelicSlot, MAX_AMULETS, MAX_RINGS, MAX_TRINKETS,
+};
 pub(super) use ui::Icons;
 /// The run snapshot reflects what was worn at the pull, even after a lobby edit.
 /// Slot 9 is independent of the eight armor pieces, as in sets::apply.
@@ -139,13 +141,21 @@ pub(super) struct Loadout {
     relics: HashSet<Relic>,
     #[serde(default)]
     relic_ranks: HashMap<Relic, u8>,
+    #[serde(default)]
+    relic_factors: HashMap<Relic, f32>,
+    #[serde(default)]
+    relic_targets: HashMap<Relic, usize>,
+    #[serde(default)]
+    sigil_bonus: HashMap<Relic, f32>,
+    #[serde(default)]
+    worn_amulet: Option<Relic>,
     receipts: std::collections::VecDeque<Receipt>,
 }
 
 impl Loadout {
     pub(in crate::survivors) fn relic_list(&self) -> Vec<Relic> {
         let mut out: Vec<Relic> = self.relics.iter().copied().collect();
-        out.sort_unstable_by_key(|r| r.0);
+        out.sort_unstable_by_key(|r| (r.slot(), r.0));
         out
     }
     pub(in crate::survivors) fn relic_count(&self) -> usize {
@@ -156,6 +166,35 @@ impl Loadout {
             .get(&r)
             .copied()
             .unwrap_or_else(|| u8::from(self.relics.contains(&r)))
+    }
+    pub(in crate::survivors) fn relic_factor(&self, r: Relic) -> f32 {
+        self.relic_factors
+            .get(&r)
+            .copied()
+            .filter(|&v| v > 0.)
+            .unwrap_or_else(|| f32::from(self.relic_rank(r).max(1)))
+    }
+    pub(in crate::survivors) fn ring_count(&self) -> usize {
+        self.relics
+            .iter()
+            .filter(|r| r.slot() == RelicSlot::Ring)
+            .count()
+    }
+    pub(in crate::survivors) fn trinket_count(&self) -> usize {
+        self.relics
+            .iter()
+            .filter(|r| r.slot() == RelicSlot::Trinket)
+            .count()
+    }
+    pub(in crate::survivors) fn worn_amulet(&self) -> Option<Relic> {
+        self.worn_amulet
+            .filter(|r| self.relics.contains(r))
+            .or_else(|| {
+                self.relics
+                    .iter()
+                    .copied()
+                    .find(|r| r.slot() == RelicSlot::Amulet)
+            })
     }
 }
 
