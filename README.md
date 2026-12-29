@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="docs/screenshots/combat.jpg" title="查看战斗实机截图"><img src="assets/readme/azeroth-survivors.webp" width="100%" alt="艾泽拉斯幸存者 · 十分钟，五场首领战" /></a>
+  <a href="https://raw.githubusercontent.com/anjing-le/anjing-azeroth-roguelike/main/assets/readme/gameplay-guide.webp" title="点击放大查看实机长图"><img src="assets/readme/gameplay-guide.webp" width="100%" alt="艾泽拉斯幸存者 · 十分钟，五场首领战。实机画面展示冰法战斗、升级三选一、开箱选首饰、三系天赋、套装混搭和蓝龙首领战。" /></a>
 </p>
 
 <details>
