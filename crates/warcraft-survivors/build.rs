@@ -41,7 +41,7 @@ fn embed_windows_icon() {
 }
 
 #[cfg(target_os = "windows")]
-fn find_windows_rc() -> Option<PathBuf> {
+fn find_windows_rc() -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
     if std::process::Command::new("rc.exe")
         .arg("/?")
