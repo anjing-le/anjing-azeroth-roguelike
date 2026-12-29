@@ -384,6 +384,7 @@ pub(super) fn spawn_enemies(
     mut rng: ResMut<Rng>,
     mut spawner: ResMut<Spawner>,
     selection: Res<Selection>,
+    lang: Option<Res<super::i18n::Locale>>,
     hero: Query<&Transform, With<Hero>>,
     enemies: Query<&Enemy>,
     world: Ground,
@@ -416,6 +417,14 @@ pub(super) fn spawn_enemies(
         );
         run.sounds.arrival(def.name);
         run.alert(Notice::Approaching(def.name));
+        let locale = lang.as_deref().copied().unwrap_or_default();
+        if let Some(yell) = super::i18n::boss_yell(def.name, locale) {
+            let speaker = locale.text(def.name, super::i18n::boss(def.name));
+            run.push_chat_line(
+                format!("[{speaker}] {yell}"),
+                Color::srgb(1.0, 0.28, 0.22),
+            );
+        }
         info!("survivors: {} at {:.1}s, floor {floor}", def.name, elapsed);
     };
     if floor > 0 {

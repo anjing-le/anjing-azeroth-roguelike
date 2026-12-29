@@ -114,6 +114,7 @@ impl Locale {
                 "Redridge Mountains" => "赤脊山重归安宁。",
                 "Mount Hyjal" => "诺达希尔依然屹立。",
                 "Naxxramas" => "克尔苏加德的浮空城陷入黑暗。",
+                "Onyxia's Lair" => "黑龙公主的烈焰熄灭了。",
                 _ => "战斗胜利！",
             },
         )
@@ -604,6 +605,8 @@ pub(super) fn location(key: &str) -> &'static str {
         "Mount Hyjal" => "海加尔山",
         "Naxxramas" => "纳克萨玛斯",
         "Eastern Plaguelands" => "东瘟疫之地",
+        "Onyxia's Lair" => "奥妮克希亚的巢穴",
+        "Dustwallow Marsh" => "尘泥沼泽",
         _ => "未知区域",
     }
 }
@@ -620,6 +623,11 @@ pub(super) fn boss(key: &str) -> &'static str {
         "Agathelos the Raging" => "暴怒的阿迦赛罗斯",
         "Hezrul Bloodmark" => "赫兹鲁尔·血印",
         "Akubar the Seer" => "预言者阿库巴尔",
+        "Onyxia" => "奥妮克希亚",
+        "Dreadscale Matriarch" => "恐鳞龙母",
+        "Emberstrife" => "埃博斯塔夫",
+        "Onyxian Warder" => "奥妮克希亚守卫",
+        "Brood Marshal" => "龙巢元帅",
         "Lord Azrethoc" => "阿兹雷索克领主",
         "Lord Hel'nurath" => "赫尔努拉斯领主",
         "Teremus the Devourer" => "吞噬者特雷姆斯",
@@ -748,6 +756,261 @@ pub(super) fn sync(
     }
 }
 
+pub(super) fn boss_yell(name: &str, lang: Locale) -> Option<&'static str> {
+    let (en, zh) = match name {
+        // Elwynn Forest
+        "Hogger" => ("Grrr... fresh meat!", "呜噜……新鲜的肉！"),
+        "Mother Fang" => (
+            "Mother Fang skitters out of the mine!",
+            "毒牙之母从矿洞深处爬了出来！",
+        ),
+        "Rhahk'Zor" => (
+            "VanCleef pay big for your heads!",
+            "范克里夫会花大价钱买你们的脑袋！",
+        ),
+        "Mr. Smite" => (
+            "We're under attack! Avast, ye swabs! Repel the invaders!",
+            "我们遭到袭击了！站住，蠢货们，击退入侵者！",
+        ),
+        "Edwin VanCleef" => ("Lapdogs, all of you!", "你们全都是走狗！"),
+        // Duskwood
+        "Naraxis" => (
+            "Naraxis drops from the branches!",
+            "纳拉克西斯从树梢扑了下来！",
+        ),
+        "Mor'Ladim" => (
+            "You will join my army in death!",
+            "你们将在死亡中加入我的大军！",
+        ),
+        "Stitches" => ("Stitches hungry! Stitches eat!", "缝合怪饿了！缝合怪要吃！"),
+        "Lupos" => (
+            "Lupos howls, and the Nightbane answer!",
+            "卢普斯发出嚎叫，夜行狼群齐声回应！",
+        ),
+        "Morbent Fel" => (
+            "The dead of Raven Hill rise at my command!",
+            "乌鸦岭的亡者们，听我号令起立吧！",
+        ),
+        // Warsong Gulch
+        "Doomguard Commander" => (
+            "Your world is ours to burn!",
+            "你们的世界注定由我们来焚毁！",
+        ),
+        "Mannoroth's Herald" => ("Kneel before the Legion!", "向燃烧军团跪拜吧！"),
+        "Varimathras" => (
+            "The dreadlords remember Warsong. Do you?",
+            "恐惧魔王记得战歌峡谷，你还记得吗？",
+        ),
+        "Lord Hel'nurath" => (
+            "Who dares summon Hel'nurath? Your soul is forfeit!",
+            "谁敢召唤赫尔努拉斯？你的灵魂归我了！",
+        ),
+        "Lord Kazzak" => ("All mortals will perish!", "所有凡人都将毁灭！"),
+        // Un'Goro Crater
+        "Ravasaur Matriarch" => (
+            "The Ravasaur Matriarch shrieks, and her pack answers!",
+            "暴掠龙族母发出尖啸，族群纷纷围拢过来！",
+        ),
+        "Uhk'loc" => (
+            "Uhk'loc beats his chest and charges!",
+            "乌克洛克捶打胸膛，猛冲而来！",
+        ),
+        "Lar'korwi" => (
+            "Lar'korwi comes for whoever took her eggs!",
+            "拉克维向偷蛋者扑杀而来！",
+        ),
+        "Tyrant Devilsaur" => (
+            "The ground shakes as a Tyrant Devilsaur bursts from the trees!",
+            "大地震颤，暴君魔暴龙冲出了丛林！",
+        ),
+        "King Mosh" => (
+            "King Mosh roars, and the whole crater falls silent.",
+            "暴龙之王摩什一声怒吼，整个环形山陷入死寂。",
+        ),
+        // Arathi Basin
+        "Kovork" => (
+            "Kovork crush little ones! Basin belong to Boulderfist!",
+            "科沃克碾碎小个子！盆地属于石拳氏族！",
+        ),
+        "Nimar the Slayer" => (
+            "Your head will hang in Witherbark Village!",
+            "你的头颅将被挂在枯木部族！",
+        ),
+        "Marez Cowl" => (
+            "The Syndicate thanks you for your sacrifice.",
+            "辛迪加感谢你的牺牲。",
+        ),
+        "Lord Falconcrest" => (
+            "The Basin was always Alterac's. We are only taking it back.",
+            "盆地本就属于奥特兰克，我们只是取回失地。",
+        ),
+        "Lord Aliden Perenolde" => (
+            "Alterac will rise again, and the Highlands will kneel to it!",
+            "奥特兰克必将复兴，高地终将臣服！",
+        ),
+        // Feralas
+        "Zevrim Thornhoof" => (
+            "Your blood will feed the forest's corruption!",
+            "你们的鲜血将滋养森林的腐化！",
+        ),
+        "Alzzin the Wildshaper" => (
+            "The wilds will consume you!",
+            "荒野将会吞噬你们！",
+        ),
+        "Tendris Warpwood" => (
+            "Who disturbs the Warpwood?",
+            "是谁惊扰了扭木？",
+        ),
+        "Immol'thar" => (
+            "Immol'thar breaks free of its prison!",
+            "伊莫塔尔挣脱了牢笼！",
+        ),
+        "King Gordok" => ("Me smash! You die!", "我砸！你死！"),
+        // Gurubashi Arena
+        "High Priestess Jeklik" => (
+            "Lord Hir'eek, grant me wings of vengeance!",
+            "希里克大人，赐予我复仇之翼！",
+        ),
+        "High Priest Venoxis" => (
+            "Let the coils of hate unfurl!",
+            "让仇恨的毒蛇盘绕出击吧！",
+        ),
+        "Bloodlord Mandokir" => (
+            "I'll feed your souls to Hakkar himself!",
+            "我要把你们的灵魂亲手献给哈卡！",
+        ),
+        "Jin'do the Hexxer" => (
+            "Welcome to da great show, friends. Step right up to die!",
+            "欢迎来到盛大演出，朋友们，上来受死吧！",
+        ),
+        "Hakkar the Soulflayer" => (
+            "PRIDE HERALDS THE END OF YOUR WORLD. COME, MORTALS! FACE THE WRATH OF THE SOULFLAYER!",
+            "傲慢预示着你们世界的终结！来吧，凡人们，直面夺灵者的怒火！",
+        ),
+        // Scarlet Monastery
+        "Houndmaster Loksey" => ("Release the hounds!", "放狗！"),
+        "Arcanist Doan" => (
+            "You will not defile these mysteries!",
+            "你们休想亵渎这些奥秘！",
+        ),
+        "Herod" => (
+            "Ah, I've been waiting for a real challenge!",
+            "啊，我一直在等一场真正的挑战！",
+        ),
+        "Scarlet Commander Mograine" => (
+            "Infidels! They must be purified!",
+            "异端！他们必须被净化！",
+        ),
+        "High Inquisitor Whitemane" => (
+            "Mograine has fallen? You shall pay for this treachery!",
+            "莫格莱尼倒下了？你们必将为这背叛付出代价！",
+        ),
+        // Alterac Valley
+        "Korrak the Bloodrager" => (
+            "Korrak smash puny ones!",
+            "科尔拉克碾碎弱小的家伙！",
+        ),
+        "Ivus the Forest Lord" => (
+            "Who disturbs the slumber of the forest?",
+            "是谁惊扰了森林的沉眠？",
+        ),
+        "Lokholar the Ice Lord" => (
+            "I am the Ice Lord. Your blood will freeze in your veins!",
+            "我乃冰雪之王，你们的血液将在血管中冻结！",
+        ),
+        "Glacius the Frozen Titan" => (
+            "The mountain remembers. The mountain will bury you!",
+            "群山铭记一切，群山必将埋葬你们！",
+        ),
+        "Azuregos" => (
+            "This place is under my protection. The mysteries of the arcane shall remain inviolate!",
+            "此地受我守护，奥术的奥秘不容侵犯！",
+        ),
+        // Blackrock Mountain
+        "General Angerforge" => (
+            "Dark Iron! To arms! Crush the intruders!",
+            "黑铁氏族！拿起武器！粉碎入侵者！",
+        ),
+        "Warchief Rend Blackhand" => (
+            "Blackrock will never fall! For the true Horde!",
+            "黑石永不陷落！为了真正的部落！",
+        ),
+        "Emperor Dagran Thaurissan" => (
+            "Come to aid the Throne!",
+            "前来护驾！",
+        ),
+        "Majordomo Executus" => (
+            "Reckless mortals! None may challenge the sons of the living flame!",
+            "鲁莽的凡人！无人能够挑战活焰之子！",
+        ),
+        "Nefarian" => (
+            "Well done, my minions. Now let's see how they contend with the true Lord of Blackrock Spire!",
+            "干得好，我的爪牙们。现在看看他们如何面对黑石塔真正的主人！",
+        ),
+        // Scholomance
+        "Kirtonos the Herald" => (
+            "Who dares call me from the shadows?",
+            "是谁敢将我从暗影中唤出？",
+        ),
+        "Ras Frostwhisper" => (
+            "Your warmth will not last here.",
+            "你的体温在这里撑不了多久。",
+        ),
+        "Doctor Theolen Krastinov" => (
+            "Hold still. This will only hurt the whole time.",
+            "别动，这只会从头疼到尾。",
+        ),
+        "Lord Alexei Barov" => (
+            "The Barov name still means something in these halls.",
+            "巴罗夫之名在这座大厅里依然举足轻重。",
+        ),
+        "Darkmaster Gandling" => (
+            "School is in session. Class dismissed.",
+            "现在开始上课……下课了。",
+        ),
+        // Gates of Ahn'Qiraj
+        "Kurinnaxx" => (
+            "The sands erupt as Kurinnaxx surfaces!",
+            "黄沙喷涌，库林纳克斯破土而出！",
+        ),
+        "General Rajaxx" => (
+            "Impudent fool! I will kill you myself!",
+            "狂妄的蠢货！我要亲手杀了你！",
+        ),
+        "Princess Huhuran" => (
+            "Princess Huhuran goes into a frenzy!",
+            "哈霍兰公主陷入了狂乱！",
+        ),
+        "Ossirian the Unscarred" => (
+            "Sands of the desert, rise and block out the sun!",
+            "沙漠之沙啊，升起并遮蔽烈日吧！",
+        ),
+        "C'Thun" => ("YOU ARE ALREADY DEAD.", "你已经死了。"),
+        // Naxxramas
+        "Anub'Rekhan" => (
+            "Ahh... welcome to my parlor.",
+            "啊……欢迎光临我的客厅。",
+        ),
+        "Noth the Plaguebringer" => ("Glory to the master!", "荣耀归于主人！"),
+        "Patchwerk" => ("Patchwerk want to play!", "帕奇维克要玩！"),
+        "Sapphiron" => (
+            "Sapphiron rises from the frozen lair, its wings filling the hall with frost!",
+            "萨菲隆从冰窟腾空而起，双翼将寒霜洒满大厅！",
+        ),
+        "Kel'Thuzad" => (
+            "Your petty magics are no challenge to the might of the Scourge!",
+            "你们那点可笑的法术在天灾军团的伟力面前不堪一击！",
+        ),
+        // Hidden Lair: Onyxia's Lair
+        "Onyxia" => (
+            "How fortuitous. Usually, I must leave my lair in order to feed.",
+            "真是凑巧。平时我还得离开巢穴才能觅食呢。",
+        ),
+        _ => return None,
+    };
+    Some(lang.text(en, zh))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -771,6 +1034,14 @@ mod tests {
                 assert_ne!(boss(b.name), "领主", "{}", b.name);
             }
         }
+        for z in &super::super::gear::loot_table::ZONES {
+            for (en, _) in z.bosses {
+                assert!(boss_yell(en, Locale::En).is_some(), "missing en yell: {en}");
+                assert!(boss_yell(en, Locale::Zh).is_some(), "missing zh yell: {en}");
+            }
+        }
+        assert!(boss_yell("Onyxia", Locale::En).is_some());
+        assert!(boss_yell("Onyxia", Locale::Zh).is_some());
     }
 
     #[test]

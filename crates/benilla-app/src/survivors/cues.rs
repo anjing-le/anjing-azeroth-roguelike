@@ -41,6 +41,7 @@ const VOICES:&[(&str,Cue)]=&[
     ("High Inquisitor Whitemane", Cue("A_HighInquisWhitemaneSpawn01",r"Sound\Creature\HighInquisitorWhitemane\HighInquisitorWhitemaneSpawn01.wav")),
     ("Houndmaster Loksey", Cue("A_Houndmaster Loksey Aggro01",r"Sound\Creature\HoundmasterLoksey\HoundmasterLokseyAggro01.wav")),
     ("Arcanist Doan", Cue("A_Arcanist Doan Aggro01",r"Sound\Creature\ArcanistDoan\ArcanistDoanAggro01.wav")),
+    ("Majordomo Executus", Cue("A_ExecutusAggro01",r"Sound\Creature\Executus\ExecutusAggro01.wav")),
     ("Nefarian", Cue("A_NefarianAggro",r"Sound\Creature\Nefarian\NefarianAggro.wav")),
     ("Bloodlord Mandokir", Cue("A_BloodlordMandokirAggro",r"Sound\Creature\Patch1.7_VO_Lines\BloodLordMandokirAggro.wav")),
     ("Hakkar the Soulflayer", Cue("A_HakkarAggro",r"Sound\Creature\Patch1.7_VO_Lines\HakkarAggro.wav")),
@@ -239,7 +240,7 @@ mod tests {
             let archive = chain.find_file_archive(path).unwrap().file_name().unwrap();
             *sources.entry(archive.to_owned()).or_insert(0) += 1;
         }
-        assert_eq!(VOICES.len(), 16);
+        assert_eq!(VOICES.len(), 17);
         let mut featured = Feedback::default();
         for &(boss, cue) in VOICES {
             assert!(

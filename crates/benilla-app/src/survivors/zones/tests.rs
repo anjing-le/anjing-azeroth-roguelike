@@ -11,9 +11,13 @@ use std::collections::HashSet;
 fn one_campaign_drives_menu_timing_enemies_and_drops() {
     let a = AccountSave::default();
     let lobby = catalog(&a, map(0));
-    assert_eq!(lobby.zones.len(), 15);
+    assert_eq!(lobby.zones.len(), 16);
     assert!(lobby.zones[0].unlocked);
     assert!(lobby.zones[1..].iter().all(|z| !z.unlocked));
+    let mut brm = AccountSave::default();
+    clear(&mut brm, 9, Difficulty::default());
+    assert!(hall_open(&brm, ONYXIA_LAIR));
+    assert!(!hall_open(&brm, HALLS[0]));
     assert_eq!(TIMES, [90, 210, 330, 450, 600]);
     for (i, time) in TIMES.into_iter().enumerate() {
         assert_eq!(due(time as f32 - 0.01), i as u32);
@@ -161,7 +165,7 @@ fn campaign_and_endless_halls_have_walkable_ground_in_the_local_client() {
     for (stage, area) in (0..ZONES.len())
         .map(map)
         .zip(areas)
-        .chain(HALLS.into_iter().zip([72, 616]))
+        .chain(HALLS.into_iter().zip([72, 616, 511]))
     {
         let def = &data::MAPS[stage];
         let [x, y, h] = def.center;

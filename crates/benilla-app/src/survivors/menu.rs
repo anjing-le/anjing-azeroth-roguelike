@@ -1255,7 +1255,18 @@ fn zone_panel(
             17.,
             GOLD,
         );
-        label(ui,t,rect(20.,450.,SIDE-38.,106.),t.t("Endless hall. Start at floor 1. Clear a round in 90s or survive the timer. Double bosses from floor 3. Extract from the pause menu.","终局无尽殿堂，从第 1 层开始。击杀首领或坚持 90 秒进层，第 3 层起挑战双首领。从暂停菜单撤离并结算。"),15.,PALE);
+        let desc = if sel.map == super::zones::ONYXIA_LAIR {
+            t.t(
+                "Hidden boss lair (unlocks after Blackrock Mountain). Onyxia leads the black dragonflight from Floor 1; double dragons from Floor 3. Extract from the pause menu.",
+                "隐藏首领巢穴（通关黑石山解锁）。黑龙公主奥妮克希亚从第 1 层即刻迎战，第 3 层起双龙齐出。从暂停菜单撤离并结算。",
+            )
+        } else {
+            t.t(
+                "Endless hall (unlocks after Naxxramas). Start at floor 1. Clear a round in 90s or survive the timer. Double bosses from floor 3. Extract from the pause menu.",
+                "终局无尽殿堂（通关纳克萨玛斯解锁），从第 1 层开始。击杀首领或坚持 90 秒进层，第 3 层起挑战双首领。从暂停菜单撤离并结算。",
+            )
+        };
+        label(ui, t, rect(20., 450., SIDE - 38., 116.), desc, 15., PALE);
     } else if let Some(zone) = rows.iter().find(|z| z.map == sel.map) {
         let pitch = (155. / zone.timeline.len().max(1) as f32).min(29.);
         for (i, &(sec, name)) in zone.timeline.iter().enumerate() {
@@ -1770,7 +1781,7 @@ mod tests {
     fn default_lobby_matches_all_real_spawn_schedules() {
         let catalog = super::super::zones::catalog(&AccountSave::default(), 5);
         let zones = catalog.rows();
-        assert_eq!(zones.len(), 15);
+        assert_eq!(zones.len(), 16);
         for (z, row) in zones.into_iter().enumerate() {
             assert_eq!(catalog.available(row.map), z == 0);
             if super::super::zones::hall(row.map) {

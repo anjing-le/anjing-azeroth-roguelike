@@ -80,6 +80,7 @@ impl Boss {
         match r.journey.hall {
             Some(1) => [Skill::Rain, Skill::Guard][i],
             Some(14) => [Skill::Charge, Skill::Rift][i],
+            Some(super::ONYXIA_LAIR) => [Skill::Rain, Skill::Charge][i],
             _ => skills(r.journey.zone)[i],
         }
     }

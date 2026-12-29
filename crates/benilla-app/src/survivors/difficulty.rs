@@ -197,7 +197,7 @@ pub(super) fn setup(
     };
     r.journey.zone = z;
     r.difficulty = d;
-    if zones::hall(sel.map) && zones::halls_open(&a) {
+    if zones::hall(sel.map) && zones::hall_open(&a, sel.map) {
         r.journey.hall = Some(sel.map);
         r.journey.cleared = true;
         super::endgame::next_floor(&mut r, &mut a);

@@ -92,12 +92,15 @@ pub(super) fn map(zone: usize) -> usize {
         .position(|m| m.name == ZONES[zone].name.0)
         .expect("campaign map")
 }
-pub(super) const HALLS: [usize; 2] = [1, 14];
+pub(super) const ONYXIA_LAIR: usize = 25;
+pub(super) const HALLS: [usize; 3] = [1, 14, ONYXIA_LAIR];
 pub(super) fn hall(map: usize) -> bool {
     HALLS.contains(&map)
 }
 pub(super) fn progress_zone(selected: usize) -> Option<usize> {
-    if hall(selected) {
+    if selected == ONYXIA_LAIR {
+        Some(9)
+    } else if hall(selected) {
         Some(ZONES.len() - 1)
     } else {
         index(selected)
@@ -106,9 +109,20 @@ pub(super) fn progress_zone(selected: usize) -> Option<usize> {
 pub(super) fn halls_open(a: &AccountSave) -> bool {
     a.max_heroic_by_zone.contains_key("naxxramas")
 }
+pub(super) fn hall_open(a: &AccountSave, map: usize) -> bool {
+    if map == ONYXIA_LAIR {
+        a.max_heroic_by_zone.contains_key("blackrock_mountain") || halls_open(a)
+    } else {
+        halls_open(a)
+    }
+}
 pub(super) fn minute(stage: usize) -> u32 {
     if hall(stage) {
-        return if stage == 1 { 1120 } else { 415 };
+        return match stage {
+            1 => 1120,
+            ONYXIA_LAIR => 1045,
+            _ => 415,
+        };
     }
     index(stage).map_or(780, |z| ARENAS[z].minute)
 }
@@ -155,7 +169,7 @@ pub(super) fn catalog(a: &AccountSave, selected: usize) -> LobbyCatalog {
             })
             .chain(HALLS.into_iter().map(|map| LobbyZone {
                 map,
-                unlocked: halls_open(a),
+                unlocked: hall_open(a, map),
                 timeline: vec![],
             }))
             .collect(),

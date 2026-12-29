@@ -2408,6 +2408,36 @@ pub(crate) static MAPS: &[MapDef] = &[
         foes: &[],
         bosses: &[],
     },
+    MapDef {
+        name: "Onyxia's Lair",
+        zone: "Dustwallow Marsh",
+        map: 1,
+        // Wyrmbog clearing outside Onyxia's Lair cave.
+        center: [-4760.0, -3500.0, 32.66],
+        leash: 42.0,
+        victory: "The Broodmother's flame goes out.",
+        foes: &[
+            foe("Onyxian Whelp", 387, 56, 5.2, 0.75),
+            foe("Black Broodling", 397, 57, 5.4, 0.80),
+            foe("Searing Whelp", 497, 58, 5.2, 0.85),
+            foe("Black Wyrmkin", 8249, 59, 4.4, 1.05),
+            foe("Wyrmbog Flamecaller", 8309, 59, 4.2, 1.10),
+            foe("Black Dragonspawn", 12530, 60, 4.4, 1.15),
+            foe("Scalebane Guard", 12889, 60, 4.5, 1.20),
+            foe("Onyxian Warder", 10115, 61, 4.3, 1.05),
+            foe("Brood Marshal", 14544, 61, 4.4, 1.10),
+            giant("Wyrmbog Drake", 6369, 61, 4.8, 0.45),
+            giant("Black Drake", 9231, 62, 4.8, 0.48),
+            giant("Black Dragon", 8574, 62, 4.6, 0.36),
+        ],
+        bosses: &[
+            foe("Onyxian Warder", 10115, 61, 4.6, 1.55),
+            foe("Brood Marshal", 14544, 62, 4.7, 1.65),
+            giant("Emberstrife", 6378, 62, 4.8, 0.56),
+            giant("Dreadscale Matriarch", 8574, 63, 4.8, 0.40),
+            giant("Onyxia", 8570, 63, 5.0, 0.42),
+        ],
+    },
 ];
 
 /// A battleground's horde and bosses with their numbers.
