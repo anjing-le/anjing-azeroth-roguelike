@@ -167,6 +167,11 @@ fn heal(run: &mut Run) -> f32 {
     run.hp - before
 }
 
+/// Tiered gold cost for opening world equipment caches: 30, 55, 80, 105...
+pub(super) fn world_chest_cost(opened: u32) -> u64 {
+    30 + u64::from(opened) * 25
+}
+
 /// Scatter 20 ornate world chests across the arena when a real run starts (1:1 Azeroth Survivors).
 pub(super) fn spawn_world_chests(
     mut commands: Commands,
@@ -227,21 +232,47 @@ pub(super) fn open_nearby(
     if run.dead_t.is_some() || run.hp <= 0.0 || run.opening_chest() {
         return;
     }
-    // World chests open smoothly on walk-over and queue a 3-pick relic draft.
+    let clicked = settings.click_to_open_chest;
+    // World chests grant in-run gear/relic upgrades and strictly require run gold.
     if !run.awaiting_move && run.finale.is_none() {
         for (entity, t, wc) in &world_chests {
-            if hero::reach(tf.translation, t.translation) <= WORLD_OPEN_RANGE {
-                commands.entity(entity).despawn();
-                commands.entity(wc.marker).despawn();
-                run.world_chests_left = run.world_chests_left.saturating_sub(1);
-                run.pending_relic_chests += 1;
-                run.sounds.chest = true;
-                fx.impact(player, 774);
+            let range = hero::reach(tf.translation, t.translation);
+            if range > WORLD_OPEN_RANGE {
+                continue;
+            }
+            if clicked
+                && !(rig.click && aim.0.is_some_and(|p| hero::reach(p, t.translation) <= 2.4))
+            {
+                continue;
+            }
+            let cost = world_chest_cost(run.world_chests_opened);
+            if run.run_gold < cost {
+                if run.elapsed >= run.cache_notice_at {
+                    let have = run.run_gold;
+                    run.announce(Notice::CacheNeedsGold(cost), 1.8);
+                    run.push_chat_line(
+                        format!("该宝箱需要 {cost} 金币（当前 {have} 金币）。"),
+                        Color::srgb(1.0, 0.45, 0.35),
+                    );
+                    run.cache_notice_at = run.elapsed + 1.8;
+                }
                 break;
             }
+            run.run_gold -= cost;
+            run.world_chests_opened += 1;
+            commands.entity(entity).despawn();
+            commands.entity(wc.marker).despawn();
+            run.world_chests_left = run.world_chests_left.saturating_sub(1);
+            run.pending_relic_chests += 1;
+            run.sounds.chest = true;
+            fx.impact(player, 774);
+            run.push_chat_line(
+                format!("花费 {cost} 金币开启战场宝箱，请选择一件装备强化！"),
+                Color::srgb(1.0, 0.85, 0.28),
+            );
+            break;
         }
     }
-    let clicked = settings.click_to_open_chest;
     let mut targets: Vec<_> = chests
         .iter()
         .filter_map(|(e, t, c)| {
@@ -334,6 +365,7 @@ pub(super) fn rarity(choice: Choice, run: &Run) -> Rarity {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Blessing {
     Lord,
@@ -352,6 +384,7 @@ pub(super) fn bless(run: &mut Run, gift: Blessing) {
     run.hp = run.stats().max_hp;
 }
 
+#[allow(dead_code)]
 fn take(pool: &mut Vec<Choice>, rng: &mut Rng) -> Option<Choice> {
     if pool.is_empty() {
         return None;
@@ -360,6 +393,7 @@ fn take(pool: &mut Vec<Choice>, rng: &mut Rng) -> Option<Choice> {
 }
 
 /// First sample different categories, then fill from any remaining legal upgrades.
+#[allow(dead_code)]
 pub(super) fn rewards(run: &Run, rng: &mut Rng) -> Vec<Choice> {
     let mut spells = Vec::new();
     let mut learn = Vec::new();
@@ -525,17 +559,17 @@ mod tests {
         let mut rng = Rng(7);
         offer.roll(&mut run, &mut rng);
         assert_eq!(offer.kind, OfferKind::BossChest);
-        assert!(matches!(offer.choices()[0], Choice::Upgrade(0, 8)));
-        assert!(offer
-            .choices()
-            .iter()
-            .any(|c| matches!(c, Choice::UpPassive(0, 5))));
+        assert!(offer.choices().iter().all(|c| matches!(c, Choice::Relic(_))));
         hud::pick(0, &mut run, &mut offer, &mut rng, &mut NextState::default());
-        assert_eq!(run.abilities[0].level, 8);
+        assert_eq!(run.abilities[0].level, 7);
         assert_eq!((run.pending_levels, run.pending_chests), (1, 0));
         run.hold_levels = false;
         offer.roll(&mut run, &mut rng);
         assert_eq!(offer.kind, OfferKind::LevelUp);
+        assert!(offer
+            .choices()
+            .iter()
+            .all(|c| matches!(c, Choice::NewAbility(_) | Choice::Upgrade(_, _))));
     }
 
     #[test]
@@ -692,5 +726,88 @@ mod tests {
             assert!(icon.starts_with(r"Interface\Icons\INV_"));
             benilla_formats::blp_to_rgba(&chain.read(&format!("{icon}.blp")).unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    fn world_chests_require_tiered_gold_and_keep_skills_separate_from_gear() {
+        use crate::creature_anim::{CastEvent, PlaySeq, SpellGoTargets, SwingMessage};
+        assert_eq!(world_chest_cost(0), 30);
+        assert_eq!(world_chest_cost(1), 55);
+        assert_eq!(world_chest_cost(2), 80);
+
+        let mut app = App::new();
+        let mut run = build();
+        run.awaiting_move = false;
+        run.run_gold = 29;
+        run.world_chests_left = 1;
+        app.insert_resource(run)
+            .init_resource::<SurvivorsSettings>()
+            .init_resource::<hero::CamRig>()
+            .init_resource::<hero::AimPoint>()
+            .init_resource::<Selection>()
+            .init_resource::<PlaySeq>()
+            .add_message::<BossChestOpened>()
+            .add_message::<crate::survivors::combat_text::Number>()
+            .add_message::<CastEvent>()
+            .add_message::<SpellGoTargets>()
+            .add_message::<SwingMessage>()
+            .add_systems(Update, open_nearby);
+        app.world_mut()
+            .spawn((Hero { vy: 0., air: 0. }, Transform::default()));
+        let marker = app.world_mut().spawn(Transform::default()).id();
+        let wc = app
+            .world_mut()
+            .spawn((WorldChest { marker }, Transform::from_xyz(1.0, 0.0, 0.0)))
+            .id();
+
+        // Not enough gold: chest stays untouched and no gear offer is queued.
+        app.update();
+        assert!(app.world().get_entity(wc).is_ok());
+        assert_eq!(app.world().resource::<Run>().pending_relic_chests, 0);
+        assert_eq!(app.world().resource::<Run>().world_chests_opened, 0);
+        assert_eq!(app.world().resource::<Run>().run_gold, 29);
+
+        // Once gold reaches 30: deducts 30 gold, increments opened counter, queues pure gear offer.
+        app.world_mut().resource_mut::<Run>().run_gold = 35;
+        app.update();
+        assert!(app.world().get_entity(wc).is_err());
+        assert_eq!(app.world().resource::<Run>().run_gold, 5);
+        assert_eq!(app.world().resource::<Run>().world_chests_opened, 1);
+        assert_eq!(app.world().resource::<Run>().pending_relic_chests, 1);
+
+        // Verify strict separation across LevelUp (pure skills) vs WorldChest/BossChest/SilverRare (pure gear).
+        let mut r = build();
+        let mut rng = Rng(42);
+        let mut offer = Offer::default();
+
+        r.pending_levels = 1;
+        offer.roll(&mut r, &mut rng);
+        assert_eq!(offer.kind, OfferKind::LevelUp);
+        assert!(!offer.choices().is_empty());
+        assert!(offer
+            .choices()
+            .iter()
+            .all(|c| matches!(c, Choice::NewAbility(_) | Choice::Upgrade(_, _))));
+
+        r.pending_levels = 0;
+        r.pending_relic_chests = 1;
+        offer.roll(&mut r, &mut rng);
+        assert_eq!(offer.kind, OfferKind::WorldChest);
+        assert_eq!(offer.choices().len(), 3);
+        assert!(offer.choices().iter().all(|c| matches!(c, Choice::Relic(_))));
+
+        r.pending_relic_chests = 0;
+        r.pending_chests = 1;
+        offer.roll(&mut r, &mut rng);
+        assert_eq!(offer.kind, OfferKind::BossChest);
+        assert_eq!(offer.choices().len(), 3);
+        assert!(offer.choices().iter().all(|c| matches!(c, Choice::Relic(_))));
+
+        r.pending_chests = 0;
+        r.hunt.pending = 1;
+        offer.roll(&mut r, &mut rng);
+        assert_eq!(offer.kind, OfferKind::SilverRare);
+        assert_eq!(offer.choices().len(), 1);
+        assert!(matches!(offer.choices()[0], Choice::Relic(_)));
     }
 }

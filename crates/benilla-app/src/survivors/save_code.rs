@@ -150,9 +150,9 @@ mod tests {
             ).unwrap(),
             ..AccountSave::default()
         };
-        account.unlocked_zones.push("zulfarrak".into());
-        account.max_heroic_by_zone.insert("zulfarrak".into(), 5);
-        account.gear_misses.insert("zulfarrak:2".into(), 17);
+        account.unlocked_zones.push("ungoro_crater".into());
+        account.max_heroic_by_zone.insert("ungoro_crater".into(), 5);
+        account.gear_misses.insert("ungoro_crater:2".into(), 17);
         account.perks.insert("sharp_eye".into(), 3);
         account.companions.owned.insert("whelp".into());
         account.companions.active.insert(0, "whelp".into());
@@ -264,11 +264,11 @@ mod tests {
 
     #[test]
     fn old_json_keeps_spaces_migrates_and_fills_defaults() {
-        let old = "\u{feff} \n {\"heroes\":[{\"name\":\"林 风\"}],\n \"unlocked_zones\":[\"feralas\"], \"extra\":7} \r\n";
+        let old = "\u{feff} \n {\"heroes\":[{\"name\":\"林 风\"}],\n \"unlocked_zones\":[\"azshara\"], \"extra\":7} \r\n";
         let account = decode_account(old).unwrap();
         assert_eq!(account.hero().name, "林 风");
         assert_eq!(account.heroes.len(), 9);
-        assert_eq!(account.unlocked_zones, ["elwynn_forest", "azshara"]);
+        assert_eq!(account.unlocked_zones, ["elwynn_forest", "feralas"]);
         assert_eq!(
             AccountSave::import(&encode_account(&account).unwrap()).unwrap(),
             account

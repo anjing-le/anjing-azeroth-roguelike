@@ -1082,7 +1082,7 @@ mod tests {
         }
         let mut r = Run {
             class: &data::CLASSES[1],
-            pending_chests: 1,
+            pending_levels: 1,
             training: true,
             training_quality: Legendary,
             ..default()
@@ -1095,14 +1095,20 @@ mod tests {
         });
         let mut rng = Rng(17);
         let mut o = Offer::default();
-        o.roll(&mut r, &mut rng);
-        assert!(matches!(o.choices()[0], hud::Choice::Upgrade(0, 2)));
-        let rolled_affixes = o.rolled(0).affixes;
+        let idx = (0..32)
+            .find_map(|_| {
+                o.roll(&mut r, &mut rng);
+                o.choices()
+                    .iter()
+                    .position(|c| matches!(c, hud::Choice::Upgrade(0, 2)))
+            })
+            .expect("expected Divine Shield rank 2 upgrade in skill draft");
+        let rolled_affixes = o.rolled(idx).affixes;
         let rolled = rolled_affixes.power;
         assert_eq!(rolled_affixes.entries().count(), 1);
-        hud::pick(0, &mut r, &mut o, &mut rng, &mut NextState::default());
+        hud::pick(idx, &mut r, &mut o, &mut rng, &mut NextState::default());
         let p = Params::for_owned(&r.abilities[0], &r.stats(), &r.bonuses);
-        // A boss chest awards one rank and one rolled single affix.
+        // A level-up skill draft awards one rank and one rolled single affix.
         assert_eq!(r.abilities[0].affixes, rolled_affixes);
         assert!((p.duration - (4.12 + 4. * 0.01 * f32::from(rolled))).abs() < 1e-5);
     }

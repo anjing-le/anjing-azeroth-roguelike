@@ -41,10 +41,9 @@ const VOICES:&[(&str,Cue)]=&[
     ("High Inquisitor Whitemane", Cue("A_HighInquisWhitemaneSpawn01",r"Sound\Creature\HighInquisitorWhitemane\HighInquisitorWhitemaneSpawn01.wav")),
     ("Houndmaster Loksey", Cue("A_Houndmaster Loksey Aggro01",r"Sound\Creature\HoundmasterLoksey\HoundmasterLokseyAggro01.wav")),
     ("Arcanist Doan", Cue("A_Arcanist Doan Aggro01",r"Sound\Creature\ArcanistDoan\ArcanistDoanAggro01.wav")),
-    ("Chief Ukorz Sandscalp", Cue("A_ChiefUkorzSandscalpAggro01",r"Sound\Creature\ChiefUkorzSandscalp\ChiefUkorzSandscalpAggro01.wav")),
     ("Nefarian", Cue("A_NefarianAggro",r"Sound\Creature\Nefarian\NefarianAggro.wav")),
     ("Bloodlord Mandokir", Cue("A_BloodlordMandokirAggro",r"Sound\Creature\Patch1.7_VO_Lines\BloodLordMandokirAggro.wav")),
-    ("Hakkar", Cue("A_HakkarAggro",r"Sound\Creature\Patch1.7_VO_Lines\HakkarAggro.wav")),
+    ("Hakkar the Soulflayer", Cue("A_HakkarAggro",r"Sound\Creature\Patch1.7_VO_Lines\HakkarAggro.wav")),
     ("C'Thun", Cue("A_CthunDeathIsClose",r"Sound\Creature\CThun\CThunDeathIsClose.wav")),
     ("Ossirian the Unscarred", Cue("A_OssirianTrespassers",r"Sound\Creature\Ossirian\OssirianTrespassers.wav")),
     ("General Rajaxx", Cue("A_RajaxxCrushThem",r"Sound\Creature\Rajaxx\RajaxxCrushThem.wav")),
@@ -240,7 +239,7 @@ mod tests {
             let archive = chain.find_file_archive(path).unwrap().file_name().unwrap();
             *sources.entry(archive.to_owned()).or_insert(0) += 1;
         }
-        assert_eq!(VOICES.len(), 17);
+        assert_eq!(VOICES.len(), 16);
         let mut featured = Feedback::default();
         for &(boss, cue) in VOICES {
             assert!(

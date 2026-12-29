@@ -154,7 +154,7 @@ fn campaign_and_endless_halls_have_walkable_ground_in_the_local_client() {
     let path = benilla_formats::wow_data_or_skip!();
     let mut c = open_chain(&path).unwrap();
     let areas = [
-        87, 799, 3277, 1176, 3358, 1225, 2177, 85, 3057, 254, 2017, 2737, 2277,
+        87, 799, 3277, 490, 3358, 357, 2177, 85, 3057, 254, 2298, 2737, 2277,
     ];
     let maps = load_map_catalog(&mut c).unwrap();
     let mut samples = 0;
@@ -386,9 +386,7 @@ fn arena_disks_clear_wmo_walls_and_the_pyramid_roof() {
     let maps = load_map_catalog(&mut c).unwrap();
     // ADT alone reports sand even under the pyramid and valley floor under the city.
     for (stage, map_id, model) in [
-        (map(3), 209, "tanarisruins13.wmo"),
         (map(6), 0, "stranglegladiatorarena.wmo"),
-        (map(10), 329, "stratholme_b.wmo"),
         (HALLS[0], 0, "darkportal.wmo"),
     ] {
         let def = &data::MAPS[stage];

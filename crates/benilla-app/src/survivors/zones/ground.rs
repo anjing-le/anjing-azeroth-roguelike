@@ -4,10 +4,8 @@ use crate::survivors::{hero, Selection};
 use benilla_world::world_point::WorldPoint;
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-const STREET: &str = r"world\wmo\dungeon\ld_stratholme\stratholme_b.wmo";
 fn building(stage: usize) -> Option<(&'static str, &'static str)> {
     match stage {
-        22 => Some(("Stratholme", STREET)),
         23 => Some((
             "Azeroth",
             r"world\wmo\azeroth\buildings\stormwind\stormwind.wmo",

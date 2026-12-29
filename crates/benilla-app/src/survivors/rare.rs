@@ -120,9 +120,9 @@ pub(super) fn grade(r: &mut Run, rng: &mut Rng) -> Rarity {
 }
 pub(super) fn subtitle(l: Locale) -> String {
     if l.zh() {
-        format!("金币 +{GOLD}    ·    必得史诗或传说强化")
+        format!("金币 +{GOLD}    ·    必得史诗或传说装备")
     } else {
-        format!("+{GOLD} gold    ·    Guaranteed epic or legendary upgrade")
+        format!("+{GOLD} gold    ·    Guaranteed epic or legendary gear")
     }
 }
 

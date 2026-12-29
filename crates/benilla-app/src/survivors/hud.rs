@@ -1310,9 +1310,20 @@ impl Offer {
             if r.training {
                 return r.training_quality;
             }
-            let roll = r.luck(false).draw(&mut r.bonuses.dry_cards, rng.f32());
-            r.sounds.roll(roll);
-            return roll;
+            let chest = kind == OfferKind::BossChest;
+            let roll = r.luck(chest).draw(&mut r.bonuses.dry_cards, rng.f32());
+            if !chest {
+                r.sounds.roll(roll);
+            }
+            return if chest {
+                if roll >= Rarity::Epic {
+                    Rarity::Legendary
+                } else {
+                    Rarity::Epic
+                }
+            } else {
+                roll
+            };
         }
         if choice.power(r).is_none() {
             return if matches!(choice, Choice::Blessing(_)) {
@@ -1343,9 +1354,10 @@ impl Offer {
     pub(super) fn roll(&mut self, run: &mut Run, rng: &mut Rng) {
         if run.hunt.pending > 0 {
             self.kind = OfferKind::SilverRare;
-            let card = choices_for(run, rng, &[])
+            let card = super::gear::chest_relic_choices(run, rng)
                 .into_iter()
-                .find(|c| c.power(run).is_some())
+                .next()
+                .map(Choice::Relic)
                 .unwrap_or(Choice::Blessing(chest::Blessing::Lord));
             self.choices = vec![card];
         } else if run.pending_levels > 0 && !run.hold_levels {
@@ -1353,7 +1365,10 @@ impl Offer {
             self.choices = choices_for(run, rng, &[]);
         } else if run.pending_chests > 0 {
             self.kind = OfferKind::BossChest;
-            self.choices = chest::rewards(run, rng);
+            self.choices = super::gear::chest_relic_choices(run, rng)
+                .into_iter()
+                .map(Choice::Relic)
+                .collect();
         } else if run.pending_relic_chests > 0 {
             self.kind = OfferKind::WorldChest;
             self.choices = super::gear::chest_relic_choices(run, rng)
@@ -1464,15 +1479,26 @@ pub(super) fn offer_title(
             super::rare::subtitle(*lang),
         ),
         OfferKind::BossChest => (
-            lang.text("CHEST", "宝箱").to_owned(),
-            lang.text("BOSS CHEST", "领主宝箱"),
-            run.bonuses.gear.receipt(*lang, run.race, spells.as_deref()),
+            lang.text("BOSS GEAR", "领主装备").to_owned(),
+            lang.text("BOSS CHEST", "领主装备宝箱"),
+            {
+                let receipt = run.bonuses.gear.receipt(*lang, run.race, spells.as_deref());
+                let pick = lang.text(
+                    "Choose a high-grade ring, trinket or class amulet.",
+                    "选择一件高品戒指、饰品或职业传说项链。",
+                );
+                if receipt.is_empty() {
+                    pick.to_owned()
+                } else {
+                    format!("{pick}  ·  {receipt}")
+                }
+            },
         ),
         OfferKind::WorldChest => (
-            lang.text("TREASURE", "宝箱").to_owned(),
-            lang.text("TREASURE CHEST!", "开启宝箱！"),
+            lang.text("GEAR CACHE", "装备宝箱").to_owned(),
+            lang.text("BATTLEGROUND CACHE!", "开启战场装备箱！"),
             lang.text(
-                "Choose a ring, trinket or class necklace. Repeats grow infinitely.",
+                "Choose a ring, trinket or class amulet. Repeats keep upgrading.",
                 "选择一件戒指、饰品或职业传说项链。重复选择将持续强化升级。",
             )
             .to_owned(),

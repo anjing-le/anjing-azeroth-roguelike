@@ -927,7 +927,7 @@ mod tests {
     #[test]
     fn old_arenas_move_once_and_new_checkpoints_preserve_airborne_players() {
         use bevy::ecs::system::RunSystemOnce;
-        for (index, coordinates) in [(3, [1885., 1262., 9.2]), (1, [-11826., -3179., -28.9])] {
+        for (index, coordinates) in [(1, [-11826., -3179., -28.9])] {
             let mut w = World::new();
             w.insert_resource(Rng(764));
             w.init_resource::<CamRig>();

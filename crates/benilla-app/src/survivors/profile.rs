@@ -199,9 +199,9 @@ impl AccountSave {
 
     fn normalize(&mut self) {
         for (old, new) in [
-            ("ungoro_crater", "zulfarrak"),
-            ("feralas", "azshara"),
-            ("scholomance", "stratholme"),
+            ("zulfarrak", "ungoro_crater"),
+            ("azshara", "feralas"),
+            ("stratholme", "scholomance"),
         ] {
             for key in &mut self.unlocked_zones {
                 if key == old {

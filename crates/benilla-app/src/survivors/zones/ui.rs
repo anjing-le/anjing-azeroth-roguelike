@@ -484,13 +484,13 @@ pub(in crate::survivors) fn refresh(
                 line
             }
             Label::Money => format!(
-                "{} {}%    ·    {} {}    ·    {} {}",
+                "{} {}%   ·   {} {}   ·   {} {}",
                 l.text("Rush", "屠戮"),
                 (progress * 100.) as u32,
                 hud::compact(r.run_gold as f64),
-                l.text("run gold", "局内金币"),
-                hud::compact(r.journey.marks as f64),
-                l.text("marks", "印记")
+                l.text("gold", "金币"),
+                l.text("Cache", "宝箱"),
+                crate::survivors::chest::world_chest_cost(r.world_chests_opened),
             ),
         };
         if text.0 != value {

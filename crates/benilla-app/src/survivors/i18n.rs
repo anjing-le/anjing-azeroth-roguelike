@@ -94,14 +94,14 @@ impl Locale {
                 "The Barrens" => "贫瘠之地已被你征服。",
                 "The Dark Portal" => "黑暗之门归于沉寂。",
                 "Gates of Ahn'Qiraj" => "其拉虫人退回了甲虫之墙。",
-                "Zul'Farrak" => "沙怒巨魔从金字塔撤退了。",
+                "Un'Goro Crater" => "连暴龙之王摩什也倒下了。",
                 "Warsong Gulch" => "战歌峡谷的入侵者已被击退。",
                 "Arathi Basin" => "阿拉希盆地重获自由。",
-                "Azshara" => "金红秋林重归宁静。",
+                "Feralas" => "通往厄运之槌的道路已经肃清。",
                 "Scarlet Monastery" => "血色修道院的钟声止息了。",
                 "Alterac Valley" => "奥特兰克山谷的风雪平息了。",
                 "Blackrock Mountain" => "黑龙军团溃散了。",
-                "Stratholme" => "瑞文戴尔男爵的统治结束了。",
+                "Scholomance" => "诅咒教派撤离了凯尔达隆。",
                 "Gurubashi Arena" => "全场都在高呼你的名字。",
                 "Elwynn Forest" => "艾尔文森林重归安宁。",
                 "Durotar" => "杜隆塔尔恢复了平静。",
@@ -144,6 +144,13 @@ impl Locale {
                 )
                 .into(),
             Notice::FinalCache => self.text("The final chest is ready!", "首领宝箱已可开启！").into(),
+            Notice::CacheNeedsGold(cost) => {
+                if self.zh() {
+                    format!("开启战场宝箱需要 {cost} 金币！")
+                } else {
+                    format!("This cache needs {cost} gold.")
+                }
+            }
             Notice::Explosive => self
                 .text("Destroy the explosive orb!", "易爆！击破火球！")
                 .into(),

@@ -455,6 +455,7 @@ pub(super) enum Notice {
     Slaughter,
     Frenzy,
     FinalCache,
+    CacheNeedsGold(u64),
     Explosive,
     Achievement(usize),
     Mount(usize),
@@ -611,6 +612,10 @@ pub(super) struct Run {
     #[serde(default)]
     pub world_chests_left: u32,
     #[serde(default)]
+    pub world_chests_opened: u32,
+    #[serde(skip)]
+    pub cache_notice_at: f32,
+    #[serde(default)]
     pub level_might: f32,
     #[serde(default)]
     pub level_hp: f32,
@@ -713,6 +718,8 @@ impl Default for Run {
             pending_relic_chests: 0,
             world_chests_spawned: false,
             world_chests_left: 0,
+            world_chests_opened: 0,
+            cache_notice_at: 0.0,
             level_might: 0.0,
             level_hp: 0.0,
             level_regen: 0.0,

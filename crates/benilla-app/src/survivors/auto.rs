@@ -647,7 +647,7 @@ pub(super) fn gear_smoke(
         (Press(Look), "weapon-clear"),
         (Press(Clear), "restored"),
         (Go(Tab(Drops)), "drops"),
-        (Press(Zone(10)), "stratholme"),
+        (Press(Zone(10)), "scholomance"),
         (Press(Zone(12)), "naxxramas"),
         (Go(Tab(Codex)), "necks"),
         (Press(Group(1)), "rings"),
